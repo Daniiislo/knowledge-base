@@ -13,7 +13,7 @@ An AI agent often starts a task by rediscovering the same repository. Code and t
 - **Project maintainer:** chooses permitted sources, adds or registers material, reviews proposed changes, and controls what becomes canonical.
 - **Coding agent:** starts at the project's KB index, finds relevant symbols or knowledge pages, verifies evidence when needed, and reports gaps.
 - **Distribution repository:** contains the marketplace manifest, plugin, skills, code, docs, and safe fixtures. It is separate from the target repository and its inputs, generated maps, reviewed knowledge, credentials, and execution traces.
-- **First host:** Claude Code. Install from the marketplace hosted in the project's GitHub distribution repository. Public and private hosting are both valid; access to private Git sources requires authorized credentials. Local loading is useful for development but does not substitute for installation from GitHub. This spec does not change the repository's visibility or authorize publication.
+- **Supported hosts for packaging:** Codex and Claude Code. Both install from the same private GitHub distribution repository using host-specific catalogs named `knowledge-base` and a plugin named `kb`. Use authorized Git credentials. Local loading does not substitute for a GitHub install. No visibility change or publication is authorized by this spec.
 
 ## The three product components
 
@@ -29,7 +29,7 @@ The KB is the material agents use: **index, generated source map, and reviewed k
 
 ### Install and initialize
 
-1. Add the GitHub-hosted marketplace and install the plugin in Claude Code; confirm the target project is the one intended.
+1. In each host, add the GitHub-backed catalog, install `kb`, and invoke its `about` skill in the approved test project. Test in Codex first, then in Claude Code once it is usable. The installation test does not authorize source scanning or KB generation in the approved test project.
 2. Once code intelligence is shipped, run the proposed `init` skill. The underlying tool scans only the authorized target scope and creates a useful source map and a navigation index from real inputs.
 3. Generated output belongs in the target project, separate from manually reviewed pages. Rerunning refreshes owned generated output without overwriting user-edited knowledge. Unsupported languages or missing sources are reported, not silently guessed.
 
@@ -50,7 +50,7 @@ The KB is the material agents use: **index, generated source map, and reviewed k
 
 | Milestone | Work | Acceptance evidence |
 |---|---|---|
-| **1. GitHub marketplace and plugin** | Define the catalog and installable plugin, validate packaging, and publish the package layout to GitHub after explicit approval. A minimal diagnostic may prove the plugin loads, but no source scanning or `init` functionality is required. | Install from the GitHub source in Claude Code on the target project and verify that the plugin loads. Local-only installation is insufficient. |
+| **1. GitHub marketplace and plugin** | Build two host-specific catalogs and manifests in one repo, sharing one text-only `about` skill. Validate packaging and push to private GitHub only after explicit approval. No source scanning or `init`. | Separately install from GitHub and invoke `about` in both hosts from the approved test project. Codex runs first; after that passes, Claude Code can remain pending, but the milestone passes only when both hosts do. |
 | **2. Source map** | Build the scanner, shared schema, first language adapter, generated output, navigation index, and `init` wiring. | An installed plugin builds a map from the actual pilot repo. Inspect paths/symbols against source and tests; verify a changed path is reflected and reviewed pages are not overwritten. |
 | **3. Reviewed knowledge** | Add the approved-source inbox/catalog, extraction and provenance, reviewable synthesis, publication, and retrieval through the index. | A new agent session uses the KB to answer a real navigation question and a real rationale question, with independently checkable sources. |
 | **4. Curator** | Add gap reports and source-change detection, targeted evidence collection, dry-run patch, review, and safe application. | An actual authorized source change identifies the right stale page, produces a cited correction or a conflict report, and after approval a fresh session can use the updated KB. |
@@ -66,10 +66,10 @@ The KB is the material agents use: **index, generated source map, and reviewed k
 - Do not scan outside the approved root or read secrets, user recordings, credentials, or unrelated data. Do not upload code, documents, traces, or derived KB content to external services without approval covering the data and destination. A public distribution repo does not authorize public target data.
 - Treat public repos such as Graphify and DeepWiki as architecture references only. Code reuse, dependencies, and tool installation require separate review and approval. Demo fixtures must be synthetic, and customer materials require an approved environment.
 - No requirement for all languages, public directory listing, web UI, shared vector service, always-on server, autonomous write access, broad connectors, or a fixed release/CI model in the first release.
-- Treat platform choice beyond Claude Code, native binary parsers, scheduler, and storage beyond project-local versioned artifacts as later decisions.
+- Treat support beyond Codex and Claude Code, native binary parsers, scheduling, and storage beyond project-local versioned artifacts as later decisions.
 
 ## Open decisions before implementation
 
-- Confirm the authorized pilot repo and module, the two evaluation questions, and approved source paths.
+- Confirm the knowledge pilot repository, module, evaluation questions, and permitted paths before milestone 2. Approval for an installation test does not authorize source mapping or ingestion of that project.
 - Select the first language adapter after the pilot is chosen. Decide which approved parser/model, if any, may access the pilot's inputs.
-- Write and approve the Milestone 1 implementation plan separately. This product spec does not grant permission to commit, push, publish, install into unrelated projects, or change repository settings.
+- Review the [Milestone 1 implementation plan](plans/2026-12-15-m1-github-marketplace.md) before coding. Its split host checks do not authorize commit, push, publishing, account setup, wider installation scope, or repository settings changes.

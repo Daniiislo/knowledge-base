@@ -6,25 +6,25 @@ The first release should let an agent find **where** a feature lives, explain **
 
 | Order | Milestone | What becomes usable |
 | --- | --- | --- |
-| 1 | GitHub marketplace and Claude Code plugin | A maintainer can install and load the plugin from GitHub. |
+| 1 | GitHub marketplace for Codex and Claude Code | A maintainer can install `kb` from GitHub and invoke `about` in both hosts. |
 | 2 | Code intelligence and source map | An agent can locate real code, symbols, and supported relationships. |
 | 3 | Knowledge ingestion and synthesis | An agent can answer project questions from reviewed knowledge and original sources. |
 | 4 | Knowledge maintenance (curator) | A maintainer can detect stale knowledge, review a correction, and publish it safely. |
 
 Marketplace packaging comes first so the real installation path can be verified early. The last three milestones build the three product components. Together they form the Knowledge Factory loop: build the KB, use it, and keep it current.
 
-## 1. GitHub marketplace and Claude Code plugin
+## 1. GitHub marketplace and plugin for Codex and Claude Code
 
-**Goal:** Verify distribution before building the KB engine.
+**Goal:** Verify both distribution paths before calling packaging complete.
 
-1. Define the marketplace catalog and plugin manifest in the distribution repository. Choose stable catalog and plugin identifiers and document package boundaries in the implementation plan.
-2. Validate the packaged layout. If a minimal diagnostic is useful, make it check a real condition such as plugin load or target directory. It must not read project source or generate KB files.
-3. Document how to add the marketplace from GitHub, install the plugin in Claude Code, and confirm it loaded. Document authorized access for a private repository. Local loading is optional for debugging.
-4. After explicit approval to commit and push, make the package available on GitHub. In a separate authorized target project, add the GitHub marketplace, install the plugin, and verify the installed instance in Claude Code. Record the tested revision, host version, and result.
+1. Define two host-specific catalog files named `knowledge-base` in one private GitHub repo. Both point to the plugin `kb`, with one shared `about` skill and host-specific manifests.
+2. Validate both package layouts and document the GitHub install paths. The manual `about` skill states what the plugin does; it performs no source reads, diagnostic commands, or project writes.
+3. After explicit approval to commit and push, verify GitHub registration, installation, and explicit `about` invocation in the approved test project using Codex CLI first. Record the tested GitHub ref/SHA and Codex version.
+4. Repeat the real install and invocation on Claude Code when an authorized account and working CLI are available. Record this result separately; retain each installation only if authorized.
 
-**Done when:** A GitHub-sourced install loads in Claude Code from the target project. If a diagnostic ships, invoke it from the installed plugin and verify the result. A manifest check or local load alone does not pass.
+**Done when:** Both hosts install from private GitHub and invoke the installed skill in a fresh session in the approved test project. A Codex pass can be reported separately; Claude Code pending means milestone 1 is still open. Local loading or schema checks alone do not pass either host.
 
-**Boundary:** No file inventory, scanner, generated source map, or placeholder `init` in this milestone. Public visibility is not a prerequisite.
+**Boundary:** No scanner, file inventory, generated source map, or placeholder `init`. Approval to install in the approved test project does not authorize source mapping or ingestion of that repository.
 
 ## 2. Code intelligence and source map
 
@@ -66,4 +66,4 @@ Marketplace packaging comes first so the real installation path can be verified 
 - **Real evidence:** Track installation, generated artifacts, agent retrieval, and curator behavior separately. Synthetic fixtures are useful checks, not substitutes for pilot acceptance.
 - **Data:** Keep target code, documents, caches, logs, and generated KB artifacts out of the distribution repository. Use only approved environments, models, and dependencies; no external transfer without approval covering the source data and destination.
 - **Deferred:** Additional language adapters and hosts, broad connectors, native parsers pending approval, a vector backend, and scheduled curation are not prerequisites for the first working release.
-- **Next:** Draft the separate Milestone 1 implementation plan under `docs/plans/` and get it approved before coding. Pilot repo/module, first adapter, approved sources, and model remain open; confirm them before scanning or ingestion.
+- **Next:** Review the [Milestone 1 implementation plan](plans/2026-12-15-m1-github-marketplace.md) before coding. Pilot repo/module, first adapter, approved sources, and model remain open; confirm them before scanning or ingestion.

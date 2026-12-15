@@ -4,13 +4,15 @@ This is the canonical working agreement for people and coding agents in this rep
 
 ## Communication and scope
 
-- Discuss work with the owner in Vietnamese unless requested otherwise. Write source code, repository documentation, commit messages, and pull requests in English.
+- Discuss work with the owner in Vietnamese unless requested otherwise. Write source code, canonical repository documentation, commit messages, and pull requests in English. Provide Vietnamese companion copies of specs and plans as described below.
 - Before editing, inspect the current repository, Git status, and relevant accepted decisions. Preserve unrelated changes. Do not treat a draft, an old plan, or an idea from another repository as approved scope.
 - For non-trivial work, group material questions into one round. Propose what will change, what is out of scope, and how success will be verified. Wait for approval before implementing. Ask again only when scope, architecture, data exposure, or another material risk changes.
 - Approval to implement covers local edits and appropriate checks within the agreed scope. It does not by itself authorize commits, pushes, pull requests, merges, releases, GitHub settings changes, or data transfers. Obtain explicit owner authorization for each of those actions unless the owner has already expressly authorized the specific action.
 
 ## Decisions, specifications, and plans
 
+- Write tracked specs, plans, and roadmaps for any contributor. Use role names and placeholders rather than personal names, unrelated project names, account status, or machine paths. Keep specific test targets and personal handoff notes in a restricted work record, not in this repository. Preserve shared acceptance criteria and publish only sanitized evidence.
+- For every new or updated product spec, feature spec, or implementation plan, create or update a Vietnamese companion next to the canonical English file. Name it by replacing .md with .vi.md. Link to the English original, preserve commands, identifiers, scope, acceptance criteria, and status, and keep the pair in sync in the same change. The English version is authoritative if wording differs.
 - Keep accepted product scope in `docs/PRODUCT_DESIGN.md` and durable architectural decisions in `docs/decisions/` when those documents are created. Use the latest accepted documents, not this agreement, as the source of product requirements.
 - For substantial features, persist the approved design in `docs/specs/` and the approved implementation plan in `docs/plans/` before writing code. Use `YYYY-MM-DD-<short-kebab-description>.md`. A spec defines behavior, boundaries, and acceptance; a plan links the spec and defines the implementation order, affected surfaces, relevant risks, and checks. Small changes need only a proportionate plan.
 - Keep one compact checkpoint with accepted decisions, status, observed evidence, blockers, and the next action. Link a successor plan when a material decision replaces an approved one; do not silently rewrite what was previously accepted.
