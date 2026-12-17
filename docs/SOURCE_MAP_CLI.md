@@ -243,3 +243,16 @@ Ordinary rules end the import prefix. Nested, late, escaping, external,
 query/fragment and dynamic targets are not followed. Assets and CSS
 preprocessors are not indexed by this adapter. See the
 [CSS verification report](reports/2026-12-17-css-import-navigation-v1.md).
+
+## Bash and shell scripts
+
+The CLI reads approved .sh and .bash files (UTF-8, up to 256 KiB). It records
+positioned complete simple function declarations and links initial literal
+dot/source commands using an exact script-path anchor. An entry-script anchor
+assumes invocation through a path containing a slash, not sourcing or a PATH
+lookup. A Bash active-source anchor is also supported.
+
+The graph does not run shell code or resolve dynamic commands. Non-top-level
+function declarations are marked conservatively. Unsupported shell compounds
+may produce diagnostics and limit coverage. See the
+[shell verification report](reports/2026-12-17-shell-navigation-v1.md).

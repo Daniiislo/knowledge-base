@@ -44,7 +44,13 @@ class CiYamlNavigationTest(unittest.TestCase):
         jobs = [(n["path"], n["name"]) for n in graph["nodes"] if n["kind"] == "ci_job"]
         self.assertCountEqual(jobs, [(path, job) for path in (".github/workflows/main.yml", ".gitlab-ci.yml")
                                     for job in ("build", "test")])
-        self.assertEqual(sum(e["reason"] == "unsupported_language" for e in graph["skipped"]), 5)
+        self.assertEqual(graph["skipped"], [
+            {"path": path, "reason": "unsupported_language"} for path in
+            (".github/workflows/nested/ignore.yml", "nested/.github/workflows/ignore.yaml", "nested/.gitlab-ci.yml")
+        ])
+        self.assertEqual([(n["path"], n.get("language")) for n in graph["nodes"]
+                          if n.get("path") in ("ci/build.sh", "ci/ghost.sh")],
+                         [("ci/build.sh", "bash"), ("ci/ghost.sh", "bash")])
         self.assertEqual(len(graph["diagnostics"]), 3)
         serialized = json.dumps(graph)
         for private in ("remote-secret", "secret-sentinel", "ignored-secret"):
