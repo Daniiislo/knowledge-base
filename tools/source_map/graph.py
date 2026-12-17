@@ -126,7 +126,7 @@ def build_graph(
         for site in facts.call_sites:
             graph["call_sites"].append(
                 {
-                    "caller": symbol_ids[site.caller_index],
+                    "caller": file_id if site.caller_index is None else symbol_ids[site.caller_index],
                     "receiver": site.receiver,
                     "name": site.name,
                     "path": relative,

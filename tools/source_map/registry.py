@@ -9,6 +9,7 @@ from .engine import Grammar
 from .extractors import csharp, typescript
 from .models import FileFacts, ResolvedFile
 from .resolvers.csharp import resolve_files as resolve_csharp
+from .resolvers.typescript import resolve_files as resolve_typescript
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,10 @@ class LanguageAdapter:
 
 ADAPTERS = {
     ".cs": LanguageAdapter("csharp", csharp.GRAMMAR, csharp.graph_facts_from_tree, resolve_csharp),
-    ".ts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree),
+    ".ts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
+    ".mts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
+    ".cts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
+    ".tsx": LanguageAdapter("typescript", typescript.TSX_GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
 }
 
 

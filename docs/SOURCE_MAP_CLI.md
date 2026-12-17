@@ -75,10 +75,34 @@ returns declarations, graph metadata, structural relationships, namespaces and
 observed call sites. `registry.py` selects the adapter by extension and runs its
 optional language resolver after all declarations have graph IDs. C# binding,
 using, await and partial-type state remains private to its extractor/resolver;
-TypeScript currently supplies declarations without those C# structures. Supported
-file and declaration nodes include a `language` field. Existing IDs are preserved.
+TypeScript keeps its own module and lexical facts private to its extractor and resolver.
+Supported
+file and declaration nodes include a `language` field. Existing IDs are preserved for unchanged declaration kinds and names.
 
-The implementation follows Graphify's language configuration and resolver-pass separation,
+
+## TypeScript and TSX
+
+The same CLI handles `.ts`, `.tsx`, `.mts`, and `.cts`; TSX selects the JSX-aware
+grammar. The TypeScript extractor records declarations, scopes, imports, exports,
+calls, and locations. The resolver runs after declarations have graph IDs.
+Standalone calls can belong to their source file; malformed files retain
+available structure and diagnostics without asserting uncertain targets.
+
+For module navigation, local links are limited to permitted, tracked files in
+the same graph. File nodes retain static module observations in
+`module_references`, including unresolved specifiers. Relative imports,
+re-exports, and supported runtime-extension substitutions can be linked when
+unambiguous. A type-only binding is not an executable target. A concrete
+TypeScript `calls` edge is labeled `INFERRED`; ambiguous, dynamic, or unsupported
+sites retain a reason rather than matching by name alone. Toolchain-specific
+`tsconfig` paths, external package exports, and runtime dispatch are not modeled.
+
+See the [v1 spec](specs/2026-12-17-typescript-navigation-v1.md) for scope and
+acceptance. The [synthetic scale measurement](../tests/measure_typescript_source_map.py)
+reports exact, wrong, missing and duplicate links, skipped files, diagnostics,
+repeatability, and informational CLI timings. See the [verification report](reports/2026-12-17-typescript-navigation-v1.md) for the measured results and remaining boundaries.
+
+For C#, the implementation follows Graphify's language configuration and resolver-pass separation,
 reviewed at commit `27692ddcecec0e183315329e8f418a7c1ff62244`: `extractors/models.py`,
 `resolver_registry.py`, `extractors/csharp.py`, and
 `tests/test_csharp_foreach_loop_variable.py`. The local Git allowlist, JSON format

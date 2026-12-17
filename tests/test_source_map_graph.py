@@ -146,7 +146,14 @@ class SourceGraphTest(unittest.TestCase):
 
         graph = build_graph(self.root, allow=("src",))
         nodes = {node["id"]: node for node in graph["nodes"]}
-        ownership = [edge for edge in graph["edges"] if edge["relation"] == "method"]
+        methods = [edge for edge in graph["edges"] if edge["relation"] == "method"]
+        ownership = [edge for edge in methods if nodes[edge["source"]]["language"] == "csharp"]
+        typescript = [edge for edge in methods if nodes[edge["source"]]["language"] == "typescript"]
+        self.assertEqual(
+            [(nodes[edge["source"]]["name"], nodes[edge["target"]]["name"], edge["path"],
+              nodes[edge["target"]]["language"]) for edge in typescript],
+            [("Other", "Hint", "src/Other.ts", "typescript")],
+        )
         self.assertCountEqual(
             [
                 (nodes[edge["source"]]["kind"], nodes[edge["source"]]["name"],

@@ -21,7 +21,7 @@ class FileFactsContractTest(unittest.TestCase):
                 self.assertEqual(facts.language, language)
                 self.assertEqual(facts.declarations, [("class", "Session", 1), ("method", method, 3)])
                 if language == "typescript":
-                    self.assertIsNone(facts.resolver_data)
+                    self.assertIsNotNone(facts.resolver_data)
 
     def test_registered_adapter_can_build_and_resolve_without_csharp_facts(self):
         from tools.source_map.engine import Grammar, collect_declarations

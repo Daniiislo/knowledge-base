@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 
 class CallSite(NamedTuple):
-    caller_index: int
+    caller_index: int | None
     receiver: str | None
     name: str
     line: int
