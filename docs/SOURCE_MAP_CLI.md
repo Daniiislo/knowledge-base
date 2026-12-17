@@ -148,3 +148,16 @@ No generated designer code, runtime event execution, template rendering, or
 plugin installation is implied.
 
 See the [Web Forms verification report](reports/2026-12-17-webforms-navigation-v1.md).
+
+## Razor views
+
+The CLI maps bounded `.cshtml` references. A `view_model` edge points to an
+exact C# declaration supported by a qualified name, local namespace directives,
+or a Razor Page's direct `.cshtml.cs` sibling. It connects literal partial
+references and standalone explicit layout assignments when unambiguous. Static
+`~/` assets require an exact target under the approved app's `wwwroot`.
+
+The adapter does not render views, interpret embedded code or apply custom
+view discovery. Conditional markup, ambiguous matches and runtime paths are
+not guessed. Blazor components (`.razor`) are separate.
+See the [Razor verification report](reports/2026-12-17-cshtml-navigation-v1.md).

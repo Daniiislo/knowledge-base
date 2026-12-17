@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from tree_sitter import Node
 
 from .engine import Grammar
-from .extractors import csharp, typescript, webforms
+from .extractors import csharp, cshtml, typescript, webforms
 from .models import FileFacts, ResolvedFile
 from .resolvers.csharp import resolve_files as resolve_csharp
+from .resolvers.cshtml import resolve_files as resolve_cshtml
 from .resolvers.typescript import resolve_files as resolve_typescript
 from .resolvers.webforms import resolve_files as resolve_webforms
 
@@ -45,6 +46,7 @@ ADAPTERS = {
 
 
 ADAPTERS.update(dict.fromkeys((".aspx", ".ascx", ".master"), _WEBFORMS))
+ADAPTERS[".cshtml"] = RawAdapter("razor_view", cshtml.read_file_facts, resolve_cshtml, ("csharp",))
 
 
 def resolve_graph(graph: dict, files: list[ResolvedFile]) -> None:
