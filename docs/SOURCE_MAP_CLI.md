@@ -1,0 +1,93 @@
+# Source map CLI
+
+Run these commands from the Knowledge Base checkout with its development
+environment installed. The CLI reads approved Git-tracked source files. It does
+not build or execute the scanned project.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.source_map build --repo F:/example --allow src --output graph.json
+.\.venv\Scripts\python.exe -m tools.source_map query --graph graph.json --symbol Hint --direction in --relation calls
+```
+
+Repeat `--allow` to scan more paths and add `--exclude` to narrow the scope.
+Paths given to either option are relative to the scanned repository. The output
+path is relative to the current directory unless you supply an absolute path.
+Use a new output path: the CLI refuses to overwrite an existing file.
+
+The graph contains `nodes`, `edges`, observed `call_sites`, `skipped`
+files, and `diagnostics` for partial extraction. Diagnostics include the
+repository-relative path, one-based line and byte column, and reason.
+A recoverable syntax error does not discard all usable facts in the file.
+C# anonymous callables and executable property/accessor regions are reported
+as unsupported, not assigned to the enclosing declaration as calls. Automatic
+properties without code or an initializer are not flagged.
+
+The scanner does not evaluate C# build defines. In a callable containing an
+unresolved `#if`, call sites stay visible but unresolved: branch-dependent
+local bindings can affect calls after `#endif`. For file- or type-level
+directives, inferred bindings involving the affected file are conservative;
+declarations inside a directive carry `configuration_dependent: true`.
+Build-dependent syntax is not evidence that a specific branch ran.
+
+C# type annotations can appear in `type_uses` even when no edge is
+inferred. A call site without a matching `calls` edge records a call the
+extractor saw but could not confidently link. An `INFERRED` edge is source
+analysis, not proof of runtime dispatch.
+
+Query matches names, qualified names, or IDs exactly. If several nodes share a
+name, the result lists them separately with their source paths and adjacent
+edges. Use the node ID to select one. Query also reports graph-wide
+`coverage`: diagnostic availability, diagnostics, skipped files, and the
+number of observed unresolved calls. No incoming edge in the graph is not
+proof that a symbol has no callers. Older snapshots without diagnostics
+report `diagnostics_available: false`.
+
+## Supported resolution and extension boundary
+
+C# call resolution covers lexical bare calls, ordinary positional arguments,
+provably unique overloads, named local functions and direct conditional access.
+Observed sites carry `resolution`; unresolved sites also include a `reason`.
+Conditional sites and their edges include `conditional: true`, which describes
+possible static execution rather than guaranteed execution or runtime dispatch.
+Definition nodes include one-based `byte_column` evidence; overload parameter
+metadata retains modifiers and generic arity for disambiguation on the same line.
+
+| Surface | Current behavior |
+| --- | --- |
+| `Finish()` / `this.Finish()` | Lexical variable/delegate and local-function shadowing precedes own-type member lookup; own private and static bare members are supported. |
+| `worker.Record(1)` | Matches ordinary positional signatures using known literal or declared variable types. |
+| Overloads | Exact types and proven implicit numeric conversions select a unique better target; uncertain candidates remain unresolved. |
+| Local functions | Separate declarations and call ownership, forward invocation, recursion, scoped visibility and visible binding captures. |
+| `worker?.Hint()` | Records the conditional site and resolves the static target when the receiver/signature is known. |
+| Plain calls on nullable value types | Keep the call as unresolved rather than bind it to an instance method on the underlying struct. Conditional access and nullable reference annotations keep their existing behavior. |
+| `order.Team.Lead.Go()` | Follows public readable instance fields/properties from a typed parameter or local when each type is uniquely identified. |
+| Complex receivers and unknown aliases/types | Observed when the callee syntax is readable; unresolved without name-only fallback. |
+| Generic substitution, optional/named/ref/params arguments | Retain observed sites and explicit unresolved reasons where applicability is outside the supported policy. |
+| Lambda bodies, inherited calls, indexers, factory-return chains and implicit constructors | Outside supported resolution; anonymous bodies have a diagnostic instead of an invented owner. |
+
+Unknown foreach/pattern/deconstruction bindings still block unrelated fallback.
+Explicit `global::` paths bypass relative namespace lookup; ordinary qualified
+paths respect lexical namespace and nested-type scope. Invalid source is useful
+for syntax tests but must be excluded from compiler-clean correctness claims.
+
+`models.py` defines the shared `FileFacts` and `ResolvedFile` contract. Each adapter
+returns declarations, graph metadata, structural relationships, namespaces and
+observed call sites. `registry.py` selects the adapter by extension and runs its
+optional language resolver after all declarations have graph IDs. C# binding,
+using, await and partial-type state remains private to its extractor/resolver;
+TypeScript currently supplies declarations without those C# structures. Supported
+file and declaration nodes include a `language` field. Existing IDs are preserved.
+
+The implementation follows Graphify's language configuration and resolver-pass separation,
+reviewed at commit `27692ddcecec0e183315329e8f418a7c1ff62244`: `extractors/models.py`,
+`resolver_registry.py`, `extractors/csharp.py`, and
+`tests/test_csharp_foreach_loop_variable.py`. The local Git allowlist, JSON format
+and common traversal location deliberately follow this repository's requirements.
+Paired AST extraction and directed graph assembly against installed Graphify
+0.9.130 has been exercised on the same synthetic fixtures, with separate Roslyn
+checks of source targets. Graphify output is a comparison reference, not a
+correctness oracle. Host `init`/`ask` acceptance has not been performed.
+
+C# syntax/signature extraction remains in `extractors/csharp.py`; C# name,
+callable and overload resolution remains in `resolvers/csharp.py`. No additional
+per-feature C# files or common-language special cases are required.
