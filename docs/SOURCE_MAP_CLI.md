@@ -115,3 +115,17 @@ correctness oracle. Host `init`/`ask` acceptance has not been performed.
 C# syntax/signature extraction remains in `extractors/csharp.py`; C# name,
 callable and overload resolution remains in `resolvers/csharp.py`. No additional
 per-feature C# files or common-language special cases are required.
+
+## JavaScript and JSX
+
+The CLI also reads `.js`, `.jsx`, `.mjs`, and `.cjs` using the existing
+JSX-aware grammar. It records JavaScript declarations and supported local calls,
+including browser scripts, IIFE bodies, classes, and JSX expressions. Relative
+ES module links are limited to unambiguous scanned files. JavaScript imports
+do not substitute TypeScript source for an explicit runtime path.
+
+`.cjs` supports local lexical navigation only. CommonJS and AMD module bridges,
+browser globals spanning multiple scripts, JSX tags, and frontend routes are
+not linked. When TS-only shapes, direct `eval`/`with`, or unsupported module
+syntax make the file uncertain, the extractor does not assert runtime links.
+See the [JavaScript verification report](reports/2026-12-17-javascript-navigation-v1.md).

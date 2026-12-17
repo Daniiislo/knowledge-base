@@ -1,4 +1,4 @@
-"""Collect TypeScript syntax and lexical facts without resolving project paths."""
+"""Collect TypeScript and JavaScript syntax facts without resolving project paths."""
 
 from dataclasses import dataclass, field
 import re
@@ -6,7 +6,7 @@ import re
 from tree_sitter import Node
 
 from ..engine import Grammar, parse_root
-from ..models import CallSite, FileFacts
+from ..models import CallSite, Diagnostic, FileFacts
 
 
 GRAMMAR = Grammar("tree_sitter_typescript", "language_typescript")
@@ -38,6 +38,15 @@ _BLOCK_SCOPES = {
 }
 _SIMPLE_NAMES = {"identifier", "type_identifier", "property_identifier", "private_property_identifier"}
 _TYPE_DECLARATIONS = {"interface", "type_alias"}
+# A TypeScript grammar accepts some shapes that are invalid or have a different meaning in JS.
+_JS_UNCERTAIN_NODES = {
+    "abstract_class_declaration", "abstract_method_signature", "accessibility_modifier",
+    "ambient_declaration", "as_expression", "enum_declaration", "function_signature",
+    "import_alias", "import_require_clause", "interface_declaration", "internal_module",
+    "method_signature", "non_null_expression", "optional_parameter", "satisfies_expression",
+    "type_alias_declaration", "type_annotation",
+    "type_arguments", "type_assertion", "type_parameters",
+}
 
 
 @dataclass(frozen=True)
@@ -108,6 +117,11 @@ class TypeScriptFacts:
     calls: list[CallContext] = field(default_factory=list)
     types: list[TypeRelationship] = field(default_factory=list)
     has_syntax_error: bool = False
+    javascript_syntax_unverified: bool = False
+
+    @property
+    def runtime_uncertain(self) -> bool:
+        return self.has_syntax_error or self.javascript_syntax_unverified
 
 
 @dataclass(frozen=True)
@@ -156,10 +170,11 @@ def _bound_names(pattern: Node | None):
 
 
 class _Extractor:
-    def __init__(self, source: bytes, root: Node):
+    def __init__(self, source: bytes, root: Node, language: str = "typescript", *, commonjs: bool = False):
         self.source = source
+        self.commonjs = commonjs
         self.data = TypeScriptFacts(has_syntax_error=root.has_error)
-        self.facts = FileFacts("typescript", [], resolver_data=self.data)
+        self.facts = FileFacts(language, [], resolver_data=self.data)
         self.assigned_values: dict[Node, int] = {}
         self.names: dict[int, str] = {}
 
@@ -509,6 +524,13 @@ class _Extractor:
         while pending:
             node, context = pending.pop()
             kind = node.type
+            if self.facts.language == "javascript" and self.javascript_uncertain(node):
+                self.data.javascript_syntax_unverified = True
+                self.facts.diagnostics.append(Diagnostic(
+                    "unsupported_or_ambiguous_javascript_syntax", *_position(node),
+                ))
+                # Drop ambiguous or dynamic subtrees before they can contribute misleading facts.
+                continue
             if kind == "ambient_declaration":
                 context = _Context(context.scope, context.owner, context.class_owner, context.static, True)
             if kind in _BLOCK_SCOPES:
@@ -573,6 +595,33 @@ class _Extractor:
             pending.extend((child, context) for child in reversed(node.named_children))
         return self.facts
 
+    def javascript_uncertain(self, node: Node) -> bool:
+        # Sloppy scripts can introduce hidden lexical bindings through with or direct eval.
+        if node.type == "with_statement" or node.type in _JS_UNCERTAIN_NODES:
+            return True
+        if node.type == "call_expression":
+            callee = _field(node, "function")
+            while callee is not None and callee.type == "parenthesized_expression":
+                parts = [part for part in callee.named_children if part.type != "comment"]
+                callee = parts[0] if len(parts) == 1 else None
+            if callee is not None and callee.type in _JS_UNCERTAIN_NODES:
+                return True
+            if self.simple_name(callee) == "eval":
+                return True
+        if node.type in {"call_expression", "new_expression", "instantiation_expression"}:
+            return _child(node, "type_arguments") is not None
+        if node.type == "import_statement":
+            # The graph has no loader policy for arbitrary import attributes.
+            return (self.commonjs or _token(node, "type") or
+                    _child(node, "import_require_clause") is not None or
+                    _child(node, "import_attribute") is not None)
+        if node.type == "export_statement":
+            return (self.commonjs or _token(node, "type") or _token(node, "=") or
+                    _child(node, "import_attribute") is not None)
+        if node.type in {"import_specifier", "export_specifier"}:
+            return _token(node, "type")
+        return False
+
 
 def extract_declarations(source: bytes) -> list[tuple[str, str, int]]:
     """Return normalized declarations from a standalone TypeScript snippet."""
@@ -585,3 +634,13 @@ def declarations_from_tree(root: Node, source: bytes) -> list[tuple[str, str, in
 
 def graph_facts_from_tree(root: Node, source: bytes) -> FileFacts:
     return _Extractor(source, root).walk(root)
+
+
+def javascript_facts_from_tree(root: Node, source: bytes) -> FileFacts:
+    """Use the shared JSX-aware reader for bounded JavaScript syntax."""
+    return _Extractor(source, root, "javascript").walk(root)
+
+
+def commonjs_facts_from_tree(root: Node, source: bytes) -> FileFacts:
+    """Read local CommonJS calls without treating ESM syntax as valid in .cjs."""
+    return _Extractor(source, root, "javascript", commonjs=True).walk(root)

@@ -1,0 +1,2 @@
+function save() {}
+export = save;

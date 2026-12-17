@@ -1,4 +1,4 @@
-"""Resolve bounded TypeScript links from extracted facts, not project execution."""
+"""Resolve bounded TypeScript and JavaScript links without project execution."""
 
 from dataclasses import dataclass
 import posixpath
@@ -8,6 +8,7 @@ from ..models import ResolvedFile
 
 
 _TYPESCRIPT_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
+_JAVASCRIPT_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs")
 _DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
 _REPLACEMENTS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 
@@ -20,7 +21,7 @@ class Target:
     # An absent index means an ES module namespace, never a callable symbol.
 
 
-def _relative_candidates(path: str, reference: str) -> tuple[str, ...]:
+def _relative_candidates(path: str, reference: str, language: str) -> tuple[str, ...]:
     # Resolution is restricted to repository-relative, scanned filenames.
     if not reference.startswith(("./", "../")) or "\\" in reference or "\0" in reference:
         return ()
@@ -28,13 +29,22 @@ def _relative_candidates(path: str, reference: str) -> tuple[str, ...]:
     if candidate in (".", "..") or candidate.startswith(("../", "/")):
         return ()
     base, suffix = posixpath.splitext(candidate)
-    if suffix in _REPLACEMENTS:
+    if suffix in _JAVASCRIPT_SUFFIXES:
+        # JavaScript ESM denotes a runtime path, not a TypeScript source substitution.
+        if language == "javascript":
+            return (candidate,)
         return (candidate, *(base + ext for ext in _REPLACEMENTS[suffix]))
     if suffix in _TYPESCRIPT_SUFFIXES:
+        return () if language == "javascript" else (candidate,)
+    # JavaScript does not reinterpret explicit asset suffixes as scripts.
+    if language == "javascript" and suffix:
         return (candidate,)
-    # Dotted file stems are legitimate: "./feature.test" can name feature.test.ts.
-    return (candidate, *(candidate + ext for ext in _TYPESCRIPT_SUFFIXES),
-            *(f"{candidate}/index{ext}" for ext in _TYPESCRIPT_SUFFIXES))
+    # Preserve TypeScript's dotted-stem lookup (e.g. "./feature.test" -> feature.test.ts).
+    suffixes = _JAVASCRIPT_SUFFIXES
+    if language == "typescript":
+        suffixes = _TYPESCRIPT_SUFFIXES + suffixes
+    return (candidate, *(candidate + ext for ext in suffixes),
+            *(f"{candidate}/index{ext}" for ext in suffixes))
 
 
 class _Resolver:
@@ -93,14 +103,17 @@ class _Resolver:
             return None, "unknown_module_source"
         key = (path, name)
         if key not in self.module_cache:
-            options = _relative_candidates(path, name)
+            language = self.files[path].facts.language
+            options = _relative_candidates(path, name, language)
             present = [candidate for candidate in options if candidate in self.file_ids]
             if len(present) > 1:
                 result = None, "ambiguous_module"
             elif not options:
                 result = None, "external_or_unconfigured_module"
             elif not present or present[0] not in self.facts:
-                result = None, "module_not_in_scanned_typescript"
+                result = None, f"module_not_in_scanned_{language}"
+            elif self.files[present[0]].facts.language == "javascript" and self.facts[present[0]].runtime_uncertain:
+                result = None, "javascript_module_syntax_not_verified"
             else:
                 result = present[0], None
             self.module_cache[key] = result
@@ -267,6 +280,8 @@ class _Resolver:
         path, name, caller = call["path"], call["name"], call["caller"]
         if self.facts[path].has_syntax_error:
             return None, "file_has_syntax_errors"
+        if self.facts[path].javascript_syntax_unverified:
+            return None, "javascript_syntax_not_verified"
         if path.endswith(_DECLARATION_SUFFIXES):
             return None, "declaration_file_no_runtime"
         if not context.direct:
@@ -281,7 +296,7 @@ class _Resolver:
         if target is None or target.index is None:
             return None, reason or "module_namespace_not_callable"
         node = self.node(target)
-        if self.facts[target.path].has_syntax_error or node.get("ambient"):
+        if self.facts[target.path].runtime_uncertain or node.get("ambient"):
             return None, "runtime_declaration_not_verified"
         if call.get("kind") == "constructor":
             if node["kind"] != "class":
@@ -301,7 +316,10 @@ class _Resolver:
         result = []
         records = []
         for reference in self.facts[file.path].modules:
-            target, reason = self.module(file.path, reference.source)
+            if file.facts.language == "javascript" and self.facts[file.path].runtime_uncertain:
+                target, reason = None, "javascript_module_syntax_not_verified"
+            else:
+                target, reason = self.module(file.path, reference.source)
             detail = {
                 "specifier": reference.spelling,
                 "kind": reference.kind,
@@ -320,6 +338,8 @@ class _Resolver:
         return result
 
     def type_edges(self, file: ResolvedFile) -> list[dict]:
+        if file.facts.language == "javascript" and self.facts[file.path].runtime_uncertain:
+            return []
         result = []
         for ref in self.facts[file.path].types:
             binding = self.lookup(file.path, ref.scope, ref.name, types=True)

@@ -26,16 +26,21 @@ ADAPTERS = {
     ".mts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
     ".cts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
     ".tsx": LanguageAdapter("typescript", typescript.TSX_GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
+    ".js": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.javascript_facts_from_tree, resolve_typescript),
+    ".jsx": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.javascript_facts_from_tree, resolve_typescript),
+    ".mjs": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.javascript_facts_from_tree, resolve_typescript),
+    ".cjs": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.commonjs_facts_from_tree, resolve_typescript),
 }
 
 
 def resolve_graph(graph: dict, files: list[ResolvedFile]) -> None:
     """Run each active language once after shared assembly has assigned graph IDs."""
-    completed = set()
+    # JavaScript and TypeScript share an ordered resolution pass for mixed modules.
+    families = {}
     for adapter in ADAPTERS.values():
-        if adapter.language in completed or adapter.resolve is None:
-            continue
-        completed.add(adapter.language)
-        language_files = [file for file in files if file.facts.language == adapter.language]
+        if adapter.resolve is not None:
+            families.setdefault(adapter.resolve, set()).add(adapter.language)
+    for resolve, languages in families.items():
+        language_files = [file for file in files if file.facts.language in languages]
         if language_files:
-            graph["edges"].extend(adapter.resolve(graph, language_files))
+            graph["edges"].extend(resolve(graph, language_files))
