@@ -51,7 +51,7 @@ def build_graph(
         file_node = {"id": file_id, "kind": "file", "name": path.name, "path": relative}
         graph["nodes"].append(file_node)
         try:
-            facts = read_file_facts(resolved)
+            facts = read_file_facts(resolved, relative=relative)
         except UnsupportedSourceError:
             graph["skipped"].append({"path": relative, "reason": "unsupported_language"})
             continue

@@ -215,3 +215,18 @@ positions. Values, custom sections, attributes, external configuration paths,
 and other XML/config files are not indexed. DTDs and external entities are
 refused; no MSBuild, IIS or configuration code runs. See the
 [XML verification report](reports/2026-12-17-xml-navigation-v1.md).
+
+## GitHub Actions and GitLab CI workflows
+
+Only direct YAML files under the root .github/workflows directory and the root
+.gitlab-ci.yml are opened by this adapter. It records direct
+job declarations and literal local needs, linked by exact job name in the same
+file. GitHub steps may link a single literal shell script path to an approved
+tracked file when a preceding ordinary repository checkout and compatible
+runtime settings are visible. The relation is a source reference, not proof of
+execution; default runner and CI expressions are not evaluated.
+
+General YAML, unsupported multiline shapes, aliases and unsafe dependency forms
+are not expanded. GitLab includes, external needs, workflow commands, environment
+values and CI expressions are never exported. See the
+[CI YAML verification report](reports/2026-12-17-ci-yaml-navigation-v1.md).

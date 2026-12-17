@@ -7,9 +7,10 @@ from pathlib import Path
 from tree_sitter import Node
 
 from .engine import Grammar
-from .extractors import blazor, csharp, cshtml, package_json, typescript, vue, webforms, xml_structure
+from .extractors import blazor, ci_yaml, csharp, cshtml, package_json, typescript, vue, webforms, xml_structure
 from .models import FileFacts, ResolvedFile
 from .resolvers.blazor import resolve_files as resolve_blazor
+from .resolvers.ci_yaml import resolve_files as resolve_ci_yaml
 from .resolvers.csharp import resolve_files as resolve_csharp
 from .resolvers.cshtml import resolve_files as resolve_cshtml
 from .resolvers.package_json import resolve_files as resolve_package_json
@@ -71,11 +72,28 @@ FILE_ADAPTERS = {
 }
 
 
+_WORKFLOW_ADAPTERS = {
+    "github": RawAdapter("github_actions_yaml", ci_yaml.read_github, resolve_ci_yaml, max_bytes=ci_yaml.MAX_BYTES),
+    "gitlab": RawAdapter("gitlab_ci_yaml", ci_yaml.read_gitlab, resolve_ci_yaml, max_bytes=ci_yaml.MAX_BYTES),
+}
+
+
+def select_adapter(path: Path, relative: str | None = None) -> LanguageAdapter | RawAdapter | None:
+    # Only the exact repository-relative CI profiles select readers for YAML.
+    if relative == ".gitlab-ci.yml":
+        return _WORKFLOW_ADAPTERS["gitlab"]
+    if relative is not None:
+        parts = relative.split("/")
+        if len(parts) == 3 and parts[:2] == [".github", "workflows"] and path.suffix in (".yml", ".yaml"):
+            return _WORKFLOW_ADAPTERS["github"]
+    return FILE_ADAPTERS.get(path.name) or ADAPTERS.get(path.suffix.lower())
+
+
 def resolve_graph(graph: dict, files: list[ResolvedFile], root: Path) -> None:
     """Run each active language once after shared assembly has assigned graph IDs."""
     # JavaScript and TypeScript share an ordered resolution pass for mixed modules.
     families = {}
-    adapters = (*ADAPTERS.values(), *FILE_ADAPTERS.values())
+    adapters = (*ADAPTERS.values(), *FILE_ADAPTERS.values(), *_WORKFLOW_ADAPTERS.values())
     for adapter in adapters:
         if adapter.resolve is not None:
             languages, context = families.setdefault(adapter.resolve, (set(), set()))
