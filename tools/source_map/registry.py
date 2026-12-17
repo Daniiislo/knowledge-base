@@ -7,7 +7,7 @@ from pathlib import Path
 from tree_sitter import Node
 
 from .engine import Grammar
-from .extractors import blazor, csharp, cshtml, package_json, typescript, vue, webforms
+from .extractors import blazor, csharp, cshtml, package_json, typescript, vue, webforms, xml_structure
 from .models import FileFacts, ResolvedFile
 from .resolvers.blazor import resolve_files as resolve_blazor
 from .resolvers.csharp import resolve_files as resolve_csharp
@@ -16,6 +16,7 @@ from .resolvers.package_json import resolve_files as resolve_package_json
 from .resolvers.typescript import resolve_files as resolve_typescript
 from .resolvers.vue import resolve_files as resolve_vue
 from .resolvers.webforms import resolve_files as resolve_webforms
+from .resolvers.xml_structure import resolve_files as resolve_projects
 
 
 @dataclass(frozen=True)
@@ -57,9 +58,14 @@ ADAPTERS[".cshtml"] = RawAdapter("razor_view", cshtml.read_file_facts, resolve_c
 
 ADAPTERS[".razor"] = RawAdapter("blazor", blazor.read_file_facts, resolve_with_root=resolve_blazor)
 ADAPTERS[".vue"] = RawAdapter("vue", vue.read_file_facts, resolve_vue)
+ADAPTERS[".csproj"] = RawAdapter("msbuild_project", xml_structure.read_project, resolve_projects,
+                                 max_bytes=xml_structure.MAX_BYTES)
+_WEB_CONFIG = RawAdapter("web_config", xml_structure.read_web_config, max_bytes=xml_structure.MAX_BYTES)
 
 
 FILE_ADAPTERS = {
+    "Web.config": _WEB_CONFIG,
+    "web.config": _WEB_CONFIG,
     "package.json": RawAdapter("package_json", package_json.read_file_facts, resolve_package_json,
                                max_bytes=package_json.MAX_BYTES),
 }

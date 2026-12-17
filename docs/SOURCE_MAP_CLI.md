@@ -201,3 +201,17 @@ Other commands remain unresolved without retaining their values.
 No other JSON is opened by this adapter. It does not evaluate npm lifecycle
 hooks, dependency versions, shell syntax, arguments, or runtime environment.
 See the [package.json verification report](reports/2026-12-17-package-json-navigation-v1.md).
+
+## XML project references and Web.config
+
+`.csproj` files can produce a positioned `project_reference` edge for an
+explicit literal `ProjectReference Include` under a project-level
+`ItemGroup`. Only exact approved tracked project files qualify. Conditional
+sites record which structural levels declare a condition, without retaining
+or evaluating expressions. This is not the evaluated MSBuild dependency graph.
+
+`Web.config` and `web.config` produce only fixed direct section names and their
+positions. Values, custom sections, attributes, external configuration paths,
+and other XML/config files are not indexed. DTDs and external entities are
+refused; no MSBuild, IIS or configuration code runs. See the
+[XML verification report](reports/2026-12-17-xml-navigation-v1.md).
