@@ -1,0 +1,4 @@
+# Markdown navigation v1
+Read only approved tracked UTF-8 .md up to 256 KiB, using original byte positions. Record plain top-level ATX heading evidence and simple inline local links. Bind an exact simple GitHub-style fragment only when the target heading set is supported and unambiguous. Use only exact approved graph file nodes; never fetch targets.
+Fence front matter, indented/fenced code, inline code, comments/HTML and unsupported containers. Do not guess complex/image/reference paths or unavailable fragments, and do not export prose, URL values, queries or instructions. This is document navigation, not rendering or semantic ingestion.
+References: https://spec.commonmark.org/0.31.2/ and https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax.

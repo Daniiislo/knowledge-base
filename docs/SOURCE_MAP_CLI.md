@@ -270,3 +270,15 @@ No CWD fallback, call-operator interception, module import, arbitrary command
 parsing or execution is performed. Comments, strings, nested blocks and
 unresolved paths do not create speculative links. See the
 [PowerShell verification report](reports/2026-12-17-powershell-navigation-v1.md).
+
+## Markdown documents
+
+Approved UTF-8 .md files (up to 256 KiB) supply plain top-level ATX heading
+positions (including plain Unicode names) and exact local inline links. A simple ASCII GitHub-style
+fragment is linked only when the entire target heading set is unambiguous.
+Ordinary links can point at any exact approved tracked file.
+
+The reader excludes code, images, reference definitions, unsupported Markdown
+or HTML contexts, and dynamic, external, query or unsafe relative destinations.
+It does not fetch URLs, render Markdown, or ingest semantic knowledge. See the
+[Markdown verification report](reports/2026-12-17-markdown-navigation-v1.md).
