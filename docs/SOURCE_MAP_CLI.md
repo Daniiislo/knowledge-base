@@ -189,3 +189,15 @@ reasons stay available without retaining template values or script bodies.
 Dynamic/bound selectors, opaque blocks, setup and computed/spread registration
 are not expanded. See the
 [Vue verification report](reports/2026-12-17-vue-sfc-navigation-v1.md).
+
+## npm script manifests
+
+Only the exact filename `package.json` is read for this adapter, up to
+256 KiB. It exposes safe direct script names and original key positions. A
+complete literal `npm run name` can link to a script in the same manifest, and
+`node ./tools/run.js` can link to an exact approved file in the same package.
+Other commands remain unresolved without retaining their values.
+
+No other JSON is opened by this adapter. It does not evaluate npm lifecycle
+hooks, dependency versions, shell syntax, arguments, or runtime environment.
+See the [package.json verification report](reports/2026-12-17-package-json-navigation-v1.md).

@@ -2,7 +2,7 @@ from pathlib import Path
 
 from .engine import parse_root
 from .models import Diagnostic, FileFacts
-from .registry import ADAPTERS, RawAdapter
+from .registry import ADAPTERS, FILE_ADAPTERS, RawAdapter
 
 
 class UnsupportedSourceError(ValueError):
@@ -25,10 +25,17 @@ def read_file_facts(path: Path) -> FileFacts:
     """Read declarations and supported relationships for graph assembly."""
     # Select the adapter before reading, so unsupported assets and markers stay unopened.
     suffix = path.suffix.lower()
-    adapter = ADAPTERS.get(suffix)
+    adapter = FILE_ADAPTERS.get(path.name) or ADAPTERS.get(suffix)
     if adapter is None:
         raise UnsupportedSourceError(f"Unsupported source extension: {suffix or '(none)'}")
-    source = _read_utf8_source(path)
+    if isinstance(adapter, RawAdapter) and adapter.max_bytes is not None:
+        with path.open("rb") as handle:
+            source = handle.read(adapter.max_bytes + 1)
+        if len(source) > adapter.max_bytes:
+            return FileFacts(adapter.language, [], diagnostics=[Diagnostic("source_too_large", 1, 1)])
+        source.decode("utf-8")
+    else:
+        source = _read_utf8_source(path)
     if isinstance(adapter, RawAdapter):
         return adapter.extract(source)
     root = parse_root(source, adapter.grammar)

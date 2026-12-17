@@ -7,11 +7,12 @@ from pathlib import Path
 from tree_sitter import Node
 
 from .engine import Grammar
-from .extractors import blazor, csharp, cshtml, typescript, vue, webforms
+from .extractors import blazor, csharp, cshtml, package_json, typescript, vue, webforms
 from .models import FileFacts, ResolvedFile
 from .resolvers.blazor import resolve_files as resolve_blazor
 from .resolvers.csharp import resolve_files as resolve_csharp
 from .resolvers.cshtml import resolve_files as resolve_cshtml
+from .resolvers.package_json import resolve_files as resolve_package_json
 from .resolvers.typescript import resolve_files as resolve_typescript
 from .resolvers.vue import resolve_files as resolve_vue
 from .resolvers.webforms import resolve_files as resolve_webforms
@@ -31,6 +32,7 @@ class RawAdapter:
     extract: Callable[[bytes], FileFacts]
     resolve: Callable[[dict, list[ResolvedFile]], list[dict]] | None = None
     context_languages: tuple[str, ...] = ()
+    max_bytes: int | None = None
     resolve_with_root: Callable[[dict, list[ResolvedFile], Path], list[dict]] | None = None
 
 
@@ -57,11 +59,18 @@ ADAPTERS[".razor"] = RawAdapter("blazor", blazor.read_file_facts, resolve_with_r
 ADAPTERS[".vue"] = RawAdapter("vue", vue.read_file_facts, resolve_vue)
 
 
+FILE_ADAPTERS = {
+    "package.json": RawAdapter("package_json", package_json.read_file_facts, resolve_package_json,
+                               max_bytes=package_json.MAX_BYTES),
+}
+
+
 def resolve_graph(graph: dict, files: list[ResolvedFile], root: Path) -> None:
     """Run each active language once after shared assembly has assigned graph IDs."""
     # JavaScript and TypeScript share an ordered resolution pass for mixed modules.
     families = {}
-    for adapter in ADAPTERS.values():
+    adapters = (*ADAPTERS.values(), *FILE_ADAPTERS.values())
+    for adapter in adapters:
         if adapter.resolve is not None:
             languages, context = families.setdefault(adapter.resolve, (set(), set()))
             languages.add(adapter.language)
@@ -74,7 +83,7 @@ def resolve_graph(graph: dict, files: list[ResolvedFile], root: Path) -> None:
             graph["edges"].extend(resolve(graph, language_files))
 
     # Some read-only resolvers need metadata from approved project marker files.
-    contextual = {adapter.language: adapter.resolve_with_root for adapter in ADAPTERS.values()
+    contextual = {adapter.language: adapter.resolve_with_root for adapter in adapters
                   if isinstance(adapter, RawAdapter) and adapter.resolve_with_root is not None}
     for language, resolve in contextual.items():
         if language in active:
