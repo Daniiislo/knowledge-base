@@ -161,3 +161,18 @@ The adapter does not render views, interpret embedded code or apply custom
 view discovery. Conditional markup, ambiguous matches and runtime paths are
 not guessed. Blazor components (`.razor`) are separate.
 See the [Razor verification report](reports/2026-12-17-cshtml-navigation-v1.md).
+
+## Blazor components
+
+The CLI recognizes literal component tags in `.razor` markup and emits
+`uses_component` edges only for an exact, unique source in the same approved
+project. Component file nodes expose positioned `component_directives` and
+`component_references`, plus the evidence for a qualified component identity.
+Namespace evidence can come from the file, an ancestor `_Imports.razor`, or a
+bounded SDK project convention; unsatisfied or ambiguous observations stay unresolved.
+
+This adapter does not evaluate MSBuild or Blazor. It does not bind routes,
+events, child-content parameters, dynamic tags, or tags in conditional Razor
+code. Project metadata is read only for active Blazor analysis, and only from
+an exact approved project marker. See the
+[Blazor verification report](reports/2026-12-17-blazor-navigation-v1.md).

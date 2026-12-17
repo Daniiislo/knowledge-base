@@ -185,6 +185,44 @@ def _control_end(source: bytes, word: bytes, cursor: int, *, depth: int = 0) -> 
                 word, cursor = more[0], more.end()
 
 
+def _razor_tag_end(source: bytes, cursor: int) -> int:
+    """Find a tag boundary without treating quotes inside Razor code as HTML quotes."""
+    quote = 0
+    while cursor < len(source):
+        char = source[cursor]
+        if source.startswith(b"@@", cursor):
+            cursor += 2
+            continue
+        if source.startswith((b"@(", b"@{"), cursor):
+            end = _balanced_end(source, cursor + 1)
+            if end is None:
+                return -1
+            cursor = end
+            continue
+        if (end := _razor_comment_end(source, cursor)) is not None:
+            if end == -1:
+                return -1
+            cursor = end
+            continue
+        if char == ord("@") and (word := _WORD.match(source, cursor + 1)) is not None:
+            end = _skip_expression(source, word[0], word.end(), depth=0)
+            if end is None:
+                return -1
+            cursor = end
+            continue
+        if quote:
+            if char == quote:
+                quote = 0
+        elif char in b"'\"":
+            quote = char
+        elif char == ord(">"):
+            return cursor
+        elif char == ord("<"):
+            return -1
+        cursor += 1
+    return -1
+
+
 def _fragment_end(source: bytes, opening: int, *, depth: int) -> int | None:
     """Skip HTML inside an opaque code region without counting literal HTML braces."""
     if depth >= 64:
@@ -228,7 +266,7 @@ def _fragment_end(source: bytes, opening: int, *, depth: int) -> int | None:
         if tag is None:
             cursor = pos + 1
             continue
-        end = _tag_end(source, tag.end(), b">")
+        end = _razor_tag_end(source, tag.end())
         if end == -1:
             return None
         cursor = end + 1
@@ -369,11 +407,27 @@ class _Reader:
         match = _TAG_NAME.match(self.source, pos + 1)
         if match is None:
             return pos + 1
-        tag = match.group().decode("ascii").lower()
-        end = _tag_end(self.source, match.end(), b">")
+        name = match.group().decode("ascii")
+        end = self.end_of_tag(match.end())
         if end == -1:
             return None
-        attrs = self.markup.attributes(match.end(), end)
+        self.observe_tag(name, pos, match.end(), end)
+        tag = name.lower()
+        if self.is_raw_tag(name):
+            return (_fragment_end(self.source, pos, depth=0) if tag == "template"
+                    else _raw_region_end(self.source, end + 1, tag))
+        return end + 1
+
+    @staticmethod
+    def is_raw_tag(name: str) -> bool:
+        return name.lower() in _RAW_TAGS
+
+    def end_of_tag(self, cursor: int) -> int:
+        return _razor_tag_end(self.source, cursor)
+
+    def observe_tag(self, name: str, pos: int, attrs_start: int, attrs_end: int) -> None:
+        tag = name.lower()
+        attrs = self.markup.attributes(attrs_start, attrs_end)
         if attrs is not None:
             kind, name = {"partial": ("view_partial", "name"), "script": ("script", "src"),
                           "img": ("image", "src"), "link": ("stylesheet", "href")}.get(tag, (None, None))
@@ -382,10 +436,7 @@ class _Reader:
                 kind = None
             if kind is not None and (attribute := attrs.get(name)) is not None:
                 self.data.references.append(self.reference(kind, attribute.location, attribute.value, attribute.reason))
-        if tag in _RAW_TAGS:
-            return (_fragment_end(self.source, pos, depth=0) if tag == "template"
-                    else _raw_region_end(self.source, end + 1, tag))
-        return end + 1
+
 
     def read_code(self, start: int, *, layout: bool = False) -> int | None:
         end = _balanced_end(self.source, start, allow_markup=self.source[start] == ord("{"))

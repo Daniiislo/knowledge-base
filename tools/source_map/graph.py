@@ -139,5 +139,5 @@ def build_graph(
             )
 
     # Resolve only after every approved file has contributed its declarations.
-    resolve_graph(graph, files)
+    resolve_graph(graph, files, root)
     return graph

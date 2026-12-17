@@ -90,6 +90,7 @@ class RazorViewNavigationTest(unittest.TestCase):
             b"""@if (show) { <p>@await Html.DoAsync("</p>}")</p><partial name="_Fake" /> }""",
             b"""<script><!-- </script> --><partial name="_Fake" /></script>""",
             b"""<template>@* </template> *@<partial name="_Fake" /></template>""",
+            b"""<div title="@Make("q > <partial name='_Fake' />")"></div>""",
             b"""@{ var text = "@*"; }""",
         )
         for source in cases:
@@ -157,4 +158,6 @@ class RazorViewNavigationTest(unittest.TestCase):
         self.assertEqual(views["app/Views/Orders/NoUsing.cshtml"]["markup_references"][0]["reason"], "model_not_verified")
         self.assertEqual(views["app/Views/Orders/Ambiguous.cshtml"]["markup_references"][0]["reason"], "ambiguous_model")
         self.assertEqual(views["app/Views/Orders/Conditional.cshtml"]["markup_references"][0]["reason"], "layout_not_verified")
-        self.assertIn({"path": "app/Components/Unchanged.razor", "reason": "unsupported_language"}, graph["skipped"])
+        blazor = [node for node in nodes.values() if node.get("language") == "blazor"]
+        self.assertEqual([node["path"] for node in blazor], ["app/Components/Unchanged.razor"])
+        self.assertFalse(any(edge["source"] == blazor[0]["id"] for edge in graph["edges"]))
