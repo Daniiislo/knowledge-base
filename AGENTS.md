@@ -19,9 +19,17 @@ This is the canonical working agreement for people and coding agents in this rep
 
 ## Implementation and verification
 
+- Make the code easy to follow with descriptive names and short English comments above non-obvious blocks. Explain the intent of each stage, important constraints, and why a branch or lookup is needed. Do not restate individual statements.
+
 - Build one independently verifiable slice at a time. Prefer a representative end-to-end path plus focused tests for the remaining risks. Keep the MVP lean: do not add complex CI, release automation, or elaborate team roles without an agreed need.
 - Check the final diff against scope and acceptance criteria. For material security, data, or publishing risks, agree on the appropriate independent review before delivery. Do not describe self-review as independent or silently skip a required review.
 - Report exactly what ran, what passed, what failed, and what was not checked. A passing script test does not prove the installed plugin and its slash command run in the host. Use fixtures to establish behavior, not to claim real integration acceptance.
+
+## Source map conventions
+
+- Keep language-specific readers under `tools/source_map/extractors/`. Keep file inventory, language dispatch, and language-neutral traversal outside that directory.
+- For each source-map change, review the relevant Graphify implementation or architecture first. Record the upstream version or commit and the exact source or behavior checked. In the verification notes, distinguish what matches, what deliberately differs and why, and what has not been verified.
+- Where behavior can be compared, use the same approved synthetic fixture and verify both outputs against the source. A source review is not a runtime comparison. Do not copy upstream implementation code or send downstream repository data to an external service.
 
 ## Data, sources, and dependencies
 
