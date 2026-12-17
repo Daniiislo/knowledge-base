@@ -230,3 +230,16 @@ General YAML, unsupported multiline shapes, aliases and unsafe dependency forms
 are not expanded. GitLab includes, external needs, workflow commands, environment
 values and CI expressions are never exported. See the
 [CI YAML verification report](reports/2026-12-17-ci-yaml-navigation-v1.md).
+
+## CSS stylesheet imports
+
+The CSS adapter reads only approved UTF-8 stylesheets (up to 256 KiB).
+A literal leading @import can link to the exact tracked CSS file relative
+to the importing stylesheet. Complete string and url() forms are supported;
+simple layer, supports and media suffixes are recognized without evaluating
+or recording expressions. Conditional sites are marked, not executed.
+
+Ordinary rules end the import prefix. Nested, late, escaping, external,
+query/fragment and dynamic targets are not followed. Assets and CSS
+preprocessors are not indexed by this adapter. See the
+[CSS verification report](reports/2026-12-17-css-import-navigation-v1.md).
