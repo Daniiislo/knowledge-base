@@ -256,3 +256,17 @@ The graph does not run shell code or resolve dynamic commands. Non-top-level
 function declarations are marked conservatively. Unsupported shell compounds
 may produce diagnostics and limit coverage. See the
 [shell verification report](reports/2026-12-17-shell-navigation-v1.md).
+
+## PowerShell scripts
+
+The CLI reads approved .ps1 files (UTF-8, up to 256 KiB). It records complete
+ordinary top-level function declarations with original byte positions and a
+supported explicit scope, and links an exact standalone dot-source written
+relative to the current script's PSScriptRoot. Visible direct/variable-list
+writes to that root can withhold later references. The link is a static source
+fact, not execution or proof of the runtime variable value.
+
+No CWD fallback, call-operator interception, module import, arbitrary command
+parsing or execution is performed. Comments, strings, nested blocks and
+unresolved paths do not create speculative links. See the
+[PowerShell verification report](reports/2026-12-17-powershell-navigation-v1.md).

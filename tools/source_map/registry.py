@@ -7,7 +7,7 @@ from pathlib import Path
 from tree_sitter import Node
 
 from .engine import Grammar
-from .extractors import blazor, ci_yaml, csharp, cshtml, css, package_json, shell, typescript, vue, webforms, xml_structure
+from .extractors import blazor, ci_yaml, csharp, cshtml, css, package_json, powershell, shell, typescript, vue, webforms, xml_structure
 from .models import FileFacts, ResolvedFile
 from .resolvers.blazor import resolve_files as resolve_blazor
 from .resolvers.ci_yaml import resolve_files as resolve_ci_yaml
@@ -15,6 +15,7 @@ from .resolvers.csharp import resolve_files as resolve_csharp
 from .resolvers.cshtml import resolve_files as resolve_cshtml
 from .resolvers.css import resolve_files as resolve_css
 from .resolvers.package_json import resolve_files as resolve_package_json
+from .resolvers.powershell import resolve_files as resolve_powershell
 from .resolvers.shell import resolve_files as resolve_shell
 from .resolvers.typescript import resolve_files as resolve_typescript
 from .resolvers.vue import resolve_files as resolve_vue
@@ -63,6 +64,8 @@ ADAPTERS[".razor"] = RawAdapter("blazor", blazor.read_file_facts, resolve_with_r
 ADAPTERS[".css"] = RawAdapter("css", css.read_file_facts, resolve_css, max_bytes=css.MAX_BYTES)
 _SHELL = RawAdapter("bash", shell.read_file_facts, resolve_shell, max_bytes=shell.MAX_BYTES)
 ADAPTERS.update(dict.fromkeys((".sh", ".bash"), _SHELL))
+ADAPTERS[".ps1"] = RawAdapter("powershell", powershell.read_file_facts, resolve_powershell,
+                              max_bytes=powershell.MAX_BYTES)
 ADAPTERS[".vue"] = RawAdapter("vue", vue.read_file_facts, resolve_vue)
 ADAPTERS[".csproj"] = RawAdapter("msbuild_project", xml_structure.read_project, resolve_projects,
                                  max_bytes=xml_structure.MAX_BYTES)
