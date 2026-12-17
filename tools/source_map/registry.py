@@ -7,12 +7,13 @@ from pathlib import Path
 from tree_sitter import Node
 
 from .engine import Grammar
-from .extractors import blazor, csharp, cshtml, typescript, webforms
+from .extractors import blazor, csharp, cshtml, typescript, vue, webforms
 from .models import FileFacts, ResolvedFile
 from .resolvers.blazor import resolve_files as resolve_blazor
 from .resolvers.csharp import resolve_files as resolve_csharp
 from .resolvers.cshtml import resolve_files as resolve_cshtml
 from .resolvers.typescript import resolve_files as resolve_typescript
+from .resolvers.vue import resolve_files as resolve_vue
 from .resolvers.webforms import resolve_files as resolve_webforms
 
 
@@ -53,6 +54,7 @@ ADAPTERS[".cshtml"] = RawAdapter("razor_view", cshtml.read_file_facts, resolve_c
 
 
 ADAPTERS[".razor"] = RawAdapter("blazor", blazor.read_file_facts, resolve_with_root=resolve_blazor)
+ADAPTERS[".vue"] = RawAdapter("vue", vue.read_file_facts, resolve_vue)
 
 
 def resolve_graph(graph: dict, files: list[ResolvedFile], root: Path) -> None:

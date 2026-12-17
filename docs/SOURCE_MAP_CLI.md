@@ -176,3 +176,16 @@ events, child-content parameters, dynamic tags, or tags in conditional Razor
 code. Project metadata is read only for active Blazor analysis, and only from
 an exact approved project marker. See the
 [Blazor verification report](reports/2026-12-17-blazor-navigation-v1.md).
+
+## Vue single-file components
+
+The CLI recognizes `.vue` top-level blocks and separates `vue_import` edges
+from `uses_vue_component` edges. A template link requires an exact relative
+default import and an explicit Vue 2 local registration in the ordinary script.
+Static declarations inside `v-if` or `v-for` markup retain conditional evidence;
+they do not imply that rendering occurs. Original positions and unresolved
+reasons stay available without retaining template values or script bodies.
+
+Dynamic/bound selectors, opaque blocks, setup and computed/spread registration
+are not expanded. See the
+[Vue verification report](reports/2026-12-17-vue-sfc-navigation-v1.md).
