@@ -2,7 +2,7 @@ from pathlib import Path
 
 from .engine import parse_root
 from .models import Diagnostic, FileFacts
-from .registry import ADAPTERS
+from .registry import ADAPTERS, RawAdapter
 
 
 class UnsupportedSourceError(ValueError):
@@ -16,25 +16,22 @@ def _read_utf8_source(path: Path) -> bytes:
     return source
 
 
-def _parse_file(path: Path):
-    # Select the adapter before reading, then parse only once for either entry point.
+def read_declarations(path: Path) -> list[tuple[str, str, int]]:
+    """Read declarations using the selected format reader."""
+    return read_file_facts(path).declarations
+
+
+def read_file_facts(path: Path) -> FileFacts:
+    """Read declarations and supported relationships for graph assembly."""
+    # Select the adapter before reading, so unsupported assets and markers stay unopened.
     suffix = path.suffix.lower()
     adapter = ADAPTERS.get(suffix)
     if adapter is None:
         raise UnsupportedSourceError(f"Unsupported source extension: {suffix or '(none)'}")
     source = _read_utf8_source(path)
-    return adapter, parse_root(source, adapter.grammar), source
-
-
-def read_declarations(path: Path) -> list[tuple[str, str, int]]:
-    """Read declarations using the selected adapter and the shared syntax tree."""
-    adapter, root, source = _parse_file(path)
-    return adapter.extract(root, source).declarations
-
-
-def read_file_facts(path: Path) -> FileFacts:
-    """Read declarations and supported relationships for graph assembly."""
-    adapter, root, source = _parse_file(path)
+    if isinstance(adapter, RawAdapter):
+        return adapter.extract(source)
+    root = parse_root(source, adapter.grammar)
     facts = adapter.extract(root, source)
     if root.has_error:
         # Walk only recovery branches; report the outermost error rather than its artifacts.

@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from tree_sitter import Node
 
 from .engine import Grammar
-from .extractors import csharp, typescript
+from .extractors import csharp, typescript, webforms
 from .models import FileFacts, ResolvedFile
 from .resolvers.csharp import resolve_files as resolve_csharp
 from .resolvers.typescript import resolve_files as resolve_typescript
+from .resolvers.webforms import resolve_files as resolve_webforms
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,16 @@ class LanguageAdapter:
     extract: Callable[[Node, bytes], FileFacts]
     resolve: Callable[[dict, list[ResolvedFile]], list[dict]] | None = None
 
+
+@dataclass(frozen=True)
+class RawAdapter:
+    language: str
+    extract: Callable[[bytes], FileFacts]
+    resolve: Callable[[dict, list[ResolvedFile]], list[dict]]
+    context_languages: tuple[str, ...] = ()
+
+
+_WEBFORMS = RawAdapter("webforms", webforms.read_file_facts, resolve_webforms, ("csharp",))
 
 ADAPTERS = {
     ".cs": LanguageAdapter("csharp", csharp.GRAMMAR, csharp.graph_facts_from_tree, resolve_csharp),
@@ -33,14 +44,21 @@ ADAPTERS = {
 }
 
 
+ADAPTERS.update(dict.fromkeys((".aspx", ".ascx", ".master"), _WEBFORMS))
+
+
 def resolve_graph(graph: dict, files: list[ResolvedFile]) -> None:
     """Run each active language once after shared assembly has assigned graph IDs."""
     # JavaScript and TypeScript share an ordered resolution pass for mixed modules.
     families = {}
     for adapter in ADAPTERS.values():
         if adapter.resolve is not None:
-            families.setdefault(adapter.resolve, set()).add(adapter.language)
-    for resolve, languages in families.items():
-        language_files = [file for file in files if file.facts.language in languages]
-        if language_files:
+            languages, context = families.setdefault(adapter.resolve, (set(), set()))
+            languages.add(adapter.language)
+            if isinstance(adapter, RawAdapter):
+                context.update(adapter.context_languages)
+    active = {file.facts.language for file in files}
+    for resolve, (languages, context) in families.items():
+        if active.intersection(languages):
+            language_files = [file for file in files if file.facts.language in languages or file.facts.language in context]
             graph["edges"].extend(resolve(graph, language_files))

@@ -129,3 +129,22 @@ browser globals spanning multiple scripts, JSX tags, and frontend routes are
 not linked. When TS-only shapes, direct `eval`/`with`, or unsupported module
 syntax make the file uncertain, the extractor does not assert runtime links.
 See the [JavaScript verification report](reports/2026-12-17-javascript-navigation-v1.md).
+
+## ASP.NET Web Forms
+
+The CLI maps literal directives in `.aspx`, `.ascx`, and `.master`. A
+`code_behind` edge identifies the explicit file path; `code_behind_type`
+requires exact C# type evidence in that file. `handles_event` links only a
+uniquely declared, supported server handler on that type. Other supported links
+cover master pages, local user-control registration and use, and eligible local
+script and stylesheet references.
+
+File nodes record `markup_references` with original line and byte column and
+either a target or an unresolved reason. For server-side `~/`, the tool
+requires the nearest permitted, unique `.csproj` marker; it does not open
+the marker or read application configuration. Client-relative assets inside
+controls or master pages are withheld when their rendering page is unknown.
+No generated designer code, runtime event execution, template rendering, or
+plugin installation is implied.
+
+See the [Web Forms verification report](reports/2026-12-17-webforms-navigation-v1.md).
