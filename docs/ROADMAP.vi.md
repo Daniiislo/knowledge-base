@@ -32,6 +32,8 @@ Bản đầu cần giúp agent tìm đúng code, giải thích quy tắc có d�
 
 **Hoàn thành khi:** `init` đã cài sinh map thật từ project được duyệt. Đối chiếu một file, một symbol và một quan hệ được hỗ trợ với source. Trong phiên mới, gọi `ask` và trả lời câu hỏi dẫn đường với tham chiếu đúng. Sau một thay đổi được phép, chạy lại phải phản ánh thay đổi và giữ nguyên phần đã duyệt.
 
+Với C#, xem [quyết định dùng Roslyn](decisions/2026-12-18-source-map-compiler.vi.md).
+
 ## 3. Nhập tài liệu ngoài code và hỏi ngoài repo
 
 **Phụ thuộc:** Mốc 2, các nguồn bên ngoài được phép, nơi xuất bản và host agent được duyệt.
@@ -62,4 +64,4 @@ Kiến trúc cần lưu ý: [Tạo quy tắc nghiệp vụ từ code](decisions/
 - Kiểm chứng riêng việc cài, sinh KB, tra cứu local/từ xa và cập nhật. Fixture dùng cho kiểm tra nhỏ, không thay cho thử nghiệm trên project đã duyệt.
 - Không đưa code, tài liệu, thông tin đăng nhập, log hay KB của project đích vào repo phân phối public. Chỉ dùng đầu vào, nơi lưu, công cụ và model đã được duyệt.
 - Tên ngắn cho URL, MCP dùng chung, S3 hoặc object storage khác, vector search và lịch curator là phần mở rộng tùy nhu cầu. Không bắt buộc repo Git thứ hai.
-- Tiếp theo: kiểm tra Claude Code theo [kế hoạch mốc 1](plans/2026-12-15-m1-github-marketplace.vi.md). Trước khi quét hoặc ingest, chốt project, module, bộ phân tích, nguồn, quyền và host thử nghiệm.
+- Tiếp theo: kiểm tra Claude Code bằng cách cài plugin và gọi skill. Trước khi quét hoặc ingest, chốt project, module, bộ phân tích, nguồn, quyền và host thử nghiệm.

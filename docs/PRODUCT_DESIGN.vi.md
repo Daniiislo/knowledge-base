@@ -72,4 +72,4 @@ KB là thứ agent đọc: **index, source map sinh tự động và trang tri t
 
 - Chọn repo/module thí điểm tri thức, hai câu hỏi đánh giá và đường dẫn nguồn được phép trước mốc 2. Việc cho phép cài thử không cấp quyền tạo source map hoặc ingest trên cùng dự án.
 - Chọn adapter đầu tiên sau khi chốt thí điểm. Xác định parser/model nào được tiếp cận dữ liệu, nếu cần.
-- Duyệt [plan triển khai mốc 1](plans/2026-12-15-m1-github-marketplace.vi.md) trước khi viết code. Bài test trên hai host không cấp quyền commit, push, phát hành, thiết lập tài khoản, cài rộng hơn hay thay đổi cài đặt repo.
+- Xem [quyết định dùng compiler cho C#](decisions/2026-12-18-source-map-compiler.vi.md) và kiểm tra từng host riêng. Bài test trên hai host không cấp quyền commit, push, phát hành, thiết lập tài khoản, cài rộng hơn hay thay đổi cài đặt repo.

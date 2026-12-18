@@ -71,5 +71,5 @@ The KB is the material agents use: **index, generated source map, and reviewed k
 ## Open decisions before implementation
 
 - Confirm the knowledge pilot repository, module, evaluation questions, and permitted paths before milestone 2. Approval for an installation test does not authorize source mapping or ingestion of that project.
-- Select the first language adapter after the pilot is chosen. Decide which approved parser/model, if any, may access the pilot's inputs.
-- Review the [Milestone 1 implementation plan](plans/2026-12-15-m1-github-marketplace.md) before coding. Its split host checks do not authorize commit, push, publishing, account setup, wider installation scope, or repository settings changes.
+- For C#, use the [compiler-backed source map decision](decisions/2026-12-18-source-map-compiler.md). Confirm the pilot's compilation context and approved sources before scanning.
+- Treat host verification as a separate step. It does not authorize commit, push, publishing, account setup, wider installation scope, or repository settings changes.

@@ -25,7 +25,7 @@ The first release should let an agent locate code, explain a rule from cited evi
 
 **Depends on:** Milestone 1 and approval for a real pilot repo, module, and input scope.
 
-1. Define one real navigation question and one real rationale question for the pilot. Choose the first language adapter based on the pilot stack.
+1. Define one real navigation question and one real rationale question for the pilot. For C#, follow the [Roslyn adapter decision](decisions/2026-12-18-source-map-compiler.md).
 2. Define the shared map schema: relative paths, symbol identities and locations, supported relationships, and source revision. Scan approved Git-tracked paths only. Report unsupported inputs without guessing symbols or relationships.
 3. Wire `init` to the real scanner. Generate the map and `docs/kb/index.md`, separating generated output from reviewed pages. Reruns should remove stale generated entries without overwriting reviewed content.
 4. Bundle `ask` in the same plugin. When explicitly invoked in the repo without a different KB specified, it reads the local index, follows relevant links, and cites the evidence. No hand-written `AGENTS.md` or `CLAUDE.md` setup is required.
@@ -62,4 +62,4 @@ Future architecture: [Business rules from source code](decisions/2026-12-17-kb-b
 - Verify installation, generation, local and remote retrieval, and curation separately. Fixtures support focused checks, not pilot acceptance.
 - Keep downstream source, documents, credentials, logs, and KB artifacts out of the public distribution repository. Use only approved inputs, destinations, tools, and models.
 - Project aliases, a shared MCP service, S3 or other object storage, vector search, and scheduled curation are optional extensions. A second Git repo is not required.
-- Next: verify Claude Code using the [Milestone 1 plan](plans/2026-12-15-m1-github-marketplace.md). Before any scanning or ingestion, confirm the pilot project, module, language adapter, sources, permissions, and host.
+- Next: verify Claude Code installation and invocation. Before any scanning or ingestion, confirm the pilot project, module, language adapter, sources, permissions, and host.

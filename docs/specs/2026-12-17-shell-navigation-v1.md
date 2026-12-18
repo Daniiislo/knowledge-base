@@ -1,5 +1,0 @@
-# Static shell navigation v1
-Read approved Git-tracked .sh and .bash files only, bounded to 256 KiB UTF-8. Record positioned complete simple function definitions and initial complete dot/source declarations using an explicit script path anchor. These are written lexical findings, not runtime declarations or call binding.
-The literal entry-script anchor requires invocation via a path containing slash, a stable directory, and no shell splitting or globbing changes. Do not apply it when sourcing the entry script, or infer CWD/PATH. The Bash BASH_SOURCE anchor requires the current Bash source filename and stable directory. Targets must match approved tracked .sh/.bash exactly.
-Comments, quotes, substitution, here-documents, here-strings and unsupported contexts must not supply fake declarations. Never execute shell code or export command payloads.
-References: https://www.gnu.org/software/bash/manual/html_node/Bash-Builtins.html and https://www.gnu.org/software/bash/manual/html_node/Special-Parameters.html and https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html.

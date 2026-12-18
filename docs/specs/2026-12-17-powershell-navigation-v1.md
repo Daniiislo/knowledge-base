@@ -1,4 +1,0 @@
-# PowerShell navigation v1
-Read only approved Git-tracked .ps1 up to 256 KiB UTF-8. Record positioned complete top-level ordinary function declarations (default or understood scope). Direct dot-sourcing only links through an exact script-root variable and a literal relative .ps1 path. No CWD/provider guess, command evaluation, module load, aliases or raw command payloads.
-Safely fence comments, quotes, here-strings, escapes, interpolation, nested delimiters and stop-parsing, with original byte columns. This evidence describes static source, not runtime scope or invocation.
-References: https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_scripts and https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_automatic_variables#psscriptroot and https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_quoting_rules.

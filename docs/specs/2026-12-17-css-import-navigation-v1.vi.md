@@ -1,3 +1,0 @@
-# Đặc tả điều hướng CSS @import v1
-Chỉ đọc file .css UTF-8 được phép và Git theo dõi, tối đa 256 KiB. Nối @import cấp ngoài ở đầu file đến đúng file CSS tương đối được phép. Giữ tọa độ dòng và cột byte gốc, đánh dấu import có điều kiện nhưng không đánh giá điều kiện hoặc giữ nguyên biểu thức.
-Đọc chuỗi trực tiếp và url(tên tĩnh) kết thúc bằng dấu chấm phẩy. Trước @import chỉ chấp nhận khai báo mã hóa UTF-8 đúng đầu file, khoảng trắng, comment và dạng câu lệnh @layer đơn giản. Ngừng khi gặp quy tắc thông thường hoặc cấu trúc không rõ. Không đọc URL asset, selector, quy tắc lồng, trình tiền xử lý, URL từ xa hoặc đường dẫn động.
