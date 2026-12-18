@@ -4,8 +4,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.source_map.extractors.markdown import read_file_facts
-from tools.source_map.graph import build_graph
+from tools.source_map.adapters.documents.markdown.extract import read_file_facts
+from tools.source_map.pipeline.build import build_graph
 
 SOURCES = {
     "README.md": b"\xef\xbb\xbf" + br"""---

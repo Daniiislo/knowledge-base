@@ -4,8 +4,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.source_map.extractors.ci_yaml import read_github, read_gitlab
-from tools.source_map.graph import build_graph
+from tools.source_map.adapters.config.ci_yaml.extract import read_github, read_gitlab
+from tools.source_map.pipeline.build import build_graph
 
 SOURCES = {
     ".github/workflows/main.yml": b'\xef\xbb\xbfname: workflow\r\njobs:\r\n  build:\r\n    steps:\r\n    - uses: actions/checkout@v4\r\n    - run: ci/build.sh\r\n    - run: |\r\n        q: secret-sentinel\r\n        run: ci/ghost.sh\r\n    - run: ./ci/ghost.sh\r\n      working-directory: changed\r\n  test:\r\n    needs: [build, Missing]\r\n',

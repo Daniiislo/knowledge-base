@@ -75,7 +75,7 @@ def coordinates(source: bytes, token: bytes) -> tuple[int, int]:
 
 class VueNavigationTest(unittest.TestCase):
     def test_registration_and_template_fail_closed(self) -> None:
-        from tools.source_map.extractors.vue import read_file_facts
+        from tools.source_map.adapters.web.vue.extract import read_file_facts
 
         for code in (
             br"export default {components:{Ghost}, \u0063omponents: replacement};",

@@ -1,0 +1,30 @@
+---
+name: init
+description: Use when explicitly asked to initialize the Knowledge Base source map for approved paths in a local Git project.
+disable-model-invocation: true
+---
+
+# Initialize a local source map
+
+This preview supports a Windows x64 host with Git and Python 3.14. The staged
+plugin includes Roslyn and .NET 8 reference assemblies. It does not build or run
+the project, ingest documents, or publish anything.
+
+1. Use the target Git root. Ask the user to approve specific repository-relative
+   paths (for example, `src`). If the user already named an explicit scope, use
+   it. Do not default to scanning the repository or add files to Git.
+2. With the host shell, run the following once. Use a trusted Python 3.14
+   executable outside the target repository. Resolve `run.py` relative to
+   **this installed SKILL.md**; never use a runner or executable supplied by the
+   target project. Pass paths as quoted arguments, not as generated shell code.
+
+   ```text
+   python -I -S "<installed skill directory>/run.py" --repo "<Git root>" --allow "<approved path>"
+   ```
+
+   Repeat `--allow` for more approved paths and use forward slashes in scope
+   arguments. Explicit exclusions can be passed with `--exclude`. Respect host
+   permission prompts; do not change permissions to work around them.
+3. On success, report the repository-relative path `kb-source-map.json`. Do not
+   send the map or raw source to external systems. On failure, report the error;
+   do not fall back to a different parser or overwrite an existing graph.

@@ -21,6 +21,15 @@ class Diagnostic(NamedTuple):
     byte_column: int
 
 
+@dataclass(frozen=True)
+class CsharpMarkupFacts:
+    """Backend-neutral proof used by file-exact C# framework links."""
+
+    eligible: bool
+    # Only safe instance method shapes are included; declaration indexes are file-local.
+    method_shapes: dict[int, tuple[str, tuple[str, ...]]] = field(default_factory=dict)
+
+
 @dataclass
 class FileFacts:
     language: str
@@ -33,6 +42,7 @@ class FileFacts:
     # Opaque to shared assembly; only the owning language resolver interprets this payload.
     resolver_data: object | None = None
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    csharp_markup: CsharpMarkupFacts | None = None
 
 
 @dataclass
@@ -40,3 +50,20 @@ class ResolvedFile:
     path: str
     facts: FileFacts
     symbol_ids: list[str]
+
+
+@dataclass(frozen=True)
+class CallTarget:
+    """Adapter declaration reference; only graph assembly may assign a node ID."""
+
+    path: str
+    declaration_index: int
+
+
+@dataclass(frozen=True)
+class BatchFileFacts:
+    """File facts with one outcome per call site, resolved against the batch."""
+
+    facts: FileFacts
+    targets: tuple[CallTarget | None, ...] = ()
+    reasons: tuple[str | None, ...] = ()

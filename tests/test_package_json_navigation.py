@@ -62,7 +62,7 @@ def coordinates(source: bytes, token: bytes) -> tuple[int, int]:
 
 class PackageJsonNavigationTest(unittest.TestCase):
     def test_wrong_basename_has_no_content_read(self) -> None:
-        from tools.source_map.extract import UnsupportedSourceError, read_file_facts
+        from tools.source_map.pipeline.read import UnsupportedSourceError, read_file_facts
 
         with patch.object(Path, "open", side_effect=AssertionError("Unexpected source read")), \
                 patch.object(Path, "read_bytes", side_effect=AssertionError("Unexpected source read")):

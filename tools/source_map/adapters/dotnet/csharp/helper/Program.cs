@@ -1,0 +1,382 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
+
+return new Helper().Run();
+
+internal sealed record InputFile(string Path, string Text);
+internal sealed record Request(InputFile[] Files, string[] References,
+    string[]? Defines = null, string[]? GlobalUsings = null);
+internal sealed record Response(FileOutput[] Files);
+internal sealed record Parameter(
+    string Name, string? DeclaredType, string RefKind, bool Optional, bool IsParams);
+internal sealed record Declaration(
+    string Kind, string Name, int Line, int ByteColumn, string? Namespace = null,
+    string? QualifiedName = null, string? Visibility = null, bool? Static = null,
+    int? GenericArity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Parameter[]? Parameters = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReturnType = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ExplicitInterface = null);
+internal sealed record Member(int Owner, int MemberIndex, string Relation)
+{
+    [JsonPropertyName("member")]
+    public int MemberIndex { get; init; } = MemberIndex;
+}
+internal sealed record Call(
+    int? Caller, string Name, int Line, int ByteColumn, int ArgumentCount,
+    string? TargetPath, int? TargetIndex, string? Reason, string Kind,
+    string? Receiver, bool Conditional);
+internal sealed record DiagnosticOutput(string Reason, int Line, int ByteColumn);
+internal sealed record FileOutput(
+    string Path, List<Declaration> Declarations, List<Member> Members,
+    List<Call> Calls, List<DiagnosticOutput> Diagnostics, bool ConfigurationKnown, bool SyntaxValid);
+
+internal sealed class Helper
+{
+    // Never reference target assemblies as code; these metadata files come only from the trusted adapter.
+    private static readonly JsonSerializerOptions InputOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+    private static readonly JsonSerializerOptions OutputOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+
+    public int Run()
+    {
+        try
+        {
+            Console.InputEncoding = new UTF8Encoding(false, true);
+            Console.OutputEncoding = new UTF8Encoding(false, true);
+            var request = JsonSerializer.Deserialize<Request>(Console.In.ReadToEnd(), InputOptions)
+                ?? throw new ArgumentException("A request is required");
+            Console.Out.Write(JsonSerializer.Serialize(Analyze(request), OutputOptions));
+            return 0;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException
+            or IOException or JsonException or BadImageFormatException)
+        {
+            // Report a class of protocol error, not raw source, paths, or compiler message text.
+            Console.Error.WriteLine($"Roslyn helper rejected the request ({error.GetType().Name}).");
+            return 2;
+        }
+    }
+
+    private static Response Analyze(Request request)
+    {
+        if (request.Files is null || request.References is null)
+            throw new ArgumentException("Files and references are required");
+        var defines = ValidateContext(request.Defines, dotted: false);
+        var usings = ValidateContext(request.GlobalUsings, dotted: true);
+        var options = CSharpParseOptions.Default.WithPreprocessorSymbols(defines);
+        var files = new Dictionary<SyntaxTree, SourceFile>();
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in request.Files)
+        {
+            if (file is null || !IsVirtualPath(file.Path) || file.Text is null || !paths.Add(file.Path))
+                throw new ArgumentException("Invalid or duplicate virtual path");
+            var tree = CSharpSyntaxTree.ParseText(
+                SourceText.From(file.Text, Encoding.UTF8), options, file.Path);
+            files.Add(tree, new SourceFile(tree, file, request.Defines is not null));
+        }
+
+        var references = new List<MetadataReference>();
+        foreach (var reference in request.References.Distinct(StringComparer.Ordinal))
+        {
+            if (reference is null || !Path.IsPathFullyQualified(reference)
+                || !reference.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Invalid SDK reference");
+            references.Add(MetadataReference.CreateFromFile(reference));
+        }
+
+        // Do not attach analyzers, generators, a source resolver, or a target-project workspace.
+        IEnumerable<SyntaxTree> trees = files.Keys;
+        if (usings.Length > 0)
+        {
+            // This trusted, generated tree contributes namespace imports but is never inventoried.
+            var imports = string.Join("\n", usings.Select(name => $"global using global::{name};"));
+            trees = trees.Append(CSharpSyntaxTree.ParseText(imports, options));
+        }
+        var compilation = CSharpCompilation.Create("KnowledgeBaseAnalysis", trees, references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = compilation.GetDiagnostics();
+        var errorsByTree = diagnostics.Where(item =>
+                item.Severity == DiagnosticSeverity.Error && item.Location.IsInSource)
+            .ToLookup(item => item.Location.SourceTree);
+        foreach (var (tree, file) in files)
+            file.IndexDeclarations(compilation.GetSemanticModel(tree));
+        foreach (var (tree, file) in files)
+            file.ObserveCalls(compilation.GetSemanticModel(tree), files, errorsByTree[tree]);
+        return new Response(files.Values.Select(file => file.Output).ToArray());
+    }
+
+    private static string[] ValidateContext(string[]? entries, bool dotted)
+    {
+        if (entries is null)
+            return [];
+        if (entries.Length > 256 || entries.Any(name => !ValidContextEntry(name, dotted)))
+            throw new ArgumentException("Invalid compilation context");
+        return entries.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static bool ValidContextEntry(string? name, bool dotted)
+    {
+        if (name is null || name.Length is < 1 or > 256)
+            return false;
+        var parts = dotted ? name.Split('.') : [name];
+        return parts.All(part => part.Length > 0
+            && (part[0] == '_' || char.IsAsciiLetter(part[0]))
+            && part.All(ch => ch == '_' || char.IsAsciiLetterOrDigit(ch))
+            && SyntaxFacts.GetKeywordKind(part) == SyntaxKind.None);
+    }
+
+    private static bool IsVirtualPath(string? path) => !string.IsNullOrEmpty(path)
+        && path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+        && !path.Contains(':') && !path.Contains('\\') && !path.Contains('\0')
+        && path.Split('/').All(segment => segment is not ("" or "." or ".."));
+}
+
+internal sealed class SourceFile
+{
+    private readonly SyntaxTree tree;
+    private readonly string source;
+    private readonly SyntaxNode[] nodes;
+    private readonly Microsoft.CodeAnalysis.Diagnostic[] syntaxErrors;
+    private readonly Dictionary<(int Position, int Kind), int> declarationIndexes = new();
+    private readonly HashSet<int> callableIndexes = [];
+    private readonly List<Call> calls = [];
+    private readonly List<DiagnosticOutput> diagnostics = [];
+    private readonly bool unknownConfiguration;
+    public FileOutput Output { get; }
+
+    // Namespace-qualified compiler spellings are independent of source using/alias text.
+    private static readonly SymbolDisplayFormat QualifiedTypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted)
+        .WithMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
+
+    public SourceFile(SyntaxTree tree, InputFile file, bool explicitDefines)
+    {
+        this.tree = tree;
+        source = file.Text;
+        var root = tree.GetRoot();
+        nodes = root.DescendantNodes().ToArray();
+        syntaxErrors = tree.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error).ToArray();
+        // A supplied empty symbol list is a real configuration, unlike an omitted list.
+        if (!explicitDefines)
+        {
+            var directives = root.DescendantTrivia(descendIntoTrivia: true)
+                .Where(trivia => trivia.IsKind(SyntaxKind.IfDirectiveTrivia)).ToArray();
+            unknownConfiguration = directives.Length > 0;
+            foreach (var directive in directives)
+                Report("unknown_build_configuration", directive.SpanStart);
+        }
+        Output = new FileOutput(file.Path, [], [], calls, diagnostics, !unknownConfiguration, syntaxErrors.Length == 0);
+    }
+
+    public void IndexDeclarations(SemanticModel model)
+    {
+        // Index all source declarations before linking calls across files.
+        foreach (var node in nodes)
+        {
+            if (Describe(node) is not { } description || description.Token.IsMissing
+                || SafeText(description.Label) is not { } label)
+                continue;
+            var (kind, token, _, callable) = description;
+            var index = Output.Declarations.Count;
+            declarationIndexes.Add(Key(node), index);
+            if (callable)
+                callableIndexes.Add(index);
+            var position = token.RawKind == 0 ? node.SpanStart : token.SpanStart;
+            var (line, column) = Position(position);
+            var symbol = model.GetDeclaredSymbol(node);
+            var ns = symbol?.ContainingNamespace;
+            var type = symbol as INamedTypeSymbol;
+            var method = symbol as IMethodSymbol;
+            Output.Declarations.Add(new Declaration(kind, label, line, column,
+                ns is null || ns.IsGlobalNamespace ? null : SafeText(ns.ToDisplayString()),
+                type is null ? null : SafeText(type.ToDisplayString()), Visibility(symbol?.DeclaredAccessibility),
+                symbol?.IsStatic, method?.Arity ?? type?.Arity,
+                method?.Parameters.Select(ParameterOf).ToArray(), QualifiedType(method?.ReturnType),
+                method is null ? null : method.ExplicitInterfaceImplementations.Length > 0));
+
+            var owner = FindIndex(node.Parent, callableOnly: false);
+            if (owner is not null)
+            {
+                var relation = kind is "method" or "constructor" ? "method"
+                    : kind is "local_function" or "lambda" ? "declares_local" : "defines";
+                Output.Members.Add(new Member(owner.Value, index, relation));
+            }
+        }
+    }
+
+    public void ObserveCalls(SemanticModel model, Dictionary<SyntaxTree, SourceFile> files,
+        IEnumerable<Microsoft.CodeAnalysis.Diagnostic> errors)
+    {
+        foreach (var error in syntaxErrors)
+            Report("syntax_error", error.Location.SourceSpan.Start);
+        var semanticErrors = errors.Select(error => error.Location.SourceSpan).ToArray();
+        foreach (var node in nodes)
+        {
+            if (CallInfo(node) is not { } info)
+                continue;
+            var (name, receiver, kind, argumentCount, conditional) = info;
+            var (line, byteColumn) = Position(node.SpanStart);
+            var caller = FindIndex(node.Parent, callableOnly: true);
+            var conditionalBranch = node.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
+                .Any(ancestor => ancestor.WhenNotNull.Span.Contains(node.Span));
+            var (targetPath, targetIndex, reason) = unknownConfiguration
+                ? (null, null, "unknown_build_configuration")
+                : ResolveTarget(model.GetSymbolInfo(node), files);
+            if (reason is null && semanticErrors.Any(span => span.OverlapsWith(node.Span)))
+                (targetPath, targetIndex, reason) = (null, null, "call_has_compilation_error");
+            calls.Add(new Call(caller, SafeText(name) ?? "<expression>", line, byteColumn, argumentCount,
+                targetPath, targetIndex, reason, kind, SafeText(receiver),
+                conditional || conditionalBranch));
+        }
+    }
+
+    private static string? Visibility(Accessibility? access) => access switch
+    {
+        Accessibility.Public => "public",
+        Accessibility.Protected => "protected",
+        Accessibility.ProtectedOrInternal => "protected_internal",
+        Accessibility.ProtectedAndInternal => "private_protected",
+        Accessibility.Internal => "internal",
+        Accessibility.Private => "private",
+        _ => null,
+    };
+
+    private static string? QualifiedType(ITypeSymbol? type) => type is null || type.TypeKind == TypeKind.Error
+        ? null : SafeText(type.ToDisplayString(QualifiedTypeFormat));
+
+    private static Parameter ParameterOf(IParameterSymbol parameter) => new(
+        SafeText(parameter.Name) ?? "<parameter>", QualifiedType(parameter.Type),
+        parameter.RefKind switch
+        {
+            RefKind.Ref => "ref",
+            RefKind.Out => "out",
+            RefKind.In => "in",
+            RefKind.RefReadOnlyParameter => "ref_readonly",
+            _ => "none",
+        }, parameter.IsOptional, parameter.IsParams);
+
+    private static (string? Path, int? Index, string? Reason) ResolveTarget(
+        SymbolInfo info, Dictionary<SyntaxTree, SourceFile> files)
+    {
+        if (info.Symbol is not IMethodSymbol selected)
+            return (null, null, info.CandidateSymbols.Length > 1
+                ? "ambiguous_compiler_target"
+                : info.CandidateSymbols.Length == 1 ? "inapplicable_compiler_candidate"
+                : "no_compiler_target");
+        var symbol = (selected.ReducedFrom ?? selected).OriginalDefinition;
+        var declarations = symbol.DeclaringSyntaxReferences;
+        if (declarations.Length != 1)
+            return (null, null, declarations.Length == 0 ? "external_or_implicit_target"
+                : "multiple_source_declarations");
+        var reference = declarations[0];
+        if (!files.TryGetValue(reference.SyntaxTree, out var file))
+            return (null, null, "outside_supplied_trees");
+        if (file.unknownConfiguration)
+            return (null, null, "unknown_build_configuration");
+        var declaration = reference.GetSyntax();
+        if (!file.declarationIndexes.TryGetValue(Key(declaration), out var index)
+            || !file.callableIndexes.Contains(index))
+            return (null, null, "target_declaration_not_indexed");
+        return (file.Output.Path, index, null);
+    }
+
+    private int? FindIndex(SyntaxNode? node, bool callableOnly)
+    {
+        // Parent traversal naturally keeps local functions and lambdas separate.
+        while (node is not null)
+        {
+            if (declarationIndexes.TryGetValue(Key(node), out var index)
+                && (!callableOnly || callableIndexes.Contains(index)))
+                return index;
+            node = node.Parent;
+        }
+        return null;
+    }
+
+    private static (int, int) Key(SyntaxNode node) => (node.SpanStart, node.RawKind);
+
+    private (int Line, int ByteColumn) Position(int offset)
+    {
+        var line = tree.GetText().Lines.GetLineFromPosition(offset);
+        return (line.LineNumber + 1, Encoding.UTF8.GetByteCount(source.AsSpan(line.Start, offset - line.Start)) + 1);
+    }
+
+    // Wire labels are bounded and single-line; multiline receiver text is optional.
+    private static string? SafeText(string? value) =>
+        value is { Length: > 0 and <= 4096 }
+        && !value.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029') ? value : null;
+
+    private void Report(string reason, int offset)
+    {
+        var (line, column) = Position(offset);
+        diagnostics.Add(new DiagnosticOutput(reason, line, column));
+    }
+
+    private static (string Kind, SyntaxToken Token, string Label, bool Callable)? Describe(SyntaxNode node)
+    {
+        static (string, SyntaxToken, string, bool) Named(string kind, SyntaxToken token, bool callable = false)
+            => (kind, token, token.ValueText, callable);
+        return node switch
+        {
+            ClassDeclarationSyntax item => Named("class", item.Identifier),
+            StructDeclarationSyntax item => Named("struct", item.Identifier),
+            RecordDeclarationSyntax item => Named("record", item.Identifier),
+            InterfaceDeclarationSyntax item => Named("interface", item.Identifier),
+            EnumDeclarationSyntax item => Named("enum", item.Identifier),
+            EnumMemberDeclarationSyntax item => Named("enum_member", item.Identifier),
+            DelegateDeclarationSyntax item => Named("delegate", item.Identifier),
+            MethodDeclarationSyntax item => Named("method", item.Identifier, true),
+            LocalFunctionStatementSyntax item => Named("local_function", item.Identifier, true),
+            ConstructorDeclarationSyntax item => Named("constructor", item.Identifier, true),
+            DestructorDeclarationSyntax item => Named("destructor", item.Identifier, true),
+            PropertyDeclarationSyntax item => Named("property", item.Identifier),
+            IndexerDeclarationSyntax item => ("property", item.ThisKeyword, "this", false),
+            AccessorDeclarationSyntax item => Named("accessor", item.Keyword, true),
+            EventDeclarationSyntax item => Named("event", item.Identifier),
+            OperatorDeclarationSyntax item => Named("operator", item.OperatorToken, true),
+            ConversionOperatorDeclarationSyntax item => Named("operator", item.ImplicitOrExplicitKeyword, true),
+            VariableDeclaratorSyntax item when item.Parent?.Parent is FieldDeclarationSyntax
+                => Named("field", item.Identifier),
+            VariableDeclaratorSyntax item when item.Parent?.Parent is EventFieldDeclarationSyntax
+                => Named("event", item.Identifier),
+            AnonymousFunctionExpressionSyntax => ("lambda", default, "<anonymous>", true),
+            _ => null,
+        };
+    }
+
+    private static (string Name, string? Receiver, string Kind, int ArgumentCount, bool Conditional)?
+        CallInfo(SyntaxNode node)
+    {
+        return node switch
+        {
+            InvocationExpressionSyntax item => item.Expression switch
+            {
+                MemberAccessExpressionSyntax member => (member.Name.Identifier.ValueText,
+                    member.Expression.ToString(), "invocation", item.ArgumentList.Arguments.Count, false),
+                MemberBindingExpressionSyntax member => (member.Name.Identifier.ValueText,
+                    item.Ancestors().OfType<ConditionalAccessExpressionSyntax>().FirstOrDefault()?.Expression.ToString(),
+                    "invocation", item.ArgumentList.Arguments.Count, true),
+                SimpleNameSyntax name => (name.Identifier.ValueText, null, "invocation",
+                    item.ArgumentList.Arguments.Count, false),
+                _ => ("<expression>", null, "invocation", item.ArgumentList.Arguments.Count, false),
+            },
+            ObjectCreationExpressionSyntax item => (item.Type.ToString(), null,
+                "constructor", item.ArgumentList?.Arguments.Count ?? 0, false),
+            ImplicitObjectCreationExpressionSyntax item => ("new", null,
+                "constructor", item.ArgumentList.Arguments.Count, false),
+            ConstructorInitializerSyntax item => (item.ThisOrBaseKeyword.ValueText, null,
+                "constructor", item.ArgumentList.Arguments.Count, false),
+            _ => null,
+        };
+    }
+}

@@ -1,9 +1,10 @@
 from pathlib import Path
 import json
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+from roslyn_test_support import has_roslyn, roslyn_adapters
 
 
 PAGE = b'\xef\xbb\xbf<%@ Page CodeBehind="View.aspx.CS" Inherits="Demo.View" MasterPageFile="~/Site.master" %>\r\n' + """<%@ Register Src="~/Widgets/Badge.ascx" TagName="Badge" TagPrefix="demo" %>
@@ -60,6 +61,7 @@ FIXTURES = {
     "app/Site.master.cs": "namespace Demo { partial class Master {} }",
     "app/Pages/View.aspx": PAGE,
     "app/Pages/View.aspx.cs": CODE,
+    "app/FrameworkTypes.cs": "namespace System.Web.UI { public class ImageClickEventArgs {} }",
     "app/Pages/Standalone.aspx": '<%@ Page Inherits="Demo.View" %>\n<asp:Button runat="server" OnClick="Save" />',
     "app/Pages/TypeMismatch.aspx": '<%@ Page CodeBehind="View.aspx.cs" Inherits="Demo.view" %>',
     "app/Pages/WrongLanguage.aspx": '<%@ Page Language="VB" CodeBehind="View.aspx.cs" Inherits="Demo.View" %>',
@@ -82,7 +84,7 @@ FIXTURES = {
 
 class WebFormsNavigationTest(unittest.TestCase):
     def test_unknown_declaration_cannot_end_an_inert_template(self) -> None:
-        from tools.source_map.extractors.webforms import read_file_facts
+        from tools.source_map.adapters.dotnet.webforms.extract import read_file_facts
 
         source = b"""<template><?instruction "</template>">
 <asp:Button runat="server" OnClick="Save" />
@@ -91,7 +93,8 @@ class WebFormsNavigationTest(unittest.TestCase):
         self.assertEqual(facts.resolver_data.references, [])
         self.assertEqual([item.reason for item in facts.diagnostics], ["unterminated_markup"])
 
-    def test_webforms_cli_exact_evidence(self) -> None:
+    @unittest.skipUnless(has_roslyn(), "Requires a trusted Roslyn helper and references")
+    def test_webforms_exact_evidence(self) -> None:
         with TemporaryDirectory() as folder:
             root = Path(folder)
             for relative, value in FIXTURES.items():
@@ -100,17 +103,12 @@ class WebFormsNavigationTest(unittest.TestCase):
                 path.write_bytes(value.encode("utf-8") if isinstance(value, str) else value)
             for args in (("init", "-q"), ("-c", "core.autocrlf=false", "add", ".")):
                 subprocess.run(("git", "-C", str(root), *args), check=True, capture_output=True)
-            outputs = [root / "first.json", root / "second.json"]
-            for output in outputs:
-                subprocess.run(
-                    (sys.executable, "-B", "-m", "tools.source_map", "build",
-                     "--repo", str(root), "--allow", "app", "--allow", "separate",
-                     "--output", str(output)),
-                    check=True, capture_output=True,
-                )
-            raw = outputs[0].read_bytes()
-            self.assertEqual(raw, outputs[1].read_bytes())
-            graph = json.loads(raw)
+            # Exercise markup links against facts from the actual compiler.
+            from tools.source_map.pipeline.build import build_graph
+            graph = build_graph(root, allow=("app", "separate"), batch_adapters=roslyn_adapters())
+            raw = json.dumps(graph, sort_keys=True).encode("utf-8")
+            repeated = build_graph(root, allow=("app", "separate"), batch_adapters=roslyn_adapters())
+            self.assertEqual(raw, json.dumps(repeated, sort_keys=True).encode("utf-8"))
 
         self.assertNotIn(b"never-publish", raw)
         self.assertNotIn(b"Eval(", raw)

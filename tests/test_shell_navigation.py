@@ -4,8 +4,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.source_map.extractors.shell import read_file_facts
-from tools.source_map.graph import build_graph
+from tools.source_map.adapters.scripts.bash.extract import read_file_facts
+from tools.source_map.pipeline.build import build_graph
 
 
 SOURCES = {

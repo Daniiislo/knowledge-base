@@ -4,29 +4,25 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.source_map.extract import read_file_facts
-from tools.source_map.graph import build_graph
+from tools.source_map.pipeline.read import read_file_facts
+from tools.source_map.pipeline.build import build_graph
 
 
 class FileFactsContractTest(unittest.TestCase):
-    def test_csharp_and_typescript_provide_the_same_named_contract(self):
+    def test_typescript_provides_the_named_contract(self):
         from tools.source_map.models import FileFacts
 
         fixtures = Path(__file__).parent / "fixtures" / "source-map"
-        for filename, language, method in (("Session.cs", "csharp", "Hint"),
-                                           ("Session.ts", "typescript", "hint")):
-            with self.subTest(language=language):
-                facts = read_file_facts(fixtures / filename)
-                self.assertIsInstance(facts, FileFacts)
-                self.assertEqual(facts.language, language)
-                self.assertEqual(facts.declarations, [("class", "Session", 1), ("method", method, 3)])
-                if language == "typescript":
-                    self.assertIsNotNone(facts.resolver_data)
+        facts = read_file_facts(fixtures / "Session.ts")
+        self.assertIsInstance(facts, FileFacts)
+        self.assertEqual(facts.language, "typescript")
+        self.assertEqual(facts.declarations, [("class", "Session", 1), ("method", "hint", 3)])
+        self.assertIsNotNone(facts.resolver_data)
 
     def test_registered_adapter_can_build_and_resolve_without_csharp_facts(self):
-        from tools.source_map.engine import Grammar, collect_declarations
+        from tools.source_map.adapters.tree_sitter import Grammar, collect_declarations
         from tools.source_map.models import FileFacts
-        from tools.source_map.registry import ADAPTERS, LanguageAdapter
+        from tools.source_map.adapters.catalog import ADAPTERS, LanguageAdapter
 
         def extract(root, source):
             declarations = collect_declarations(root, source, {"class_declaration": "class"})

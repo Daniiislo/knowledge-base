@@ -2,9 +2,10 @@
 import json
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+from roslyn_test_support import has_roslyn, roslyn_adapters
 
 
 PAGE = b'\xef\xbb\xbf@page "{handler?}"\r\n@model IndexModel\r\n' + """@{ Layout = "../Shared/_Layout.cshtml"; }
@@ -73,7 +74,7 @@ SOURCES = {
 
 class RazorViewNavigationTest(unittest.TestCase):
     def test_embedded_code_fences_are_not_markup(self) -> None:
-        from tools.source_map.extractors.cshtml import read_file_facts
+        from tools.source_map.adapters.dotnet.razor.cshtml.extract import read_file_facts
 
         cases = (
             b"""@Model?["<partial name='_Fake' />"]""",
@@ -107,6 +108,7 @@ class RazorViewNavigationTest(unittest.TestCase):
         self.assertTrue(malformed.diagnostics)
         self.assertFalse(malformed.resolver_data.references)
 
+    @unittest.skipUnless(has_roslyn(), "Requires a trusted Roslyn helper and references")
     def test_cshtml_contract(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -116,16 +118,12 @@ class RazorViewNavigationTest(unittest.TestCase):
                 path.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
             for args in (("init", "-q"), ("-c", "core.autocrlf=false", "add", ".")):
                 subprocess.run(("git", "-C", str(root), *args), check=True, capture_output=True)
-            outputs = [root / "first.json", root / "second.json"]
-            for output in outputs:
-                subprocess.run(
-                    (sys.executable, "-B", "-m", "tools.source_map", "build", "--repo", str(root),
-                     "--allow", "app", "--allow", "other", "--output", str(output)),
-                    check=True, capture_output=True,
-                )
-            raw = outputs[0].read_bytes()
-            self.assertEqual(raw, outputs[1].read_bytes())
-            graph = json.loads(raw)
+            # Exercise markup links against facts from the actual compiler.
+            from tools.source_map.pipeline.build import build_graph
+            graph = build_graph(root, allow=("app", "other"), batch_adapters=roslyn_adapters())
+            raw = json.dumps(graph, sort_keys=True).encode("utf-8")
+            repeated = build_graph(root, allow=("app", "other"), batch_adapters=roslyn_adapters())
+            self.assertEqual(raw, json.dumps(repeated, sort_keys=True).encode("utf-8"))
         self.assertNotIn(b"never-disclose", raw)
         nodes = {node["id"]: node for node in graph["nodes"]}
         views = {node["path"]: node for node in nodes.values() if node.get("language") == "razor_view"}

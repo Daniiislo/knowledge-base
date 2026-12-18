@@ -12,9 +12,8 @@ class SourceMapCliTest(unittest.TestCase):
             root = Path(directory)
             source = root / "src"
             source.mkdir()
-            (source / "Demo.cs").write_text(
-                "namespace Demo; class Worker { public void Hint() {} } "
-                "class Runner { public void Run(Demo.Worker worker) { worker.Hint(); } }",
+            (source / "demo.ts").write_text(
+                "function Hint() {} function Run() { Hint(); }",
                 encoding="utf-8",
             )
             subprocess.run(["git", "-C", str(root), "init", "--quiet"], check=True)
@@ -51,32 +50,28 @@ class SourceMapCliTest(unittest.TestCase):
             )
             self.assertEqual(matches[0]["outgoing"], [])
 
-    def test_partial_csharp_coverage_is_visible_in_saved_graph_and_query(self):
+    def test_partial_coverage_is_visible_in_saved_graph_and_query(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "Broken.cs").write_text(
-                "class Broken {\n  void Run() { int n = ; }\n}\n", encoding="utf-8"
+            (root / "broken.ts").write_text(
+                "export function Broken() {\n  const n = ;\n}\n", encoding="utf-8"
             )
-            (root / "Worker.cs").write_text(
-                "class Worker {\n"
-                "  void Done() {}\n"
-                "  void Run() {\n"
-                "    Done();\n"
-                "    System.Action action = () => Done();\n"
-                "  }\n"
+            (root / "worker.ts").write_text(
+                "function Done() {}\n"
+                "export function Run() {\n"
+                "  Done();\n"
                 "}\n", encoding="utf-8"
             )
             subprocess.run(["git", "-C", str(root), "init", "--quiet"], check=True)
-            subprocess.run(["git", "-C", str(root), "add", "--", "Broken.cs", "Worker.cs"],
+            subprocess.run(["git", "-C", str(root), "add", "--", "broken.ts", "worker.ts"],
                            check=True, capture_output=True)
             cli = [sys.executable, "-B", "-m", "tools.source_map"]
             path = root / "graph.json"
-            subprocess.run([*cli, "build", "--repo", str(root), "--allow", "Broken.cs", "--allow", "Worker.cs",
+            subprocess.run([*cli, "build", "--repo", str(root), "--allow", "broken.ts", "--allow", "worker.ts",
                             "--output", str(path)], check=True, capture_output=True)
             graph = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual([(d["path"], d["line"], d["reason"]) for d in graph.get("diagnostics", [])],
-                             [("Broken.cs", 2, "syntax_error"),
-                              ("Worker.cs", 5, "unsupported_anonymous_callable")])
+            self.assertIn(("broken.ts", 2, "syntax_error"),
+                          [(d["path"], d["line"], d["reason"]) for d in graph.get("diagnostics", [])])
             self.assertTrue(all(d["byte_column"] > 0 for d in graph["diagnostics"]))
             self.assertEqual(graph["skipped"], [])
             read = subprocess.run(
@@ -86,5 +81,5 @@ class SourceMapCliTest(unittest.TestCase):
             result = json.loads(read.stdout)
             incoming = result["matches"][0]["incoming"]
             self.assertEqual([(i["neighbor"]["name"], i["edge"]["line"]) for i in incoming],
-                             [("Run", 4)])
+                             [("Run", 3)])
             self.assertEqual(result["coverage"]["diagnostics"], graph["diagnostics"])

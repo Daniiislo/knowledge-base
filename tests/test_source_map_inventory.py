@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.source_map.inventory import list_source_paths
+from tools.source_map.pipeline.inventory import list_source_paths
 
 
 class SourceInventoryTest(unittest.TestCase):

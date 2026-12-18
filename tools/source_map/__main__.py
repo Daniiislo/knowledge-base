@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from .graph import build_graph
+from tools.source_map.adapters.catalog import PROFILES, load_batch_profiles
+from tools.source_map.pipeline.build import build_graph
 
 
 def _json(value: dict) -> str:
@@ -60,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--allow", action="append", required=True, help="repository-relative path; repeat as needed")
     build.add_argument("--exclude", action="append", default=[], help="repository-relative path; repeat as needed")
     build.add_argument("--output", type=Path, required=True, help="new JSON file; never overwritten")
+    build.add_argument("--adapter", choices=tuple(PROFILES), help="explicit experimental batch adapter")
+    build.add_argument("--adapter-option", action="append", default=[], help="adapter setting key=value")
 
     query = commands.add_parser("query", help="find an exact symbol and its adjacent edges")
     query.add_argument("--graph", type=Path, required=True)
@@ -70,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
-            graph = build_graph(args.repo, allow=tuple(args.allow), exclude=tuple(args.exclude))
+            adapters = load_batch_profiles(args.adapter, args.adapter_option, repo_root=args.repo)
+            graph = build_graph(args.repo, allow=tuple(args.allow), exclude=tuple(args.exclude),
+                                batch_adapters=adapters)
             # Use exclusive creation so a generated snapshot cannot replace an existing file.
             with args.output.open("x", encoding="utf-8", newline="\n") as output:
                 output.write(_json(graph))

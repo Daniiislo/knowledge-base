@@ -61,7 +61,7 @@ SOURCES = {
 
 class BlazorNavigationTest(unittest.TestCase):
     def test_embedded_code_does_not_create_component_tags(self) -> None:
-        from tools.source_map.extractors.blazor import read_file_facts
+        from tools.source_map.adapters.dotnet.razor.blazor.extract import read_file_facts
 
         for source in (
             b'@using (Resource()) { <Fake/> }\n<Real />',
@@ -75,7 +75,7 @@ class BlazorNavigationTest(unittest.TestCase):
                 self.assertEqual([tag.name for tag in facts.resolver_data.tags], ["Real"])
 
     def test_blazor_code_closer_uses_csharp_lexical_boundaries(self) -> None:
-        from tools.source_map.extractors.blazor import read_file_facts
+        from tools.source_map.adapters.dotnet.razor.blazor.extract import read_file_facts
 
         for code in (
             b'@code { string Make() => $"start {F("<Fake />")} end"; }',
@@ -92,7 +92,7 @@ class BlazorNavigationTest(unittest.TestCase):
         self.assertFalse(invalid.resolver_data.tags)
 
     def test_uppercase_component_parent_is_not_an_html_void_or_raw_tag(self) -> None:
-        from tools.source_map.extractors.blazor import read_file_facts
+        from tools.source_map.adapters.dotnet.razor.blazor.extract import read_file_facts
 
         for parent, html_element in (("Img", "img"), ("Input", "input"), ("Script", "script")):
             source = f"<{parent}><Header /></{parent}><{html_element}/><Real />"
@@ -104,7 +104,7 @@ class BlazorNavigationTest(unittest.TestCase):
                              [(parent, None), ("Header", "possible_named_child_content"), ("Real", None)])
 
     def test_bounded_project_namespace_metadata(self) -> None:
-        from tools.source_map.resolvers.blazor import _read_namespace
+        from tools.source_map.adapters.dotnet.razor.blazor.resolve import _read_namespace
 
         cases = (
             ('<PropertyGroup><rootnamespace>Override.Root</rootnamespace></PropertyGroup>',

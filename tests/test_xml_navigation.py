@@ -76,7 +76,7 @@ def coordinates(source: bytes, token: bytes) -> tuple[int, int]:
 
 class XmlNavigationTest(unittest.TestCase):
     def test_arbitrary_xml_or_config_is_never_opened(self) -> None:
-        from tools.source_map.extract import UnsupportedSourceError, read_file_facts
+        from tools.source_map.pipeline.read import UnsupportedSourceError, read_file_facts
 
         with patch.object(Path, "open", side_effect=AssertionError("unexpected file read")), \
                 patch.object(Path, "read_bytes", side_effect=AssertionError("unexpected file read")):
@@ -147,3 +147,73 @@ class XmlNavigationTest(unittest.TestCase):
             ("Wrong/web.config", "unsupported_xml_encoding"),
             ("Huge/Huge.csproj", "source_too_large"),
         })
+
+
+    def test_graphify_framework_and_sdk_slice_is_positioned_and_bounded(self) -> None:
+        from tools.source_map.pipeline.build import build_graph
+
+        content = b"\xef\xbb\xbf" + br"""<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework> net8.0 </TargetFramework>
+    <DoNotRead>private-inline-value</DoNotRead>
+  </PropertyGroup>
+  <PropertyGroup Condition="secret-group-condition">
+    <TargetFrameworks Condition="private-property-condition"> net48; net8.0-windows10.0.19041.0; net10.0 </TargetFrameworks>
+    <TargetFramework>net9.0;net8.0</TargetFramework>
+    <TargetFrameworks>net7.0;$(PrivateFramework)</TargetFrameworks>
+    <TargetFramework><Child>net6.0</Child></TargetFramework>
+    <TargetFramework xmlns="urn:private">net5.0</TargetFramework>
+    <TargetFramework Unknown="private-property-attribute">net7.0</TargetFramework>
+    <TargetFramework>net<?custom secret-instruction?>6.0</TargetFramework>
+    <TargetFramework>net499</TargetFramework>
+    <TargetFramework>net8.12</TargetFramework>
+  </PropertyGroup>
+  <Target Name="Unexpected"><PropertyGroup><TargetFramework>net6.0</TargetFramework></PropertyGroup></Target>
+  <ItemGroup><ProjectReference Include="Another.csproj" /><PackageReference Include="private-package" /></ItemGroup>
+</Project>""".replace(b"\n", b"\r\n")
+        legacy = b'''<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" Sdk="Custom.Private.Sdk/1.0">
+  <PropertyGroup><targetframework>netstandard2.0</targetframework></PropertyGroup>
+</Project>'''
+        src = {
+            "App.csproj": content, "Another.csproj": legacy,
+            "Conditional.csproj": (b"<Project Sdk='Microsoft.NET.Sdk' Condition='hidden-root-condition'>"
+                                  b"<PropertyGroup><TargetFramework><![CDATA[net7]]><!--opaque-->.0</TargetFramework>"
+                                  b"</PropertyGroup></Project>"),
+            "Broken.csproj": b"<Project Sdk='Microsoft.NET.Sdk'><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>",
+            "Oversize.csproj": b"<Project><PropertyGroup><TargetFramework>" + b" " * 5000 +
+                               b"net8.0</TargetFramework></PropertyGroup></Project>",
+        }
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for path, text in src.items():
+                (root / path).write_bytes(text)
+            for git_args in (("init", "-q"), ("-c", "core.autocrlf=false", "add", ".")):
+                subprocess.run(("git", "-C", temporary, *git_args), check=True, capture_output=True)
+            graph = build_graph(root, allow=tuple(src))
+        by_path = {n["path"]: n for n in graph["nodes"] if n["kind"] == "file"}
+        app = by_path["App.csproj"]
+        self.assertEqual(app["project_sdk"], {"value": "Microsoft.NET.Sdk.Web", "line": 1, "byte_column": 4})
+        expected = [{"value": "net8.0", "line": 3, "byte_column": 5}]
+        expected += [{"value": value, "line": 7, "byte_column": 5, "conditional": True,
+                      "condition_scopes": ["property_group", "target_framework"]}
+                     for value in ("net48", "net8.0-windows10.0.19041.0", "net10.0")]
+        self.assertEqual(app["target_frameworks"], expected)
+        self.assertEqual(by_path["Another.csproj"]["target_frameworks"],
+                         [{"value": "netstandard2.0", "line": 2, "byte_column": 18}])
+        self.assertNotIn("project_sdk", by_path["Another.csproj"])
+        conditional = by_path["Conditional.csproj"]
+        self.assertEqual(conditional["project_sdk"],
+                         {"value": "Microsoft.NET.Sdk", "line": 1, "byte_column": 1, "conditional": True,
+                          "condition_scopes": ["project"]})
+        position = coordinates(src["Conditional.csproj"], b"<TargetFramework>")
+        self.assertEqual(conditional["target_frameworks"],
+                         [{"value": "net7.0", "line": position[0], "byte_column": position[1], "conditional": True,
+                           "condition_scopes": ["project"]}])
+        for name in ("Broken.csproj", "Oversize.csproj"):
+            self.assertNotIn("project_sdk", by_path[name])
+            self.assertNotIn("target_frameworks", by_path[name])
+        self.assertEqual(sum(e["relation"] == "project_reference" for e in graph["edges"]), 1)
+        for private in ("private-inline-value", "secret-group-condition", "private-property-condition",
+                        "private-property-attribute", "private-package", "Custom.Private.Sdk", "PrivateFramework",
+                        "secret-instruction", "hidden-root-condition", "net499", "net8.12"):
+            self.assertNotIn(private, json.dumps(graph))

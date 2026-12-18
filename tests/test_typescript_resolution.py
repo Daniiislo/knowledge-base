@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.source_map.graph import build_graph
+from tools.source_map.pipeline.build import build_graph
 
 
 def graph_for(source: str) -> dict:
@@ -119,3 +119,97 @@ ns.Engine.start = replacement;
 Local.start();""")
         call = next(call for call in graph["call_sites"] if call["line"] == 6)
         self.assertEqual(call["reason"], "reassigned_class_member")
+
+    def test_generic_callable_type_recovery_keeps_internal_and_imported_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "-C", directory, "init", "--quiet"], check=True)
+            (root / "sample.ts").write_text("""type Value<T> = T
+type Methods = {
+  (): Value<number>
+  <T>(value: T): T
+}
+export function target() {}
+export function caller() { target(); }
+""", encoding="utf-8")
+            (root / "consumer.ts").write_text(
+                'import { caller } from "./sample";\ncaller();\n', encoding="utf-8",
+            )
+            subprocess.run(["git", "-C", directory, "add", "."],
+                           check=True, capture_output=True)
+            graph = build_graph(root, allow=("sample.ts", "consumer.ts"))
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        calls = {(edge["path"], edge["line"]): (nodes[edge["target"]]["path"],
+                 nodes[edge["target"]]["name"], nodes[edge["target"]]["line"])
+                 for edge in graph["edges"] if edge["relation"] == "calls"}
+        self.assertEqual(calls, {
+            ("sample.ts", 7): ("sample.ts", "target", 6),
+            ("consumer.ts", 2): ("sample.ts", "caller", 7),
+        })
+        self.assertTrue(graph["diagnostics"])
+
+    def test_recovery_handles_intersections_and_nested_property_types(self):
+        graph = graph_for("""type Value<T> = T
+type Methods = {
+  (): Value<number>
+  <T>(value: T): T
+} & { name: string }
+type Wrapper = { overloads: {
+  (): Value<number>
+  <T>(value: T): T
+} }
+function target() {}
+target();
+""")
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        call = next(edge for edge in graph["edges"] if edge["relation"] == "calls")
+        self.assertEqual((call["line"], nodes[call["target"]]["line"]), (11, 10))
+
+    def test_runtime_syntax_error_still_quarantines_file_after_recoverable_type(self):
+        graph = graph_for("""type Value<T> = T
+type Methods = {
+  (): Value<number>
+  <T>(value: T): T
+}
+function target() {}
+target();
+const broken = ;
+""")
+        self.assertFalse(any(edge["relation"] == "calls" for edge in graph["edges"]))
+        self.assertEqual(next(site for site in graph["call_sites"] if site["line"] == 7)["reason"],
+                         "file_has_syntax_errors")
+
+    def test_invalid_generic_callable_type_is_not_treated_as_grammar_recovery(self):
+        graph = graph_for("""type Value<T> = T
+type Methods = {
+  (): Value<number>
+  <T>(value: ): T
+}
+function target() {}
+target();
+""")
+        self.assertFalse(any(edge["relation"] == "calls" for edge in graph["edges"]))
+        self.assertEqual(next(site for site in graph["call_sites"] if site["line"] == 7)["reason"],
+                         "file_has_syntax_errors")
+
+    def test_type_asserted_const_arrow_has_its_own_callable_binding(self):
+        graph = graph_for("""type Factory = (enabled: boolean) => unknown
+function fallback() {}
+const dynamic = fallback as Factory;
+export const createStore = ((enabled) =>
+    enabled ? fallback() : fallback) as Factory;
+import { createStore as imported } from "./sample";
+createStore(true);
+imported(true);
+dynamic(true);
+""")
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        calls = {edge["line"]: (nodes[edge["source"]]["name"], nodes[edge["target"]]["name"],
+                 nodes[edge["target"]]["line"]) for edge in graph["edges"] if edge["relation"] == "calls"}
+        self.assertEqual(calls, {
+            5: ("createStore", "fallback", 2),
+            7: ("sample.ts", "createStore", 4),
+            8: ("sample.ts", "createStore", 4),
+        })
+        self.assertEqual(next(site for site in graph["call_sites"] if site["line"] == 9)["resolution"],
+                         "unresolved")

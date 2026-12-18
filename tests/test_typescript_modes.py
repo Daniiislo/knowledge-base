@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.source_map.extract import read_file_facts
+from tools.source_map.pipeline.read import read_file_facts
 
 
 class TypeScriptModeTests(unittest.TestCase):

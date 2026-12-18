@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.source_map.graph import build_graph
+from tools.source_map.pipeline.build import build_graph
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "typescript_navigation"

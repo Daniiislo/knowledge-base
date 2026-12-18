@@ -27,7 +27,7 @@ This is the canonical working agreement for people and coding agents in this rep
 
 ## Source map conventions
 
-- Keep language-specific readers under `tools/source_map/extractors/`. Keep file inventory, language dispatch, and language-neutral traversal outside that directory.
+- Follow the [source map layout decision](docs/decisions/2026-12-18-source-map-layout.md). Keep each reader and resolver together under `tools/source_map/adapters/`. Register formats in the catalog. Keep inventory, assembly, and build orchestration language-neutral under `tools/source_map/pipeline/`.
 - For each source-map change, review the relevant Graphify implementation or architecture first. Record the upstream version or commit and the exact source or behavior checked. In the verification notes, distinguish what matches, what deliberately differs and why, and what has not been verified.
 - Where behavior can be compared, use the same approved synthetic fixture and verify both outputs against the source. A source review is not a runtime comparison. Do not copy upstream implementation code or send downstream repository data to an external service.
 
