@@ -53,4 +53,4 @@ claude plugin uninstall kb@knowledge-base --scope local
 
 ## Contributing
 
-See the [contribution guide](CONTRIBUTING.md).
+See the [contribution guide](CONTRIBUTING.md) and the [source map build flow](docs/decisions/2026-12-18-source-map-layout.md#end-to-end-build-flow).
