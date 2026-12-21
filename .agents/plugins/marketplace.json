@@ -1,0 +1,17 @@
+{
+  "name": "knowledge-base",
+  "plugins": [
+    {
+      "name": "kb",
+      "source": {
+        "source": "local",
+        "path": "./plugins/kb"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

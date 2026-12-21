@@ -1,0 +1,12 @@
+{
+  "name": "knowledge-base",
+  "owner": {
+    "name": "Knowledge Base maintainers"
+  },
+  "plugins": [
+    {
+      "name": "kb",
+      "source": "./plugins/kb"
+    }
+  ]
+}
