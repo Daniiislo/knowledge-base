@@ -162,7 +162,17 @@ def main() -> None:
     for marketplace in (".agents/plugins", ".claude-plugin"):
         target = destination / marketplace
         target.mkdir(parents=True)
-        shutil.copy2(ROOT / marketplace / "marketplace.json", target / "marketplace.json")
+        manifest = ROOT / marketplace / "marketplace.json"
+        if marketplace == ".agents/plugins":
+            # A staged marketplace installs its own payload, not the published package.
+            catalog_data = json.loads(manifest.read_text(encoding="utf-8"))
+            entry = next(entry for entry in catalog_data["plugins"] if entry["name"] == "kb")
+            entry["source"] = {"source": "local", "path": "./plugins/kb"}
+            (target / "marketplace.json").write_text(
+                json.dumps(catalog_data, indent=2) + "\n", encoding="utf-8"
+            )
+        else:
+            shutil.copy2(manifest, target / "marketplace.json")
     plugin = destination / "plugins/kb"
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     shutil.copytree(ROOT / "plugins/kb", plugin, ignore=ignore)

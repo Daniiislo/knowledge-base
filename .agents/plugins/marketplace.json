@@ -4,8 +4,10 @@
     {
       "name": "kb",
       "source": {
-        "source": "local",
-        "path": "./plugins/kb"
+        "source": "git-subdir",
+        "url": "https://github.com/Daniiislo/knowledge-base.git",
+        "path": "./plugins/kb",
+        "sha": "755ca1856924a2ec54eafab7328010301673a615"
       },
       "policy": {
         "installation": "AVAILABLE",

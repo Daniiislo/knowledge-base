@@ -4,7 +4,7 @@
 
 When a task touches an unfamiliar feature, an agent needs to know where the behavior lives, why it exists, and how to verify it. Those answers are often split across source code, tests, and project documents. Knowledge Base is designed to bring them together in a shared reference that agents can use across sessions, with links back to the evidence.
 
-[Get started](#installation) · [Product design](docs/PRODUCT_DESIGN.md) · [Roadmap](docs/ROADMAP.md)
+[Get started](#install-the-windows-preview) · [Product design](docs/PRODUCT_DESIGN.md) · [Roadmap](docs/ROADMAP.md)
 
 ## How it works
 
@@ -21,13 +21,13 @@ When a task touches an unfamiliar feature, an agent needs to know where the beha
 From the project where you will use Knowledge Base:
 
 ```powershell
-codex plugin marketplace add Daniiislo/knowledge-base --ref release/v0.2.0
+codex plugin marketplace add Daniiislo/knowledge-base
 codex plugin add kb@knowledge-base
 ```
 
-Use the packaged release branch above, not the source branch. If an older
-marketplace entry with the same name points to another ref, remove that
-marketplace entry before adding this one.
+The default marketplace installs the packaged preview. If you previously
+added a marketplace with an explicit branch, remove the old entry using the
+commands below, then install again.
 
 Start a new session, type `$` to open the skill picker, and choose `kb:setup`.
 Specify the Git-tracked folders to scan. If tools are missing, review the
