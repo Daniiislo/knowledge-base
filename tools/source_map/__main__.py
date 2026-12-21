@@ -52,7 +52,7 @@ def _query(graph: dict, symbol: str, direction: str, relation: str | None) -> di
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -73,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
-            adapters = load_batch_profiles(args.adapter, args.adapter_option, repo_root=args.repo)
+            adapters = bundled_adapters if bundled_adapters is not None else load_batch_profiles(
+                args.adapter, args.adapter_option, repo_root=args.repo,
+            )
             graph = build_graph(args.repo, allow=tuple(args.allow), exclude=tuple(args.exclude),
                                 batch_adapters=adapters)
             # Use exclusive creation so a generated snapshot cannot replace an existing file.

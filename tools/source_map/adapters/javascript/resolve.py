@@ -7,10 +7,10 @@ from tools.source_map.adapters.javascript.extract import Binding, CallContext, T
 from tools.source_map.models import ResolvedFile
 
 
-_TYPESCRIPT_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
-_JAVASCRIPT_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs")
+_TYPESCRIPT_SUFFIXES = (".ts", ".mts", ".cts")
+_JAVASCRIPT_SUFFIXES = (".js", ".mjs", ".cjs")
 _DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
-_REPLACEMENTS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
+_REPLACEMENTS = {".js": (".ts",), ".mjs": (".mts",), ".cjs": (".cts",)}
 
 
 @dataclass(frozen=True)

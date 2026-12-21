@@ -34,7 +34,8 @@ def _vue_names(name: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((name, camel, camel[:1].upper() + camel[1:])))
 
 
-def _edges_for(path: str, facts: VueFacts, files: dict[str, dict]) -> list[dict]:
+def _edges_for(path: str, facts: VueFacts, files: dict[str, dict],
+               vue_inventory: dict[str, VueFacts]) -> list[dict]:
     source = files[path]
     edges: list[dict] = []
     module_notes: list[dict] = []
@@ -76,7 +77,11 @@ def _edges_for(path: str, facts: VueFacts, files: dict[str, dict]) -> list[dict]
         elif registrations is None:
             reason = "script_registration_not_verified"
         else:
-            candidates = [entry for name in _vue_names(tag.name) for entry in registrations.get(name, [])]
+            names = _vue_names(tag.name)
+            if facts.compiler_version is not None:
+                # Resolve exact spelling before Vue’s camel/Pascal variants, never across duplicate keys.
+                names = tuple(name for name in names if name in registrations)[:1]
+            candidates = [entry for name in names for entry in registrations.get(name, [])]
             if len(candidates) != 1:
                 reason = "ambiguous_local_registration" if candidates else "no_local_registration"
             else:
@@ -90,6 +95,11 @@ def _edges_for(path: str, facts: VueFacts, files: dict[str, dict]) -> list[dict]
                     target, reason = imports[0]
                     if target is not None and files[target].get("language") != "vue":
                         target, reason = None, "import_target_not_a_vue_file"
+                    if target is not None and facts.compiler_version is not None:
+                        destination = vue_inventory.get(target)
+                        if (destination is None or destination.compiler_version != facts.compiler_version
+                                or destination.malformed or not destination.blocks):
+                            target, reason = None, "vue_target_not_verified"
                     if target is not None:
                         reg_line, reg_column = register.location
                         note.update(registration_name=register.name, registration_line=reg_line,
@@ -120,7 +130,8 @@ def resolve_files(graph: dict, files: list[ResolvedFile]) -> list[dict]:
     """Bind against exact authorized graph inventory paths, never the bundler."""
     by_path = {node["path"]: node for node in graph["nodes"] if node["kind"] == "file"}
     edges = []
-    for file in files:
-        if isinstance(file.facts.resolver_data, VueFacts):
-            edges.extend(_edges_for(file.path, file.facts.resolver_data, by_path))
+    vue_inventory = {file.path: file.facts.resolver_data for file in files
+                     if isinstance(file.facts.resolver_data, VueFacts)}
+    for path, facts in vue_inventory.items():
+        edges.extend(_edges_for(path, facts, by_path, vue_inventory))
     return edges

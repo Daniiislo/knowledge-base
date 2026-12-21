@@ -96,7 +96,8 @@ class SourceMapProfilesTest(unittest.TestCase):
                 reader.assert_not_called()
 
     def test_only_roslyn_is_exposed_for_csharp(self):
-        self.assertEqual(set(catalog.PROFILES), {"csharp-roslyn"})
+        profiles_for_cs = {key for key, entry in catalog.PROFILES.items() if ".cs" in entry.suffixes}
+        self.assertEqual(profiles_for_cs, {"csharp-roslyn"})
 
     def test_mixed_code_and_markup_still_uses_roslyn(self):
         self.given_repo()

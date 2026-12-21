@@ -24,7 +24,6 @@ CALLS = (
     ("consumer.ts", "imported-default", "run", "engine.ts", "render", "function render"),
     ("consumer.ts", "namespace", "run", "engine.ts", "normalize", "function normalize"),
     ("consumer.ts", "lexical-shadow", "blockScope", "consumer.ts", "format", "const format"),
-    ("View.tsx", "jsx-expression", "View", "engine.ts", "format", "const format"),
 )
 MODULES = (
     ("consumer.ts", "barrel", "facade.ts"),
@@ -33,7 +32,6 @@ MODULES = (
     ("consumer.ts", "esm-side-effect", "bridge.mts"),
     ("facade.ts", "renamed", "engine.ts"),
     ("facade.ts", "star", "flags.ts"),
-    ("View.tsx", "tsx-import", "engine.ts"),
 )
 DECLARATIONS = (
     ("engine.ts", "interface Formatter", "Formatter", "interface"),
@@ -45,7 +43,6 @@ DECLARATIONS = (
     ("engine.ts", "class DefaultFormatter", "DefaultFormatter", "class"),
     ("engine.ts", "readonly prefix", "prefix", None),
     ("engine.ts", "write(text: string): string {", "write", "method"),
-    ("View.tsx", "function View", "View", "function"),
     ("bridge.mts", "function esmEntry", "esmEntry", "function"),
     ("bridge.cts", "function cjsEntry", "cjsEntry", "function"),
     ("extras.ts", "namespace Billing", "Billing", None),
@@ -79,7 +76,7 @@ class TypeScriptNavigationAcceptanceTest(unittest.TestCase):
         cls.addClassCleanup(workspace.cleanup)
         cls.root = Path(workspace.name)
         cls.source = cls.root / "src"
-        shutil.copytree(FIXTURE, cls.source, ignore=shutil.ignore_patterns("README.md", "adversarial"))
+        shutil.copytree(FIXTURE, cls.source, ignore=shutil.ignore_patterns("README.md", "adversarial", "*.tsx"))
         git(cls.root, "init", "--quiet")
         git(cls.root, "add", "--", "src")
         # A same-named lookalike outside the Git index must not create a symbol.
@@ -243,7 +240,7 @@ class TypeScriptAdversarialAcceptanceTest(unittest.TestCase):
         cls.addClassCleanup(workspace.cleanup)
         cls.root = Path(workspace.name)
         cls.source = cls.root / "src"
-        shutil.copytree(FIXTURE / "adversarial", cls.source, ignore=shutil.ignore_patterns("README.md"))
+        shutil.copytree(FIXTURE / "adversarial", cls.source, ignore=shutil.ignore_patterns("README.md", "*.tsx"))
         git(cls.root, "init", "--quiet")
         git(cls.root, "add", "--", "src")
         cls.graph = build_graph(cls.root, allow=("src",))
@@ -305,8 +302,6 @@ class TypeScriptAdversarialAcceptanceTest(unittest.TestCase):
         expected = {"ElementOf", "KeyOf", "Account", "total", "add", "settings", "fallback", "notify"}
         names = {n["name"] for n in self.nodes.values() if n.get("path") == "src/modern.ts"}
         self.assertEqual(expected - names, set())
-        tsx = {n["name"] for n in self.nodes.values() if n.get("path") == "src/modern-view.tsx"}
-        self.assertTrue({"choose", "Panel", "Screen"} <= tsx)
         line = self._line("modern.ts", "optional")
         conditional = [s for s in self.graph["call_sites"]
                        if (s["path"], s["line"]) == ("src/modern.ts", line)]

@@ -13,7 +13,8 @@ from tools.source_map.pipeline.resolve import resolve_graph
 
 
 def _read_inputs(root: Path, paths: list[str],
-                 batch: dict[str, BatchFileFacts | str]) -> Iterator[SourceInput]:
+                 batch: dict[str, BatchFileFacts | str],
+                 selected_suffixes: set[str]) -> Iterator[SourceInput]:
     # Keep missing and redirected files out of the graph while recording the reason.
     for relative in paths:
         path = root / relative
@@ -28,6 +29,10 @@ def _read_inputs(root: Path, paths: list[str],
 
         record = batch.get(relative)
         if record is None:
+            # A file can become regular after batch collection. Never fall back to another reader.
+            if path.suffix.lower() in selected_suffixes:
+                yield SourceInput(relative, path.name, "compiler_input_unavailable")
+                continue
             error = required_compiler_error(path)
             if error is not None:
                 raise ValueError(error)
@@ -50,7 +55,8 @@ def build_graph(
     if batch_adapters is None:
         batch_adapters = load_batch_profiles(None, [], repo_root=root)
     batch = prepare_batches(root, paths, batch_adapters)
-    graph, files, compiler_facts = assemble_graph(_read_inputs(root, paths, batch))
+    selected_suffixes = {suffix for adapter in batch_adapters for suffix in adapter.suffixes}
+    graph, files, compiler_facts = assemble_graph(_read_inputs(root, paths, batch, selected_suffixes))
 
     # Only resolve after every approved file has contributed its declarations.
     resolve_graph(graph, files, root, context_files=compiler_facts)

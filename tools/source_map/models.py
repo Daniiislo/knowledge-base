@@ -58,6 +58,16 @@ class CallTarget:
 
     path: str
     declaration_index: int
+    target_evidence: str | None = None
+
+
+class ModuleReference(NamedTuple):
+    specifier: str
+    line: int
+    byte_column: int
+    kind: str
+    target_path: str | None
+    type_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,3 +77,4 @@ class BatchFileFacts:
     facts: FileFacts
     targets: tuple[CallTarget | None, ...] = ()
     reasons: tuple[str | None, ...] = ()
+    module_references: tuple[ModuleReference, ...] = ()

@@ -8,6 +8,7 @@ from tree_sitter import Node
 
 from tools.source_map.adapters.tree_sitter import Grammar
 from tools.source_map.adapters.dotnet.csharp import profile as csharp
+from tools.source_map.adapters.javascript.compiler import adapter as jsx_compiler
 from tools.source_map.pipeline.batch import BatchAdapter
 from tools.source_map.adapters.javascript import extract as typescript
 from tools.source_map.adapters.dotnet.razor.blazor import extract as blazor
@@ -15,6 +16,7 @@ from tools.source_map.adapters.dotnet.razor.cshtml import extract as cshtml
 from tools.source_map.adapters.dotnet.webforms import extract as webforms
 from tools.source_map.adapters.dotnet.msbuild import extract as xml_structure
 from tools.source_map.adapters.web.vue import extract as vue
+from tools.source_map.adapters.web.vue.compiler import adapter as vue_compiler
 from tools.source_map.adapters.web.css import extract as css
 from tools.source_map.adapters.scripts.bash import extract as shell
 from tools.source_map.adapters.scripts.powershell import extract as powershell
@@ -52,6 +54,7 @@ class RawAdapter:
     context_languages: tuple[str, ...] = ()
     max_bytes: int | None = None
     resolve_with_root: Callable[[dict, list[ResolvedFile], Path], list[dict]] | None = None
+    resolve_batch_facts: bool = False
 
 
 _WEBFORMS = RawAdapter("webforms", webforms.read_file_facts, resolve_webforms, ("csharp",))
@@ -60,9 +63,7 @@ ADAPTERS = {
     ".ts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
     ".mts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
     ".cts": LanguageAdapter("typescript", typescript.GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
-    ".tsx": LanguageAdapter("typescript", typescript.TSX_GRAMMAR, typescript.graph_facts_from_tree, resolve_typescript),
     ".js": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.javascript_facts_from_tree, resolve_typescript),
-    ".jsx": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.javascript_facts_from_tree, resolve_typescript),
     ".mjs": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.javascript_facts_from_tree, resolve_typescript),
     ".cjs": LanguageAdapter("javascript", typescript.TSX_GRAMMAR, typescript.commonjs_facts_from_tree, resolve_typescript),
 }
@@ -80,7 +81,7 @@ ADAPTERS[".ps1"] = RawAdapter("powershell", powershell.read_file_facts, resolve_
                               max_bytes=powershell.MAX_BYTES)
 ADAPTERS[".md"] = RawAdapter("markdown", markdown.read_file_facts, resolve_markdown,
                              max_bytes=markdown.MAX_BYTES)
-ADAPTERS[".vue"] = RawAdapter("vue", vue.read_file_facts, resolve_vue)
+ADAPTERS[".vue"] = RawAdapter("vue", vue.read_file_facts, resolve_vue, resolve_batch_facts=True)
 ADAPTERS[".csproj"] = RawAdapter("msbuild_project", xml_structure.read_project, resolve_projects,
                                  max_bytes=xml_structure.MAX_BYTES)
 _WEB_CONFIG = RawAdapter("web_config", xml_structure.read_web_config, max_bytes=xml_structure.MAX_BYTES)
@@ -116,13 +117,24 @@ def select_adapter(path: Path, relative: str | None = None) -> LanguageAdapter |
 class CompilerProfile:
     suffixes: frozenset[str]
     explicit: Callable[[dict[str, str]], BatchAdapter]
-    default: Callable[[dict[str, str], Path | None], BatchAdapter]
-    missing_error: str
+    default: Callable[[dict[str, str], Path | None], BatchAdapter] | None = None
+    missing_error: str | None = None
+    external_path_options: tuple[str, ...] = ()
+    required_suffixes: frozenset[str] | None = None
 
 
 PROFILES = {
+    "vue-compiler": CompilerProfile(
+        vue_compiler.SUFFIXES, vue_compiler.explicit_adapter,
+        external_path_options=("node", "vue", "typescript"),
+    ),
     "csharp-roslyn": CompilerProfile(
         csharp.SUFFIXES, csharp.explicit_adapter, csharp.default_adapter, csharp.MISSING_ADAPTER_ERROR,
+    ),
+    "jsx-tsx-compiler": CompilerProfile(
+        jsx_compiler.SUFFIXES, jsx_compiler.explicit_adapter,
+        missing_error="JSX/TSX files require the JS/TS compiler bundle or --adapter jsx-tsx-compiler",
+        external_path_options=("node", "compiler"), required_suffixes=frozenset({".jsx", ".tsx"}),
     ),
 }
 
@@ -130,7 +142,7 @@ PROFILES = {
 def required_compiler_error(path: Path) -> str | None:
     suffix = path.suffix.lower()
     return next((profile.missing_error for profile in PROFILES.values()
-                 if suffix in profile.suffixes), None)
+                 if profile.missing_error and suffix in (profile.required_suffixes or profile.suffixes)), None)
 
 
 def load_batch_profiles(name: str | None, pairs: list[str], *,
@@ -141,15 +153,21 @@ def load_batch_profiles(name: str | None, pairs: list[str], *,
         if not sep or not key or not value or key in options:
             raise ValueError("Adapter options must be unique key=value arguments")
         options[key] = value
+    defaults = {key: entry.default for key, entry in PROFILES.items() if entry.default is not None}
     if name is None:
-        if options and len(PROFILES) != 1:
+        if options and len(defaults) != 1:
             raise ValueError("Select an explicit compiler when supplying adapter options")
-        return tuple(profile.default(options, repo_root) for profile in PROFILES.values())
+        return tuple(factory(options, repo_root) for factory in defaults.values())
     profile = PROFILES.get(name)
     if profile is None:
         raise ValueError("Unknown batch adapter profile")
-    return tuple(entry.explicit(options) if key == name else entry.default({}, repo_root)
-                 for key, entry in PROFILES.items())
+    if repo_root is not None:
+        root = repo_root.resolve()
+        for key in profile.external_path_options:
+            if key in options and Path(options[key]).resolve().is_relative_to(root):
+                raise ValueError("Compiler runtime paths must be outside the inspected repository")
+    return tuple(entry.explicit(options) if key == name else defaults[key]({}, repo_root)
+                 for key, entry in PROFILES.items() if key == name or key in defaults)
 
 
 def all_readers() -> tuple[LanguageAdapter | RawAdapter, ...]:

@@ -15,7 +15,7 @@ from time import perf_counter
 
 
 def _filename(index: int) -> str:
-    return f"unit{index}.tsx" if index % 4 == 1 else f"unit{index}.ts"
+    return f"unit{index}.ts"
 
 
 def _make_corpus(source: Path, count: int) -> set[tuple]:

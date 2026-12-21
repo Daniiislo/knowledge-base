@@ -15,6 +15,7 @@ def main() -> int:
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--allow", required=True, action="append")
     parser.add_argument("--exclude", action="append", default=[])
+    parser.add_argument("--vue-major", choices=("2", "3"), help="select the approved Vue compiler for this scope")
     args = parser.parse_args()
 
     if not sys.flags.isolated or not sys.flags.no_site:
@@ -29,7 +30,7 @@ def main() -> int:
     references = payload / "roslyn" / "refs" / "net8.0"
     if not ((engine / "tools/source_map/__main__.py").is_file()
             and (packages / "tree_sitter").is_dir()
-            and helper.is_file() and references.is_dir()):
+            and ((payload / "roslyn").is_dir() or (payload / "jsx-compiler").is_dir())):
         parser.exit(1, "kb init: preview payload is missing; use an assembled Windows x64 plugin\n")
     if (sys.platform != "win32" or platform.machine().lower() not in {"amd64", "x86_64"}
             or sys.version_info[:2] != (3, 14) or sys.maxsize <= 2**32):
@@ -47,15 +48,48 @@ def main() -> int:
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(engine), str(packages)]
     from tools.source_map.__main__ import main as source_map
+    from tools.source_map.adapters.catalog import PROFILES
+    from tools.source_map.pipeline.inventory import list_source_paths
 
-    command = [
-        "build", "--repo", str(repo), "--output", str(output),
-        "--adapter", "csharp-roslyn", "--adapter-option", f"helper={helper}",
-        "--adapter-option", f"references={references}",
-    ]
+    # Select from installed language bundles only; never read personal compiler configuration.
+    try:
+        inventory = list_source_paths(repo, allow=tuple(args.allow), exclude=tuple(args.exclude))
+        suffixes = {Path(name).suffix.lower() for name in inventory}
+        adapters = []
+        csharp = PROFILES["csharp-roslyn"]
+        jsx = PROFILES["jsx-tsx-compiler"]
+        if suffixes.intersection(csharp.suffixes):
+            if not helper.is_file() or not references.is_dir():
+                raise ValueError("Install the Knowledge Base C# runtime bundle for this scope")
+            adapters.append(csharp.explicit({"helper": str(helper), "references": str(references)}))
+        home = payload / "jsx-compiler"
+        node = home / "node.exe"
+        compiler = home / "typescript/lib/typescript.js"
+        if suffixes.intersection(jsx.suffixes):
+            if not node.is_file() or not compiler.is_file():
+                raise ValueError("Install the Knowledge Base JS/TS runtime bundle for this scope")
+            adapters.append(jsx.explicit({"node": str(node), "compiler": str(compiler)}))
+        if ".vue" in suffixes:
+            vue_entries = {
+                "2": payload / "vue-2/node_modules/vue-template-compiler/index.js",
+                "3": payload / "vue-3/node_modules/@vue/compiler-sfc/dist/compiler-sfc.cjs.js",
+            }
+            if args.vue_major is None and any(entry.is_file() for entry in vue_entries.values()):
+                raise ValueError("Select the project's Vue major explicitly with --vue-major 2 or 3")
+            if args.vue_major is not None:
+                entry = vue_entries[args.vue_major]
+                if not all(item.is_file() for item in (node, compiler, entry)):
+                    raise ValueError(f"Install the Knowledge Base Vue {args.vue_major} compiler bundle for this scope")
+                vue = PROFILES["vue-compiler"]
+                adapters.append(vue.explicit({"node": str(node), "vue": str(entry),
+                                              "typescript": str(compiler), "version": args.vue_major}))
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"kb init: {exc}\n")
+
+    command = ["build", "--repo", str(repo), "--output", str(output)]
     for flag, paths in (("--allow", args.allow), ("--exclude", args.exclude)):
         command.extend(f"{flag}={path}" for path in paths)
-    result = source_map(command)
+    result = source_map(command, bundled_adapters=tuple(adapters))
     if result == 0:
         print(f"Created {OUTPUT}")
     return result

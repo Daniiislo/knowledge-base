@@ -31,6 +31,7 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
     batch_context = []
     batch_ids = {}
     batch_calls = []
+    batch_modules = []
 
     # Reuse one node when multiple files import or declare the same namespace.
     def namespace_node(language: str, name: str) -> str:
@@ -86,6 +87,8 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
         if isinstance(record, BatchFileFacts):
             batch_ids[relative] = symbol_ids
             batch_context.append(ResolvedFile(relative, facts, symbol_ids))
+            if record.module_references:
+                batch_modules.append((file_node, record.module_references))
         else:
             files.append(ResolvedFile(relative, facts, symbol_ids))
 
@@ -155,11 +158,28 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
                 site.update(resolution="unresolved", reason="batch_target_unavailable")
                 continue
             site["resolution"] = "resolved"
+            evidence = {} if target.target_evidence is None else {"target_evidence": target.target_evidence}
+            site.update(evidence)
             graph["edges"].append({
                 "source": site["caller"], "target": ids[target.declaration_index],
                 "relation": "calls", "path": site["path"], "line": site["line"],
-                "byte_column": site["byte_column"], "confidence": "INFERRED",
+                "byte_column": site["byte_column"], "confidence": "INFERRED", **evidence,
                 **({"conditional": True} if site.get("conditional") else {}),
             })
+
+    # Module references target file nodes, not symbols.
+    for file_node, modules in batch_modules:
+        references = []
+        for ref in modules:
+            details = {"specifier": ref.specifier, "kind": ref.kind, "line": ref.line,
+                       "byte_column": ref.byte_column, **({"type_only": True} if ref.type_only else {})}
+            if ref.target_path not in batch_ids:
+                references.append({**details, "resolution": "unresolved",
+                                   "reason": "no_scoped_compiler_module"})
+                continue
+            references.append({**details, "resolution": "resolved", "target_path": ref.target_path})
+            graph["edges"].append({"source": file_node["id"], "target": _node_id("file", ref.target_path),
+                                   "relation": "imports", "path": file_node["path"], **details})
+        file_node["module_references"] = references
 
     return graph, files, batch_context

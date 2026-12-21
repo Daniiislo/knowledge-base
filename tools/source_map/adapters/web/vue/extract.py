@@ -79,6 +79,7 @@ class VueFacts:
     registrations: dict[str, list[Registration]] | None = None
     tags: list[Tag] = field(default_factory=list)
     malformed: bool = False
+    compiler_version: int | None = None
 
 
 @dataclass(frozen=True)

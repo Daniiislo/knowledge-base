@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from tools.source_map.models import BatchFileFacts, CallTarget, Diagnostic, FileFacts
+from tools.source_map.models import BatchFileFacts, CallTarget, Diagnostic, FileFacts, ModuleReference
 
 
 @dataclass(frozen=True)
@@ -15,6 +15,7 @@ class BatchAdapter:
     extract: Callable[[Mapping[str, bytes]], dict[str, BatchFileFacts]]
     max_source_bytes: int = 2 * 1024 * 1024
     max_batch_bytes: int = 32 * 1024 * 1024
+    output_languages: frozenset[str] | None = None
 
 
 def _index(value: int, count: int) -> bool:
@@ -23,13 +24,17 @@ def _index(value: int, count: int) -> bool:
 
 def _validate(adapter: BatchAdapter, records: dict[str, BatchFileFacts]) -> None:
     for record in records.values():
-        if not isinstance(record, BatchFileFacts) or record.facts.language != adapter.language:
+        allowed = adapter.output_languages or {adapter.language}
+        if not isinstance(record, BatchFileFacts) or record.facts.language not in allowed:
             raise ValueError("Batch adapter returned invalid file facts")
     for record in records.values():
         facts = record.facts
         count = len(facts.declarations)
         if len(record.targets) != len(facts.call_sites) or len(record.reasons) != len(facts.call_sites):
             raise ValueError("Batch adapter must return one outcome per observed call")
+        for ref in record.module_references:
+            if not isinstance(ref, ModuleReference) or (ref.target_path is not None and ref.target_path not in records):
+                raise ValueError("Batch adapter returned a module reference outside its approved inputs")
         local_indexes = [site.caller_index for site in facts.call_sites if site.caller_index is not None]
         local_indexes += [index for owner, member, _ in facts.relationships for index in (owner, member)]
         local_indexes += [index for _, _, indexes in facts.namespace_memberships for index in indexes]
@@ -42,6 +47,8 @@ def _validate(adapter: BatchAdapter, records: dict[str, BatchFileFacts]) -> None
                 continue
             if reason is not None or not isinstance(target, CallTarget):
                 raise ValueError("Batch adapter returned an invalid resolved outcome")
+            if target.target_evidence not in {None, "declaration_only"}:
+                raise ValueError("Batch adapter returned invalid target evidence")
             if target.path not in records:
                 raise ValueError("Batch adapter returned a target outside its approved inputs")
             if not _index(target.declaration_index, len(records[target.path].facts.declarations)):

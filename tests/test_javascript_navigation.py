@@ -16,6 +16,8 @@ class JavaScriptNavigationTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             shutil.copytree(FIXTURE, root, dirs_exist_ok=True)
+            (root / "src/view.jsx").rename(root / "src/view.js")
+            (root / "src/duplicate.jsx").rename(root / "src/duplicate.mjs")
             for git_args in (("init", "-q"), ("add", ".")):
                 subprocess.run(("git", "-C", str(root), *git_args), check=True, capture_output=True)
             graph_file = root / "graph.json"
@@ -69,7 +71,7 @@ class JavaScriptNavigationTest(unittest.TestCase):
             ("src/main.mjs", 11, 5, "src/service.js", "ping"),
             ("src/only-from-ts.ts", 2, 25, "src/contracts.ts", "typescriptOnly"),
             ("src/service.js", 2, 44, "src/service.js", "ping"),
-            ("src/view.jsx", 2, 50, "src/service.js", "ping"),
+            ("src/view.js", 2, 50, "src/service.js", "ping"),
         ]
         self.assertCountEqual(calls, expected)
         self.assertEqual(

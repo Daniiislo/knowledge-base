@@ -9,11 +9,10 @@ class TypeScriptModeTests(unittest.TestCase):
     def test_mode_dispatch_and_ownership(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for suffix in (".ts", ".mts", ".cts", ".tsx"):
+            for suffix in (".ts", ".mts", ".cts"):
                 with self.subTest(suffix=suffix):
                     path = root / ("input" + suffix)
-                    return_value = "<main>{2}</main>" if suffix == ".tsx" else "2"
-                    path.write_text(f"export class Holder {{ run() {{ return {return_value}; }} }}",
+                    path.write_text("export class Holder { run() { return 2; } }",
                                     encoding="utf-8")
                     facts = read_file_facts(path)
                     self.assertEqual(facts.language, "typescript")
@@ -23,7 +22,7 @@ class TypeScriptModeTests(unittest.TestCase):
 
     def test_syntax_recovery_retains_unrelated_declarations(self):
         with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "input.tsx"
+            path = Path(temporary) / "input.ts"
             path.write_text("export function good() { return 1; }\nconst broken = ;\n",
                             encoding="utf-8")
             facts = read_file_facts(path)
