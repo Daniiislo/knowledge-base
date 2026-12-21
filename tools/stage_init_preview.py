@@ -1,12 +1,20 @@
 """Assemble an unpublished local marketplace from pre-approved Windows inputs."""
 
 import argparse
+
 from importlib import metadata
 import json
 import re
 from pathlib import Path
 import shutil
 import sys
+
+
+# Support invocation by script path or as a tools module.
+if __package__:
+    from .build_runtime_packages import _digest, real_path
+else:
+    from build_runtime_packages import _digest, real_path
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +80,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--site-packages", type=Path, required=True)
+    parser.add_argument("--runtime-catalog", type=Path, help="stage a slim plugin with a reviewed runtime catalog")
     parser.add_argument("--roslyn-bundle", type=Path)
     parser.add_argument("--node-bundle", type=Path)
     parser.add_argument("--typescript-package", type=Path)
@@ -90,7 +99,9 @@ def main() -> None:
         vue_packages = vue_dependencies(vue_pack, args.vue_major) if vue_pack else []
     except (OSError, TypeError, ValueError) as exc:
         parser.error(f"Invalid Vue compiler pack: {exc}")
-    if bool(node) != bool(typescript) or not (roslyn or node):
+    if args.runtime_catalog and (roslyn or node or typescript or vue_pack):
+        parser.error("The slim runtime catalog cannot be combined with embedded compiler bundles")
+    if bool(node) != bool(typescript) or not (roslyn or node or args.runtime_catalog):
         parser.error("Select Roslyn, a Node + TypeScript pair, or both")
     if sys.platform != "win32" or sys.version_info[:2] != (3, 14):
         parser.error("Use Windows with the project's Python 3.14 environment")
@@ -125,14 +136,44 @@ def main() -> None:
             parser.error(f"Missing pinned package or metadata for {name}")
         package_paths.extend((installed / name, folders[0]))
 
+    # Copy only named offline archives, never the entire maintainer output folder.
+    assets = {}
+    if args.runtime_catalog:
+        try:
+            catalog = real_path(args.runtime_catalog, directory=False)
+            if catalog.name != "catalog.json" or destination.is_relative_to(catalog.parent):
+                raise ValueError("Use a separately built runtime/catalog.json input")
+            runtime = json.loads(catalog.read_text(encoding="utf-8"))
+            if runtime.get("schema") != 1 or not isinstance(runtime.get("packages"), list):
+                raise ValueError("Expected a schema-1 runtime catalog")
+            for package in runtime["packages"]:
+                source = package["source"]
+                if source.startswith("assets/"):
+                    if not re.fullmatch(r"assets/[A-Za-z0-9_.-]+\.zip", source):
+                        raise ValueError("Invalid local asset path in runtime catalog")
+                    asset = real_path(catalog.parent / source, directory=False)
+                    if asset.stat().st_size != package["size"] or _digest(asset) != package["sha256"]:
+                        raise ValueError("Local asset size or hash differs from runtime catalog")
+                    assets[source] = asset
+        except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
+            parser.error(f"Invalid runtime catalog: {exc}")
+
     destination.mkdir()
-    for catalog in (".agents/plugins", ".claude-plugin"):
-        target = destination / catalog
+    for marketplace in (".agents/plugins", ".claude-plugin"):
+        target = destination / marketplace
         target.mkdir(parents=True)
-        shutil.copy2(ROOT / catalog / "marketplace.json", target / "marketplace.json")
+        shutil.copy2(ROOT / marketplace / "marketplace.json", target / "marketplace.json")
     plugin = destination / "plugins/kb"
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     shutil.copytree(ROOT / "plugins/kb", plugin, ignore=ignore)
+    if args.runtime_catalog:
+        runtime = plugin / "runtime"
+        runtime.mkdir(exist_ok=True)
+        shutil.copy2(catalog, runtime / "catalog.json")
+        if assets:
+            (runtime / "assets").mkdir()
+        for relative, asset in sorted(assets.items()):
+            shutil.copy2(asset, runtime / relative)
     preview = plugin / "preview"
     # Keep JS/Vue compiler adapters; only the C# native project source is unnecessary.
     csharp_source = ROOT / "tools/source_map/adapters/dotnet/csharp"

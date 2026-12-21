@@ -12,7 +12,8 @@ references), JS/TS (Node and the TypeScript compiler), or an approved Vue
 compiler preview for the selected major. Vue reuses the JS/TS toolchain.
 Do not infer the Vue major from the file suffix or template syntax. The runner
 does not fetch a missing bundle, build or run the project, ingest documents,
-or publish anything.
+or publish anything. If required runtimes are missing, use the separate `kb:setup`
+skill to review and approve an installation plan.
 
 1. Use the target Git root. Ask the user to approve specific repository-relative
    paths (for example, `src`). If the user already named an explicit scope, use

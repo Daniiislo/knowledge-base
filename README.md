@@ -14,42 +14,39 @@ When a task touches an unfamiliar feature, an agent needs to know where the beha
 | **Knowledge Ingestion & Synthesis** | Reviewed explanations of business rules and technical decisions, backed by approved documents, tests, and code. |
 | **Knowledge Factory** | Proposed updates when the underlying sources change, so maintainers can review them before they become shared knowledge. |
 
-## Installation
+## Install the Windows preview
 
-**v0.1.0 preview:** Install the `kb` plugin and run `about` to verify setup. The knowledge-building workflow is on the [roadmap](docs/ROADMAP.md).
+**Requirements:** Windows x64, Git for Windows, 64-bit Python 3.14, and a signed-in Codex session.
 
-**Prerequisites:** A signed-in Codex CLI or Claude Code session and Git access to the private repository. Run the commands from the target project once the package is available on the default branch.
-
-### Codex CLI
-
-Codex installs the plugin in the active configuration. Use a dedicated configuration if the plugin must be limited to one project.
+From the project where you will use Knowledge Base:
 
 ```powershell
-codex plugin marketplace add Daniiislo/knowledge-base
+codex plugin marketplace add Daniiislo/knowledge-base --ref release/v0.2.0
 codex plugin add kb@knowledge-base
 ```
 
-Start a new Codex session, type `$` to open the skill picker, and select `about` from `kb`.
+Use the packaged release branch above, not the source branch. If an older
+marketplace entry with the same name points to another ref, remove that
+marketplace entry before adding this one.
 
-### Claude Code
+Start a new session, type `$` to open the skill picker, and choose `kb:setup`.
+Specify the Git-tracked folders to scan. If tools are missing, review the
+package list and approve only the packages you want installed. Setup then
+creates `kb-source-map.json` in the project root. It reuses verified cached
+packages on later runs and never overwrites an existing map.
 
-```powershell
-claude plugin marketplace add Daniiislo/knowledge-base
-claude plugin install kb@knowledge-base --scope local
-```
+Roslyn, Node and TypeScript are separate [release assets](https://github.com/Daniiislo/knowledge-base/releases/tag/v0.2.0). The plugin never downloads them without approval. This preview does not create business-knowledge pages.
 
-Start a new Claude Code session and run `/kb:about`. The plugin is enabled for the current project; the marketplace is registered in user settings.
-
-**Expected result:** The skill identifies **Knowledge Base (kb)** and confirms that this build does not generate a knowledge base.
-
-## Uninstallation
-
-Run the matching command from the same project and configuration used for installation.
+To remove the plugin or switch marketplace refs:
 
 ```powershell
 codex plugin remove kb@knowledge-base
-claude plugin uninstall kb@knowledge-base --scope local
+codex plugin marketplace remove knowledge-base
 ```
+
+See the [runtime setup design](docs/specs/2026-12-21-runtime-setup.md) for
+approval and cache behavior. Claude Code manifests are included; host
+invocation in Claude Code was not verified for this preview.
 
 ## Contributing
 

@@ -162,12 +162,15 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
         if (plugin_path / "preview/jsx-compiler").exists():
             self.skipTest("Requires a C#-only bundle")
         with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
+            scratch = Path(directory).resolve()
+            repo = scratch / "repo"
             _fixture(repo)
             result = subprocess.run(
                 [sys.executable, "-I", "-S", str(plugin_path / "skills/init/run.py"),
-                 "--repo", str(repo), "--allow", "src"], capture_output=True, text=True,
+                 "--repo", str(repo), "--allow", "src", "--cache", str(scratch / "cache")],
+                capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 1)
-            self.assertIn("Install the Knowledge Base JS/TS runtime bundle", result.stderr)
+            self.assertIn("typescript", result.stderr)
+            self.assertIn("Run kb:setup first", result.stderr)
             self.assertFalse((repo / "kb-source-map.json").exists())

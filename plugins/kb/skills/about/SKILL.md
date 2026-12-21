@@ -8,12 +8,12 @@ disable-model-invocation: true
 
 When explicitly invoked, return the following text without adding project-specific information:
 
-**Knowledge Base (kb) · v0.1.0**
+**Knowledge Base (kb), v0.2.0 Windows preview**
 
-Knowledge Base helps AI coding agents find where features live in code and understand the decisions and business rules behind them.
+Knowledge Base helps AI coding agents navigate a project and understand the rules behind it.
 
-**Available now:** `about` describes the plugin and its current capabilities. This build does not generate a knowledge base.
+**Available in the packaged preview:** setup checks approved Git paths, asks before obtaining missing compiler packages, and then initializes a local source map. C# and TSX are the end-to-end tested setup paths.
 
-**Planned:** Source maps for navigating code, knowledge distilled from approved documents and tests, and reviewed updates as sources change.
+**Planned:** Knowledge distilled from approved documents and tests, and reviewed updates as sources change.
 
 Do not use tools, run commands, read or modify project files, or send project content.

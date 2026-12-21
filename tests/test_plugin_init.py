@@ -25,7 +25,7 @@ class PluginInitTest(unittest.TestCase):
             repo = Path(temp)
             result = self.run_launcher(LAUNCHER, repo)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn("preview payload is missing", result.stderr)
+            self.assertIn("preview engine is missing", result.stderr)
             self.assertFalse((repo / "kb-source-map.json").exists())
 
     @unittest.skipUnless(os.environ.get("KB_TEST_INIT_PLUGIN"), "Stage the Windows x64 preview")
