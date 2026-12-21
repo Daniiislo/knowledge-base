@@ -1,0 +1,3 @@
+# Ngữ cảnh C# theo project
+
+Xem [bản tiếng Anh](2026-12-21-csharp-project-context.md). Manifest local đã duyệt gán file được phép quét cho từng project. Mỗi project có một compilation; compiler chỉ thấy các project được tham chiếu. File dùng chung qua Compile Include có thể tham gia nhiều compilation nhưng graph chỉ xuất một vị trí nguồn. Dùng metadata local tin cậy, global usings và defines; không build, restore hay chạy analyzer/generator. Từ chối phạm vi không khớp, chu trình và đường dẫn không an toàn. Không truyền manifest thì giữ chế độ hiện tại. Khi đo phải báo số cạnh đúng, sai, bỏ sót và giữ nguyên map cũ.

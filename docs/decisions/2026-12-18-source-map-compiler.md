@@ -39,3 +39,5 @@ Tree-sitter extraction and separate binding logic; see its
 the separation between extraction and graph assembly, but uses compiler
 binding for C# rather than duplicating heuristic resolution. This is an
 architecture comparison, not a claim of feature or benchmark parity.
+
+[Project-aware source map acceptance](2026-12-21-project-aware-source-map-acceptance.md).

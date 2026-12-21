@@ -37,3 +37,5 @@ Tree-sitter để trích dữ kiện và logic riêng để phân giải đích.
 cách tách bước trích dữ kiện khỏi dựng graph, nhưng dùng compiler để xác
 định đích C#. Đây là đối chiếu kiến trúc, không khẳng định ngang bằng về
 tính năng hay số liệu.
+
+[Source map acceptance checklist (VI)](2026-12-21-project-aware-source-map-acceptance.vi.md).

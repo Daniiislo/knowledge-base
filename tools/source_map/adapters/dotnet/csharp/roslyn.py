@@ -115,7 +115,8 @@ def _context_values(values: tuple[str, ...] | None, *, dotted: bool) -> tuple[st
 
 def _request(sources: Mapping[str, bytes], references: tuple[str, ...], *,
              defines: tuple[str, ...] | None = None,
-             global_usings: tuple[str, ...] | None = None) -> tuple[bytes, dict[str, str]]:
+             global_usings: tuple[str, ...] | None = None,
+             projects: tuple[dict, ...] | None = None) -> tuple[bytes, dict[str, str]]:
     if len(sources) > _FILE_LIMIT or any(not _relative(path) for path in sources):
         raise RoslynAdapterError("Roslyn requires a bounded, repository-relative C# file set")
     if any(not isinstance(data, bytes) for data in sources.values()):
@@ -130,6 +131,11 @@ def _request(sources: Mapping[str, bytes], references: tuple[str, ...], *,
                             ("global_usings", _context_values(global_usings, dotted=True))):
             if values is not None:
                 payload[key] = values
+        if projects is not None:
+            owned = {path for project in projects for path in project["paths"]}
+            if owned != sources.keys():
+                raise RoslynAdapterError("C# context ownership does not match the approved C# source scope")
+            payload["projects"] = projects
         request = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     except UnicodeError as exc:
         raise RoslynAdapterError("Roslyn requires UTF-8 source and paths") from exc
@@ -138,7 +144,7 @@ def _request(sources: Mapping[str, bytes], references: tuple[str, ...], *,
     return request, decoded
 
 
-def _decode(response: bytes, approved: dict[str, str]) -> dict[str, dict]:
+def _decode(response: bytes, approved: dict[str, str], project_count: int | None = None) -> dict[str, dict]:
     if not isinstance(response, bytes) or len(response) > _OUTPUT_BYTES:
         raise _bad("response size")
     try:
@@ -147,6 +153,8 @@ def _decode(response: bytes, approved: dict[str, str]) -> dict[str, dict]:
         raise _bad("JSON") from exc
     if not isinstance(payload, dict):
         raise _bad("payload")
+    if project_count is not None and payload.get("project_count") != project_count:
+        raise RoslynAdapterError("The installed Roslyn helper does not support C# project context")
     result = {}
     for row in _items(payload, "files"):
         path = row.get("path")
@@ -264,11 +272,13 @@ def extract_roslyn(sources: Mapping[str, bytes], *, transport: Transport,
 
 def _extract(sources: Mapping[str, bytes], references: tuple[str, ...],
              transport: Transport, *, defines: tuple[str, ...] | None = None,
-             global_usings: tuple[str, ...] | None = None) -> dict[str, BatchFileFacts]:
+             global_usings: tuple[str, ...] | None = None,
+             projects: tuple[dict, ...] | None = None) -> dict[str, BatchFileFacts]:
     if not sources:
         return {}
-    request, decoded = _request(sources, references, defines=defines, global_usings=global_usings)
-    rows = _decode(transport(request), decoded)
+    request, decoded = _request(sources, references, defines=defines, global_usings=global_usings,
+                                projects=projects)
+    rows = _decode(transport(request), decoded, len(projects) if projects is not None else None)
     lines = {path: [line.encode("utf-8") for line in _NEWLINE.split(body)]
              for path, body in decoded.items()}
     inventory = {path: _facts(rows[path], lines[path]) for path in decoded}
@@ -368,7 +378,8 @@ def _explicit_local_path(path: Path) -> Path:
 
 def create_roslyn_extractor(helper_path: Path, reference_dir: Path, dotnet_path: Path | None, *,
                             defines: tuple[str, ...] | None = None,
-                            global_usings: tuple[str, ...] | None = None) -> Callable[
+                            global_usings: tuple[str, ...] | None = None,
+                            projects: tuple[dict, ...] | None = None) -> Callable[
     [Mapping[str, bytes]], dict[str, BatchFileFacts]
 ]:
     """Build a batch adapter using only the explicit local helper, host and SDK refs."""
@@ -395,7 +406,7 @@ def create_roslyn_extractor(helper_path: Path, reference_dir: Path, dotnet_path:
     def extract(sources: Mapping[str, bytes]) -> dict[str, BatchFileFacts]:
         return _extract(
             sources, references, lambda payload: _run(command, helper.parent, payload),
-            defines=defines, global_usings=global_usings,
+            defines=defines, global_usings=global_usings, projects=projects,
         )
 
     return extract

@@ -9,9 +9,13 @@ using Microsoft.CodeAnalysis.Text;
 return new Helper().Run();
 
 internal sealed record InputFile(string Path, string Text);
+internal sealed record ProjectInput(string Name, string[] Paths, string[] Dependencies,
+    string[]? References = null, string[]? Defines = null, string[]? GlobalUsings = null,
+    string[]? Friends = null, string[]? LinkedPaths = null);
 internal sealed record Request(InputFile[] Files, string[] References,
-    string[]? Defines = null, string[]? GlobalUsings = null);
-internal sealed record Response(FileOutput[] Files);
+    string[]? Defines = null, string[]? GlobalUsings = null, ProjectInput[]? Projects = null);
+internal sealed record Response(FileOutput[] Files,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ProjectCount = null);
 internal sealed record Parameter(
     string Name, string? DeclaredType, string RefKind, bool Optional, bool IsParams);
 internal sealed record Declaration(
@@ -71,6 +75,8 @@ internal sealed class Helper
     {
         if (request.Files is null || request.References is null)
             throw new ArgumentException("Files and references are required");
+        if (request.Projects is not null)
+            return AnalyzeProjects(request, request.Projects);
         var defines = ValidateContext(request.Defines, dotted: false);
         var usings = ValidateContext(request.GlobalUsings, dotted: true);
         var options = CSharpParseOptions.Default.WithPreprocessorSymbols(defines);
@@ -114,6 +120,136 @@ internal sealed class Helper
             file.ObserveCalls(compilation.GetSemanticModel(tree), files, errorsByTree[tree]);
         return new Response(files.Values.Select(file => file.Output).ToArray());
     }
+
+    private static Response AnalyzeProjects(Request request, ProjectInput[] projects)
+    {
+        if (projects.Length is < 1 or > 128)
+            throw new ArgumentException("Invalid project count");
+        var inputs = new Dictionary<string, InputFile>(StringComparer.Ordinal);
+        foreach (var file in request.Files)
+            if (file is null || !IsVirtualPath(file.Path) || file.Text is null || !inputs.TryAdd(file.Path, file))
+                throw new ArgumentException("Invalid or duplicate virtual path");
+
+        var definitions = new Dictionary<string, ProjectInput>(StringComparer.OrdinalIgnoreCase);
+        var ownership = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var project in projects)
+        {
+            if (project is null || !ValidAssemblyName(project.Name) ||
+                !definitions.TryAdd(project.Name, project) || project.Paths is null ||
+                project.Dependencies is null || project.Dependencies.Length > 128 ||
+                project.Paths.Any(path => path is null || !inputs.ContainsKey(path) || !ownership.Add(path)))
+                throw new ArgumentException("Invalid project or source ownership");
+        }
+        if (ownership.Count != inputs.Count)
+            throw new ArgumentException("Project context must own every approved source");
+
+        var files = new Dictionary<SyntaxTree, SourceFile>();
+        var owners = new Dictionary<string, SourceFile>(StringComparer.Ordinal);
+        var linkedTrees = new Dictionary<SyntaxTree, string>();
+        var compilations = new Dictionary<string, CSharpCompilation>(StringComparer.OrdinalIgnoreCase);
+        var closures = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var metadata = new Dictionary<string, PortableExecutableReference>(StringComparer.OrdinalIgnoreCase);
+
+        // Build dependency compilations first. Import only the declared transitive references.
+        CSharpCompilation Build(string name)
+        {
+            if (compilations.TryGetValue(name, out var cached))
+                return cached;
+            if (!definitions.TryGetValue(name, out var project) || !visiting.Add(name))
+                throw new ArgumentException("Unknown or cyclic project dependency");
+            var closure = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var direct = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dep in project.Dependencies)
+            {
+                if (dep is null || !direct.Add(dep))
+                    throw new ArgumentException("Invalid project dependency");
+                Build(dep);
+                closure.Add(dep);
+                closure.UnionWith(closures[dep]);
+            }
+            var options = CSharpParseOptions.Default.WithPreprocessorSymbols(
+                ValidateContext(project.Defines ?? request.Defines, dotted: false));
+            var trees = new List<SyntaxTree>();
+            foreach (var path in project.Paths)
+            {
+                var input = inputs[path];
+                var tree = CSharpSyntaxTree.ParseText(SourceText.From(input.Text, Encoding.UTF8), options, path);
+                trees.Add(tree);
+                var file = new SourceFile(tree, input, (project.Defines ?? request.Defines) is not null);
+                files.Add(tree, file);
+                owners.Add(path, file);
+            }
+            // MSBuild can compile an approved physical source in more than one assembly.
+            var linked = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var path in project.LinkedPaths ?? [])
+            {
+                if (path is null || !inputs.TryGetValue(path, out var input)
+                    || project.Paths.Contains(path, StringComparer.Ordinal) || !linked.Add(path))
+                    throw new ArgumentException("Invalid linked source");
+                var tree = CSharpSyntaxTree.ParseText(SourceText.From(input.Text, Encoding.UTF8), options, path);
+                trees.Add(tree);
+                linkedTrees.Add(tree, path);
+            }
+            var usings = ValidateContext(project.GlobalUsings ?? request.GlobalUsings, dotted: true);
+            var friends = project.Friends ?? [];
+            if (friends.Length > 128 || friends.Any(name => !ValidAssemblyName(name)))
+                throw new ArgumentException("Invalid friend assembly");
+            // Generated context only contains vetted identifiers. It is never inventoried.
+            var context = usings.Select(value => $"global using global::{value};")
+                .Concat(friends.Select(value => $"[assembly: global::System.Runtime.CompilerServices.InternalsVisibleTo(\"{value}\")]"));
+            if (usings.Length + friends.Length > 0)
+                trees.Add(CSharpSyntaxTree.ParseText(string.Join("\n", context), options));
+
+            var paths = project.References ?? request.References;
+            if (paths.Length > 512)
+                throw new ArgumentException("Too many metadata references");
+            var refs = new List<MetadataReference>();
+            foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (path is null || !Path.IsPathFullyQualified(path) ||
+                    !path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Invalid metadata reference");
+                if (!metadata.TryGetValue(path, out var reference))
+                    metadata[path] = reference = MetadataReference.CreateFromFile(path);
+                refs.Add(reference);
+            }
+            refs.AddRange(closure.Order(StringComparer.OrdinalIgnoreCase)
+                .Select(dep => compilations[dep].ToMetadataReference()));
+            var compilation = CSharpCompilation.Create(project.Name, trees, refs,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            visiting.Remove(name);
+            closures[name] = closure;
+            compilations[name] = compilation;
+            return compilation;
+        }
+
+        foreach (var name in definitions.Keys)
+            Build(name);
+        // Index all declarations before binding a caller in any referring project.
+        foreach (var compilation in compilations.Values)
+            foreach (var tree in compilation.SyntaxTrees)
+                if (files.TryGetValue(tree, out var file))
+                    file.IndexDeclarations(compilation.GetSemanticModel(tree));
+        // Map any linked declaration to its single physical-source graph entry.
+        var targets = new Dictionary<SyntaxTree, SourceFile>(files);
+        foreach (var (tree, path) in linkedTrees)
+            targets.Add(tree, owners[path]);
+        foreach (var compilation in compilations.Values)
+        {
+            var errors = compilation.GetDiagnostics().Where(item =>
+                item.Severity == DiagnosticSeverity.Error && item.Location.IsInSource)
+                .ToLookup(item => item.Location.SourceTree);
+            foreach (var tree in compilation.SyntaxTrees)
+                if (files.TryGetValue(tree, out var file))
+                    file.ObserveCalls(compilation.GetSemanticModel(tree), targets, errors[tree]);
+        }
+        return new Response(files.Values.Select(file => file.Output).ToArray(), projects.Length);
+    }
+
+    private static bool ValidAssemblyName(string? name) =>
+        name is { Length: > 0 and <= 128 } && char.IsAsciiLetterOrDigit(name[0])
+        && name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-');
 
     private static string[] ValidateContext(string[]? entries, bool dotted)
     {

@@ -26,6 +26,48 @@ class RoslynHelperProtocolTest(unittest.TestCase):
             capture_output=True, timeout=30,
         )
 
+    def test_projects_bind_across_real_references_without_leaking_sibling_symbols(self):
+        sources = {
+            "App/Call.cs": "class Use { void Run() { Library.Target.Hit(); Other.Hidden.Hit(); } }",
+            "Lib/Target.cs": "namespace Library; public class Target { public static void Hit() {} }",
+            "Sibling/Hidden.cs": "namespace Other; public class Hidden { public static void Hit() {} }",
+        }
+        projects = [
+            {"name": "App", "paths": ["App/Call.cs"], "dependencies": ["Lib"]},
+            {"name": "Lib", "paths": ["Lib/Target.cs"], "dependencies": []},
+            {"name": "Sibling", "paths": ["Sibling/Hidden.cs"], "dependencies": []},
+        ]
+        result = self.run_helper(sources, projects=projects)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = {row["path"]: row for row in json.loads(result.stdout)["files"]}
+        calls = files["App/Call.cs"]["calls"]
+        self.assertEqual(calls[0]["target_path"], "Lib/Target.cs")
+        self.assertIsNone(calls[1]["target_path"])
+        projects[1]["dependencies"] = ["App"]
+        self.assertEqual(self.run_helper(sources, projects=projects).returncode, 2)
+
+    def test_linked_compile_item_has_one_output_and_preserves_its_call_target(self):
+        sources = {
+            "App/Call.cs": "class Use { void Run() { Shared.Factory.Make().Hit(); } }",
+            "Lib/Target.cs": "namespace Library; public class Target { public void Hit() {} }",
+            "Owner/Factory.cs": "namespace Shared; internal class Factory { public static Library.Target Make() => new(); }",
+        }
+        projects = [
+            {"name": "App", "paths": ["App/Call.cs"], "dependencies": ["Lib"],
+             "linked_paths": ["Owner/Factory.cs"]},
+            {"name": "Lib", "paths": ["Lib/Target.cs"], "dependencies": []},
+            {"name": "Owner", "paths": ["Owner/Factory.cs"], "dependencies": ["Lib"]},
+        ]
+        result = self.run_helper(sources, projects=projects)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = json.loads(result.stdout)["files"]
+        self.assertEqual(len(records), 3)
+        calls = next(row["calls"] for row in records if row["path"] == "App/Call.cs")
+        self.assertEqual({call["name"]: call["target_path"] for call in calls},
+                         {"Hit": "Lib/Target.cs", "Make": "Owner/Factory.cs"})
+        projects[0]["linked_paths"] = ["Outside.cs"]
+        self.assertEqual(self.run_helper(sources, projects=projects).returncode, 2)
+
     def test_compiler_target_and_utf8_coordinates(self):
         sources = {
             "src/Models.cs": """

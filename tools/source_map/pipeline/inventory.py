@@ -27,9 +27,18 @@ def list_source_paths(
     if Path(top_level.rstrip(b"\r\n").decode("utf-8")).resolve() != repo_root.resolve():
         raise ValueError("Scan must start at the repository root")
 
-    # Read tracked paths from the index; NUL separators preserve spaces in names.
+    return sorted(path for path in _tracked(git) if _matches(path, allow) and not _matches(path, exclude))
+
+
+def list_project_metadata(repo_root: Path) -> list[str]:
+    """Read tracked metadata names only; consumers select files relevant to the approved scope."""
+    return sorted(path for path in _tracked(["git", "-C", str(repo_root)])
+                  if path.lower().endswith((".csproj", ".props", ".targets")))
+
+
+def _tracked(git: list[str]):
+    # NUL separators preserve spaces. Never return symlinks or unmerged entries.
     entries = subprocess.check_output([*git, "ls-files", "--cached", "--stage", "-z"])
-    result = []
     for entry in entries.split(b"\0"):
         if not entry:
             continue
@@ -39,9 +48,6 @@ def list_source_paths(
         if mode not in (b"100644", b"100755") or stage != b"0":
             continue
 
-        # Match complete path segments; exclusions override the allowlist.
         path = raw_path.decode("utf-8", errors="surrogateescape")
-        if _relative_path(path) and _matches(path, allow) and not _matches(path, exclude):
-            result.append(path)
-
-    return sorted(result)
+        if _relative_path(path):
+            yield path

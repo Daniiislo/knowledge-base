@@ -80,23 +80,24 @@ def _context_overrides(options: dict[str, str]) -> dict[str, tuple[str, ...]]:
     return result
 
 
-def _extractor(settings: dict[str, str], context: dict[str, tuple[str, ...]]):
+def _extractor(settings: dict[str, str], context: dict[str, tuple[str, ...]], *, projects=None):
     from .roslyn import create_roslyn_extractor
 
     # The factory checks the trusted helper executable or DLL against the requested mode.
     host = Path(settings["dotnet"]) if "dotnet" in settings else None
-    return create_roslyn_extractor(Path(settings["helper"]), Path(settings["references"]), host, **context)
+    options = {"projects": projects} if projects is not None else {}
+    return create_roslyn_extractor(Path(settings["helper"]), Path(settings["references"]), host, **options, **context)
 
 
 def _csharp_batch(extract) -> BatchAdapter:
     return BatchAdapter("csharp", SUFFIXES, extract)
 
 
-def explicit_adapter(options: dict[str, str]) -> BatchAdapter:
+def explicit_adapter(options: dict[str, str], *, projects=None) -> BatchAdapter:
     if options.keys() - _CONTEXT_OPTIONS not in _PATH_OPTION_SETS:
         raise ValueError("csharp-roslyn requires helper and references; a DLL also requires dotnet")
     context = _context_overrides({key: value for key, value in options.items() if key in _CONTEXT_OPTIONS})
-    return _csharp_batch(_extractor(options, context))
+    return _csharp_batch(_extractor(options, context, projects=projects))
 
 
 def _local(path: Path) -> bool:
