@@ -53,9 +53,30 @@ An earlier primary run showed a 30.92% token reduction for C against B. Final me
 3. **Map savings are not stable.** C used fewer tokens than B in some runs and more in others.
 4. **The structural failures came partly from the harness.** It left out the validation loop that the installed skill provides. A later session with that loop submitted a valid draft, but a provider error stopped it before its final answer, so its total cost is unknown.
 
+## Follow-up: missing-rule check and new blind capability
+
+The read logs explain the seven facts missing from the candidate-map drafts of the last two holdouts. The builder had read the main source of five and did not record them fully. It never opened the file for the other two. None was caused by a missing map edge. `validate-draft` now lists every paragraph and file that no claim cites, and a fresh agent checks that list before review.
+
+The complete workflow then ran once on a new public repository, with 105 code files and two documents. An independent agent froze 30 facts and six questions first. **Strict verdict: P1 fails.**
+
+| Check | Result |
+| --- | --- |
+| Mandatory facts, first draft and final KB | 29/30 in both; decisive 25/26 in both. The order in which rules are checked is incomplete. |
+| Material false claims in the final KB | 1 of 118. It inferred a result that depends on persistence code outside the approved sources. The reviewer had approved it. |
+| Answers from the KB only | 5/6. The failure comes from that false claim and was graded as borderline. |
+| Answers from raw sources | 4/6. One failure was graded as borderline. |
+| Tokens reported by the host for the six answers | KB 142,351; raw sources 96,078. The KB cost 48% more. |
+
+What this does and does not show:
+
+- The missing-rule check added 12 claims and corrected others, but it did not change the score. Its benefit is shown only on the two old drafts, where it recovered five of seven facts in full.
+- Review rejected two claims that hid an exception. It still let one unsupported inference through.
+- The builder, checker, reviewer, readers and grader were Claude subagents, because the Codex quota was exhausted. The results cannot be compared directly with the earlier Codex runs, and access limits relied on instructions, not enforcement.
+- No source map was used. One reader answered all six questions in one session per arm, and the planned repeats were not run. G4 and G6 therefore remain open.
+
 ## Known limits
 
-- All three holdouts are now regression data and cannot support a new blind claim.
+- All three holdouts and the follow-up capability are now regression data and cannot support a new blind claim.
 - One KB root serves one capability. A snapshot does not describe the whole project or its live state.
 - In the active snapshot, 62 registered sources are unresolved and all eight investigation dimensions have open gaps.
 - Review cost was not metered, so total break-even is unknown.

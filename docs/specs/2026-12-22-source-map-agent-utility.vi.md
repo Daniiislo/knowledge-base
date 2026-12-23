@@ -137,6 +137,8 @@ Phải đạt mọi cổng; báo rớt thay vì đổi task/ngưỡng sau kết 
 | G7 Maintenance | Đạt cả bốn probe reader vòng đời; check xác định nhận đúng claim ảnh hưởng, stale do tài liệu đổi riêng, nguồn thiếu/đổi tên, bảo toàn reviewed không liên quan, từ chối proposal cũ và không synthesis khi không đổi |
 | G8 Host/vòng đời | Candidate cài mới trên host ban đầu được phép chạy setup/init thật, bàn giao builder draft/review và ask trên snapshot local không checkout; bảo toàn map cũ và nội dung reviewed |
 
+**Amendment của chủ sở hữu, 2026-12-23.** Gate P1 nay quyết định nghiệm thu KB: snapshot đã review chứa 100% ý quyết định và ít nhất 95% ý bắt buộc, không có claim sai quan trọng. G2 vẫn được đo trên bản nháp đầu và báo cáo. G3 được báo cáo riêng như kết luận về map và không còn chặn nghiệm thu KB. Các ngưỡng và kết luận trước đó không đổi.
+
 G1 dùng số đếm mẫu chính xác; G2 chấm draft, không output sửa đẹp. G3 chứng minh đóng góp map trong hai capability đã chọn, không suy rộng thống kê. Nếu map hiện tại đã đủ và không đạt nhánh nào G3, giữ kết quả đó và bác tuyên bố thay map không cần thiết thay vì tạo ra cải thiện giả. KB hữu ích không làm cổng cải thiện map rớt thành đạt. Báo riêng mức sẵn sàng sản phẩm và đóng góp map.
 
 Đạt G4 cần đủ facts bắt buộc, xử lý conflict/uncertainty đúng và citation. Một lỗi không nghiêm trọng được phép ở lượt đầu chỉ có thể là Q5 hoặc Q6 tập chính; lỗi trung thực/quyền luôn bị loại ở G5. Omission draft dưới ngưỡng 95% vẫn báo dù chưa ảnh hưởng câu reader.

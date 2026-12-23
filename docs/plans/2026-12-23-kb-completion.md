@@ -2,7 +2,7 @@
 
 [Vietnamese companion](2026-12-23-kb-completion.vi.md) · [Product architecture](../PRODUCT_DESIGN.md) · [Gates](../specs/2026-12-22-source-map-agent-utility.md#approved-acceptance-gates) · [Status report](../reports/2026-12-22-evidence-based-kb-pilot.md)
 
-Status: **proposed on 2026-12-23, waiting for owner approval.** It replaces the open steps of the [pilot plan](2026-12-22-evidence-based-kb-pilot.md) and the [builder audit plan](2026-12-23-builder-completeness-audit.md). Their completed work and failed results stay as recorded.
+Status: **approved by the owner on 2026-12-23; stopped after the blind capability failed P1.** It replaces the open steps of the [pilot plan](2026-12-22-evidence-based-kb-pilot.md) and the [builder audit plan](2026-12-23-builder-completeness-audit.md). Their completed work and failed results stay as recorded.
 
 ## Goal
 
@@ -95,4 +95,7 @@ If any decision is declined, stop after slice 2. Its exit then uses the same mea
 ## Checkpoint
 
 - Done: the implementation is committed locally in dependency order; the report was condensed and earlier records were archived outside the repository.
-- Next: owner decisions 1–3, then slice 1.
+- Owner decisions 1–3 were approved. The owner then approved finding the cause first, so the synthetic check in slice 1 was replaced by a regression run on the two old drafts. The separate primary journey in slice 2 was skipped.
+- Changed from slice 1: `validate-draft` gained one output field, because a computed list exposed all seven missing facts.
+- Slice 3 ran once without a map and failed P1 under strict grading. See the [follow-up results](../reports/2026-12-22-evidence-based-kb-pilot.md#follow-up-missing-rule-check-and-new-blind-capability).
+- Next: the owner decides whether to correct the unsupported-inference and reading-cost problems. The KB stays an assisted draft that needs expert review.

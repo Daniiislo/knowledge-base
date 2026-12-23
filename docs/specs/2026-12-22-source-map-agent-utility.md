@@ -137,6 +137,8 @@ All gates are required; report failures rather than changing the task or thresho
 | G7 Maintenance | All four lifecycle reader probes pass; deterministic checks correctly identify affected claims, document-only staleness, missing/renamed evidence, unchanged unrelated reviewed content, stale proposal rejection and no-change no-synthesis behavior |
 | G8 Host/lifecycle | Fresh candidate install in the approved initial host performs actual setup/init, builder draft/review handoff and ask against a no-checkout local snapshot; previous map and reviewed content preserved |
 
+**Owner amendment, 2026-12-23.** Gate P1 now decides KB acceptance: the reviewed snapshot contains 100% of decisive facts and at least 95% of mandatory facts, with no material false claim. G2 is still measured on the first draft and reported. G3 is reported as a separate map claim and no longer blocks KB acceptance. Thresholds and earlier verdicts do not change.
+
 G1 uses exact sampled counts; G2 evaluates drafts, not polished outputs. G3 establishes map contribution in the two selected capabilities, not statistical generalization. If the current map is already sufficient and neither G3 branch is met, retain that finding and reject an unnecessary map-change claim rather than manufacture an improvement. A useful KB alone cannot make a failed map-improvement gate pass. General product readiness and map contribution must be reported separately.
 
 A G4 pass requires all mandatory facts, correct conflict/uncertainty handling and citations. The one allowed noncritical initial failure can only be Q5 or Q6 on the primary scope; truth/access failures are always disqualifying under G5. Draft omissions below the 95% threshold are still reported even if they do not affect a reader question.

@@ -53,9 +53,30 @@ Một lượt primary cũ cho thấy C giảm 30,92% token so với B. Phép đo
 3. **Mức tiết kiệm nhờ map không ổn định.** Có lượt C tốn ít token hơn B, có lượt tốn nhiều hơn.
 4. **Lỗi cấu trúc một phần đến từ harness.** Harness đã bỏ mất vòng kiểm tra mà skill cài đặt có sẵn. Một phiên sau đó có vòng này đã nộp bản nháp hợp lệ, nhưng lỗi nhà cung cấp làm phiên dừng trước câu trả lời cuối nên không rõ tổng chi phí.
 
+## Tiếp theo: kiểm tra quy tắc bị thiếu và capability blind mới
+
+Nhật ký đọc giải thích bảy ý bị thiếu trong các bản nháp dùng map ứng viên ở hai holdout gần nhất. Builder đã đọc nguồn chính của năm ý nhưng không ghi đủ. Với hai ý còn lại, nó chưa từng mở file. Không ý nào mất vì map thiếu cạnh. `validate-draft` nay liệt kê mọi đoạn và file chưa claim nào trích, và một agent mới kiểm tra danh sách đó trước review.
+
+Sau đó toàn bộ quy trình chạy một lần trên một repository công khai mới, gồm 105 file code và hai tài liệu. Một agent độc lập khóa trước 30 ý và sáu câu hỏi. **Kết luận theo tiêu chí chặt: P1 trượt.**
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Ý bắt buộc, bản nháp đầu và KB cuối | Cả hai đều 29/30; ý quyết định 25/26. Thứ tự kiểm tra các quy tắc chưa đầy đủ. |
+| Claim sai quan trọng trong KB cuối | 1 trên 118. Claim này suy ra một kết quả phụ thuộc vào code lưu trữ nằm ngoài nguồn được duyệt. Reviewer đã duyệt nó. |
+| Trả lời chỉ từ KB | 5/6. Câu trượt bắt nguồn từ claim sai đó và được chấm là sát ngưỡng. |
+| Trả lời từ nguồn gốc | 4/6. Một câu trượt được chấm là sát ngưỡng. |
+| Token host báo cho sáu câu trả lời | KB 142.351; nguồn gốc 96.078. Dùng KB tốn hơn 48%. |
+
+Điều này cho thấy và chưa cho thấy gì:
+
+- Bước kiểm tra quy tắc bị thiếu đã thêm 12 claim và sửa một số claim khác, nhưng không làm thay đổi điểm. Lợi ích của nó mới chỉ thấy trên hai bản nháp cũ, nơi nó tìm lại đầy đủ năm trong bảy ý.
+- Review đã loại hai claim giấu ngoại lệ, nhưng vẫn để lọt một suy luận không có đủ bằng chứng.
+- Builder, agent kiểm tra, reviewer, reader và người chấm đều là agent con của Claude, vì Codex hết hạn mức. Không thể so trực tiếp với các lượt Codex trước đó, và giới hạn truy cập dựa vào chỉ dẫn chứ không được cưỡng chế.
+- Không dùng source map. Mỗi nhánh có một reader trả lời cả sáu câu trong một phiên, và chưa chạy các lượt lặp lại đã lên kế hoạch. Vì vậy G4 và G6 vẫn còn mở.
+
 ## Giới hạn đã biết
 
-- Cả ba holdout nay là dữ liệu hồi quy, không thể dùng để khẳng định kết quả blind mới.
+- Cả ba holdout và capability ở phần tiếp theo nay là dữ liệu hồi quy, không thể dùng để khẳng định kết quả blind mới.
 - Một KB root phục vụ một capability. Snapshot không mô tả toàn bộ project hay trạng thái đang chạy.
 - Trong snapshot đang active, 62 nguồn đã đăng ký chưa được giải quyết và cả tám khía cạnh điều tra đều còn gap mở.
 - Chi phí review không được đo, nên chưa biết điểm hòa vốn tổng.

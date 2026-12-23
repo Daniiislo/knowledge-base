@@ -2,7 +2,7 @@
 
 [Bản tiếng Anh có thẩm quyền](2026-12-23-kb-completion.md) · [Kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md) · [Các gate](../specs/2026-12-22-source-map-agent-utility.vi.md) · [Báo cáo hiện trạng](../reports/2026-12-22-evidence-based-kb-pilot.vi.md)
 
-Trạng thái: **đề xuất ngày 2026-12-23, đang chờ chủ sở hữu duyệt.** Plan này thay các bước còn mở của [plan pilot](2026-12-22-evidence-based-kb-pilot.vi.md) và [plan audit builder](2026-12-23-builder-completeness-audit.vi.md). Phần đã làm và các kết quả thất bại của chúng được giữ nguyên.
+Trạng thái: **chủ sở hữu duyệt ngày 2026-12-23; đã dừng sau khi capability blind trượt P1.** Plan này thay các bước còn mở của [plan pilot](2026-12-22-evidence-based-kb-pilot.vi.md) và [plan audit builder](2026-12-23-builder-completeness-audit.vi.md). Phần đã làm và các kết quả thất bại của chúng được giữ nguyên.
 
 ## Mục tiêu
 
@@ -95,4 +95,7 @@ Nếu có quyết định nào không được duyệt, dừng sau slice 2. Khi 
 ## Checkpoint
 
 - Đã xong: phần triển khai được commit local theo thứ tự phụ thuộc; báo cáo được rút gọn và hồ sơ cũ được lưu ngoài repository.
-- Tiếp theo: các quyết định 1–3 của chủ sở hữu, sau đó slice 1.
+- Quyết định 1–3 đã được duyệt. Sau đó chủ sở hữu đồng ý tìm nguyên nhân trước, nên bài kiểm tra synthetic ở slice 1 được thay bằng lượt hồi quy trên hai bản nháp cũ. Hành trình primary riêng ở slice 2 được bỏ qua.
+- Thay đổi so với slice 1: `validate-draft` có thêm một trường đầu ra, vì danh sách tính bằng code đã chỉ ra cả bảy ý bị thiếu.
+- Slice 3 chạy một lần, không có map, và trượt P1 khi chấm chặt. Xem [kết quả](../reports/2026-12-22-evidence-based-kb-pilot.vi.md).
+- Tiếp theo: chủ sở hữu quyết định có sửa vấn đề suy luận thiếu bằng chứng và chi phí đọc hay không. KB vẫn là bản nháp hỗ trợ cần chuyên gia review.
