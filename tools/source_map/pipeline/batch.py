@@ -3,9 +3,13 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+import stat
 from types import MappingProxyType
 
 from tools.source_map.models import BatchFileFacts, CallTarget, Diagnostic, FileFacts, ModuleReference
+
+
+_REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 
 @dataclass(frozen=True)
@@ -16,6 +20,34 @@ class BatchAdapter:
     max_source_bytes: int = 2 * 1024 * 1024
     max_batch_bytes: int = 32 * 1024 * 1024
     output_languages: frozenset[str] | None = None
+    # Stable compiler and context identity for provenance; None is recorded as unknown.
+    identity: Callable[[], str] | None = None
+    # Optional compilation-support-aware extractor; None fails closed if support files are supplied.
+    extract_with_support: Callable[[Mapping[str, bytes], Mapping[str, bytes]], dict[str, BatchFileFacts]] | None = None
+
+
+def _regular_inside(root: Path, relative: str) -> Path:
+    """Reject missing paths, symlinks, junctions, hardlinks, and escapes outside the repository root."""
+    if not relative or any(ch in relative for ch in ("\\", ":", "\0")):
+        raise ValueError("Compilation-support path must be a regular local file inside the repository")
+    parts = relative.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("Compilation-support path must be a regular local file inside the repository")
+    current = root
+    for part in parts:
+        current = current / part
+        try:
+            info = current.lstat()
+        except FileNotFoundError as exc:
+            raise ValueError("Compilation-support path is missing") from exc
+        if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) & _REPARSE):
+            raise ValueError("Compilation-support path must be a regular local file inside the repository")
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("Compilation-support path must be a regular local file without hardlinks")
+    resolved = current.resolve(strict=True)
+    if resolved != current or not resolved.is_file() or not resolved.is_relative_to(root):
+        raise ValueError("Compilation-support path must be a regular local file inside the repository")
+    return resolved
 
 
 def _index(value: int, count: int) -> bool:
@@ -55,7 +87,8 @@ def _validate(adapter: BatchAdapter, records: dict[str, BatchFileFacts]) -> None
                 raise ValueError("Batch adapter returned an invalid target declaration index")
 
 
-def prepare_batches(root: Path, paths: list[str], adapters: tuple[BatchAdapter, ...]) -> dict[str, BatchFileFacts | str]:
+def prepare_batches(root: Path, paths: list[str], adapters: tuple[BatchAdapter, ...], *,
+                    support_paths: list[str] | tuple[str, ...] = ()) -> dict[str, BatchFileFacts | str]:
     """Read only selected tracked paths; no adapter receives a repository root."""
     if not adapters:
         return {}
@@ -66,6 +99,7 @@ def prepare_batches(root: Path, paths: list[str], adapters: tuple[BatchAdapter, 
                 raise ValueError("Only one batch adapter may claim a source extension")
             by_suffix[suffix] = adapter_index
     sources: list[dict[str, bytes]] = [{} for _ in adapters]
+    support_sources: list[dict[str, bytes]] = [{} for _ in adapters]
     sizes = [0] * len(adapters)
     results: dict[str, BatchFileFacts | str] = {}
     # Normal assembly handles missing/symlink diagnostics in the inventory order.
@@ -97,10 +131,44 @@ def prepare_batches(root: Path, paths: list[str], adapters: tuple[BatchAdapter, 
         if sizes[selected] > adapter.max_batch_bytes:
             raise ValueError(f"Approved {adapter.language} input exceeds the batch size limit")
         sources[selected][relative] = source
-    for adapter, inputs in zip(adapters, sources, strict=True):
+
+    # Support files are strictly compile-only and fail closed on case collisions, links, escapes, or size limits.
+    emitted_folded = {p.casefold() for p in paths}
+    seen_support_folded: set[str] = set()
+    for relative in support_paths:
+        folded = relative.casefold()
+        if folded in emitted_folded:
+            raise ValueError("Compilation-support path collides with an emitted source path")
+        if folded in seen_support_folded:
+            raise ValueError("Duplicate compilation-support path under case-insensitive spelling")
+        seen_support_folded.add(folded)
+        selected = by_suffix.get(Path(relative).suffix.lower())
+        if selected is None:
+            continue
+        adapter = adapters[selected]
+        resolved = _regular_inside(root, relative)
+        with resolved.open("rb") as handle:
+            source = handle.read(adapter.max_source_bytes + 1)
+        if len(source) > adapter.max_source_bytes:
+            raise ValueError(f"Compilation-support {adapter.language} source exceeds the file size limit")
+        try:
+            source.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Compilation-support {adapter.language} source must be valid UTF-8") from exc
+        sizes[selected] += len(source)
+        if sizes[selected] > adapter.max_batch_bytes:
+            raise ValueError(f"Approved {adapter.language} input exceeds the batch size limit")
+        support_sources[selected][relative] = source
+
+    for adapter, inputs, supports in zip(adapters, sources, support_sources, strict=True):
         if not inputs:
             continue
-        records = adapter.extract(MappingProxyType(inputs))
+        if supports:
+            if adapter.extract_with_support is None:
+                raise ValueError(f"{adapter.language} adapter does not accept compilation-support inputs")
+            records = adapter.extract_with_support(MappingProxyType(inputs), MappingProxyType(supports))
+        else:
+            records = adapter.extract(MappingProxyType(inputs))
         if not isinstance(records, dict) or records.keys() != inputs.keys():
             raise ValueError("Batch adapter must return exactly the approved input paths")
         _validate(adapter, records)

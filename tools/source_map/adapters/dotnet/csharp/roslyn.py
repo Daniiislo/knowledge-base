@@ -1,6 +1,7 @@
 """Opt-in transport for a trusted, explicitly selected Roslyn helper."""
 
 from collections.abc import Callable, Mapping
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,8 +31,8 @@ _CALL_TARGET_KINDS = frozenset({"method", "local_function", "constructor", "oper
 _REASONS = frozenset({
     "unresolved", "ambiguous_compiler_target", "inapplicable_compiler_candidate",
     "no_compiler_target", "external_or_implicit_target", "multiple_source_declarations",
-    "outside_supplied_trees", "target_declaration_not_indexed", "call_has_compilation_error",
-    "unknown_build_configuration",
+    "outside_supplied_trees", "outside_output_scope", "target_declaration_not_indexed",
+    "call_has_compilation_error", "unknown_build_configuration",
 })
 _DIAGNOSTICS = frozenset({"syntax_error", "unknown_build_configuration"})
 _NEWLINE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
@@ -116,15 +117,26 @@ def _context_values(values: tuple[str, ...] | None, *, dotted: bool) -> tuple[st
 def _request(sources: Mapping[str, bytes], references: tuple[str, ...], *,
              defines: tuple[str, ...] | None = None,
              global_usings: tuple[str, ...] | None = None,
-             projects: tuple[dict, ...] | None = None) -> tuple[bytes, dict[str, str]]:
-    if len(sources) > _FILE_LIMIT or any(not _relative(path) for path in sources):
+             projects: tuple[dict, ...] | None = None,
+             support_sources: Mapping[str, bytes] | None = None) -> tuple[bytes, dict[str, str]]:
+    support = support_sources or {}
+    if len(sources) + len(support) > _FILE_LIMIT or any(not _relative(path) for path in (*sources, *support)):
         raise RoslynAdapterError("Roslyn requires a bounded, repository-relative C# file set")
-    if any(not isinstance(data, bytes) for data in sources.values()):
+    if any(not isinstance(data, bytes) for data in (*sources.values(), *support.values())):
         raise RoslynAdapterError("Roslyn requires source bytes")
-    if sum(map(len, sources.values())) > _BATCH_BYTES:
+    source_folded = {path.casefold() for path in sources}
+    support_folded = {path.casefold() for path in support}
+    if len(source_folded) != len(sources) or len(support_folded) != len(support):
+        raise RoslynAdapterError("Duplicate C# source path under case-insensitive spelling")
+    if not source_folded.isdisjoint(support_folded):
+        raise RoslynAdapterError("Compilation-support C# files must be disjoint from emitted sources")
+    if sum(map(len, sources.values())) + sum(map(len, support.values())) > _BATCH_BYTES:
         raise RoslynAdapterError("Roslyn source batch exceeds the byte limit")
+    if support and projects is None:
+        raise RoslynAdapterError("Compilation-support C# files require project context")
     try:
         decoded = {path: sources[path].decode("utf-8") for path in sorted(sources)}
+        support_decoded = {path: support[path].decode("utf-8") for path in sorted(support)}
         payload = {"files": [{"path": path, "text": body} for path, body in decoded.items()],
                    "references": references}
         for key, values in (("defines", _context_values(defines, dotted=False)),
@@ -132,10 +144,33 @@ def _request(sources: Mapping[str, bytes], references: tuple[str, ...], *,
             if values is not None:
                 payload[key] = values
         if projects is not None:
-            owned = {path for project in projects for path in project["paths"]}
+            owned: set[str] = set()
+            owned_folded: set[str] = set()
+            support_owned: set[str] = set()
+            support_owned_folded: set[str] = set()
+            for project in projects:
+                for path in project["paths"]:
+                    if path.casefold() in owned_folded:
+                        raise RoslynAdapterError("Duplicate C# source ownership across projects")
+                    owned_folded.add(path.casefold())
+                    owned.add(path)
+                for path in project.get("support_paths", ()):
+                    if path.casefold() in support_owned_folded:
+                        raise RoslynAdapterError("Duplicate C# compilation-support ownership across projects")
+                    support_owned_folded.add(path.casefold())
+                    support_owned.add(path)
             if owned != sources.keys():
                 raise RoslynAdapterError("C# context ownership does not match the approved C# source scope")
+            if support_owned != support_decoded.keys():
+                raise RoslynAdapterError("C# context support ownership does not match the approved compilation-support scope")
+            for project in projects:
+                linked_sup = project.get("linked_support_paths", ())
+                if any(p not in support_owned or p in project.get("support_paths", ()) for p in linked_sup):
+                    raise RoslynAdapterError("Linked C# compilation-support sources must be owned by another project")
             payload["projects"] = projects
+        if support_decoded:
+            # Omit support_files when empty so older helpers keep working unchanged for default empty scope.
+            payload["support_files"] = [{"path": path, "text": body} for path, body in support_decoded.items()]
         request = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     except UnicodeError as exc:
         raise RoslynAdapterError("Roslyn requires UTF-8 source and paths") from exc
@@ -144,7 +179,9 @@ def _request(sources: Mapping[str, bytes], references: tuple[str, ...], *,
     return request, decoded
 
 
-def _decode(response: bytes, approved: dict[str, str], project_count: int | None = None) -> dict[str, dict]:
+def _decode(response: bytes, approved: dict[str, str], project_count: int | None = None,
+            support_file_count: int | None = None,
+            private_dependency_count: int | None = None) -> dict[str, dict]:
     if not isinstance(response, bytes) or len(response) > _OUTPUT_BYTES:
         raise _bad("response size")
     try:
@@ -155,6 +192,10 @@ def _decode(response: bytes, approved: dict[str, str], project_count: int | None
         raise _bad("payload")
     if project_count is not None and payload.get("project_count") != project_count:
         raise RoslynAdapterError("The installed Roslyn helper does not support C# project context")
+    if support_file_count is not None and payload.get("support_file_count") != support_file_count:
+        raise RoslynAdapterError("The installed Roslyn helper does not support C# compilation-support files")
+    if private_dependency_count is not None and payload.get("private_dependency_count") != private_dependency_count:
+        raise RoslynAdapterError("The installed Roslyn helper does not support private C# project dependencies")
     result = {}
     for row in _items(payload, "files"):
         path = row.get("path")
@@ -273,12 +314,28 @@ def extract_roslyn(sources: Mapping[str, bytes], *, transport: Transport,
 def _extract(sources: Mapping[str, bytes], references: tuple[str, ...],
              transport: Transport, *, defines: tuple[str, ...] | None = None,
              global_usings: tuple[str, ...] | None = None,
-             projects: tuple[dict, ...] | None = None) -> dict[str, BatchFileFacts]:
+             projects: tuple[dict, ...] | None = None,
+             support_sources: Mapping[str, bytes] | None = None,
+             expected_support_hashes: Mapping[str, str] | None = None) -> dict[str, BatchFileFacts]:
     if not sources:
         return {}
+    support = support_sources or {}
+    if expected_support_hashes is not None:
+        actual_hashes = {path: hashlib.sha256(data).hexdigest() for path, data in support.items()}
+        if actual_hashes != dict(expected_support_hashes):
+            raise RoslynAdapterError("Compilation-support inputs do not match the approved context hashes")
     request, decoded = _request(sources, references, defines=defines, global_usings=global_usings,
-                                projects=projects)
-    rows = _decode(transport(request), decoded, len(projects) if projects is not None else None)
+                                projects=projects, support_sources=support)
+    private_dep_count = (
+        sum(len(project.get("private_dependencies", ())) for project in projects)
+        if projects is not None else 0
+    )
+    rows = _decode(
+        transport(request), decoded,
+        len(projects) if projects is not None else None,
+        len(support) if support else None,
+        private_dep_count if private_dep_count else None,
+    )
     lines = {path: [line.encode("utf-8") for line in _NEWLINE.split(body)]
              for path, body in decoded.items()}
     inventory = {path: _facts(rows[path], lines[path]) for path in decoded}
@@ -376,13 +433,56 @@ def _explicit_local_path(path: Path) -> Path:
     return resolved
 
 
-def create_roslyn_extractor(helper_path: Path, reference_dir: Path, dotnet_path: Path | None, *,
-                            defines: tuple[str, ...] | None = None,
-                            global_usings: tuple[str, ...] | None = None,
-                            projects: tuple[dict, ...] | None = None) -> Callable[
-    [Mapping[str, bytes]], dict[str, BatchFileFacts]
+def accepts_project_context(options: Mapping[str, str]) -> bool:
+    """Ask a trusted helper to acknowledge one tiny project, because older helpers ignore the field."""
+    host = Path(options["dotnet"]) if "dotnet" in options else None
+    probe = ({"name": "Probe", "paths": ["Probe.cs"], "dependencies": []},)
+    try:
+        extract = create_roslyn_extractor(Path(options["helper"]), Path(options["references"]), host, projects=probe)
+        return extract({"Probe.cs": b"class Probe { }"}).keys() == {"Probe.cs"}
+    except (OSError, ValueError):
+        return False
+
+
+def accepts_compilation_support(options: Mapping[str, str]) -> bool:
+    """Verify that a trusted helper acknowledges non-emitted compilation-support files."""
+    host = Path(options["dotnet"]) if "dotnet" in options else None
+    probe = ({"name": "Probe", "paths": ["Probe.cs"], "support_paths": ["Support.cs"], "dependencies": []},)
+    try:
+        _, extract_support = create_roslyn_extractors(
+            Path(options["helper"]), Path(options["references"]), host, projects=probe,
+        )
+        return extract_support({"Probe.cs": b"class Probe { Support? s; }"},
+                               {"Support.cs": b"class Support { }"}).keys() == {"Probe.cs"}
+    except (OSError, ValueError):
+        return False
+
+
+def accepts_private_dependencies(options: Mapping[str, str]) -> bool:
+    """Verify that a trusted helper honors private project references without leaking them transitively."""
+    host = Path(options["dotnet"]) if "dotnet" in options else None
+    probe = (
+        {"name": "App", "paths": ["App.cs"], "dependencies": ["Mid"]},
+        {"name": "Mid", "paths": ["Mid.cs"], "dependencies": [], "private_dependencies": ["Sec"]},
+        {"name": "Sec", "paths": ["Sec.cs"], "dependencies": []},
+    )
+    try:
+        extract = create_roslyn_extractor(Path(options["helper"]), Path(options["references"]), host, projects=probe)
+        res = extract({"App.cs": b"class App {}", "Mid.cs": b"class Mid {}", "Sec.cs": b"class Sec {}"})
+        return res.keys() == {"App.cs", "Mid.cs", "Sec.cs"}
+    except (OSError, ValueError):
+        return False
+
+
+def create_roslyn_extractors(helper_path: Path, reference_dir: Path, dotnet_path: Path | None, *,
+                             defines: tuple[str, ...] | None = None,
+                             global_usings: tuple[str, ...] | None = None,
+                             projects: tuple[dict, ...] | None = None,
+                             expected_support_hashes: Mapping[str, str] | None = None) -> tuple[
+    Callable[[Mapping[str, bytes]], dict[str, BatchFileFacts]],
+    Callable[[Mapping[str, bytes], Mapping[str, bytes]], dict[str, BatchFileFacts]],
 ]:
-    """Build a batch adapter using only the explicit local helper, host and SDK refs."""
+    """Build standard and compilation-support extractors using only the explicit local helper, host and SDK refs."""
     _context_values(defines, dotted=False)
     _context_values(global_usings, dotted=True)
     try:
@@ -407,6 +507,28 @@ def create_roslyn_extractor(helper_path: Path, reference_dir: Path, dotnet_path:
         return _extract(
             sources, references, lambda payload: _run(command, helper.parent, payload),
             defines=defines, global_usings=global_usings, projects=projects,
+            expected_support_hashes=expected_support_hashes,
         )
 
-    return extract
+    def extract_with_support(sources: Mapping[str, bytes],
+                             support_sources: Mapping[str, bytes]) -> dict[str, BatchFileFacts]:
+        return _extract(
+            sources, references, lambda payload: _run(command, helper.parent, payload),
+            defines=defines, global_usings=global_usings, projects=projects,
+            support_sources=support_sources, expected_support_hashes=expected_support_hashes,
+        )
+
+    return extract, extract_with_support
+
+
+def create_roslyn_extractor(helper_path: Path, reference_dir: Path, dotnet_path: Path | None, *,
+                            defines: tuple[str, ...] | None = None,
+                            global_usings: tuple[str, ...] | None = None,
+                            projects: tuple[dict, ...] | None = None) -> Callable[
+    [Mapping[str, bytes]], dict[str, BatchFileFacts]
+]:
+    """Build a batch adapter using only the explicit local helper, host and SDK refs."""
+    return create_roslyn_extractors(
+        helper_path, reference_dir, dotnet_path,
+        defines=defines, global_usings=global_usings, projects=projects,
+    )[0]

@@ -57,6 +57,23 @@ class ContextDiscoveryTest(unittest.TestCase):
         self.assertEqual(plan.projects[0]["paths"], ["a/Call.cs"])
         self.assertTrue(any("outside" in x for x in plan.warnings))
 
+    def test_target_scoped_compiler_inputs_are_explicit_omissions(self):
+        self.put("a/A.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project="../build/Generated.targets" /></Project>')
+        self.put("build/Generated.targets", '<Project><Target Name="GenerateMetadata"><ItemGroup><AssemblyAttribute Include="Example.Attribute"/><Compile Include="Generated.cs"/><Using Include="Example.Namespace"/></ItemGroup><Exec Command="never-run"/></Target></Project>')
+        plan = self.discover("a/Call.cs")
+        self.assertIn({"project": "a/A.csproj", "kind": "build_target", "reason": "unevaluated_target_items"}, plan.omitted_metadata)
+        self.assertTrue(any("target-scoped compiler metadata" in warning for warning in plan.warnings))
+        self.assertEqual(plan.projects[0]["paths"], ["a/Call.cs"])
+        self.assertNotIn("Example.Namespace", plan.projects[0]["global_usings"])
+
+    def test_target_compiler_omissions_respect_false_but_not_unknown_conditions(self):
+        for condition, expected in (("'a' == 'b'", False), ("$(UnknownProperty)", True)):
+            with self.subTest(condition=condition):
+                self.put("a/A.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Target Name="Generate" Condition="' + condition + '"><ItemGroup><AssemblyAttribute Include="Example.Attribute"/></ItemGroup></Target></Project>', tracked=not self.tracked)
+                plan = self.discover("a/Call.cs")
+                omissions = [row for row in plan.omitted_metadata if row["kind"] == "build_target"]
+                self.assertEqual(bool(omissions), expected)
+
     def test_compatible_framework_metadata_keeps_transitive_dependencies(self):
         pack = self.packs / "Microsoft.AspNetCore.App.Ref/8.0.34/ref/net8.0"
         pack.mkdir(parents=True)
@@ -81,6 +98,55 @@ class ContextDiscoveryTest(unittest.TestCase):
         result = self.discover("a/Call.cs")
         self.assertIn(str(assembly), result.projects[0]["references"])
         self.assertFalse(result.warnings)
+
+    def test_razor_sdk_discovers_csharp_context_without_generators_or_implicit_aspnet(self):
+        asp = self.packs / "Microsoft.AspNetCore.App.Ref/8.0.34/ref/net8.0"
+        asp.mkdir(parents=True)
+        (asp / "Microsoft.AspNetCore.Http.dll").write_bytes(b"metadata fixture")
+        self.put("rz/Rz.csproj", '<Project Sdk="Microsoft.NET.Sdk.Razor"><PropertyGroup><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>')
+        self.put("web/WebRz.csproj", '<Project Sdk="Microsoft.NET.Sdk.Razor"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup></Project>')
+        self.put("app/App.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include="../web/WebRz.csproj" /></ItemGroup></Project>')
+        self.put("other/Other.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>')
+        result = self.discover("rz/Rz.cs", "web/WebRz.cs", "app/App.cs", "other/Other.cs")
+        projects = {row["name"]: row for row in result.projects}
+        # Microsoft.NET.Sdk.Razor does not implicitly add Microsoft.AspNetCore.App or Web-only global usings.
+        self.assertNotIn(str(asp / "Microsoft.AspNetCore.Http.dll"), projects["Rz"]["references"])
+        self.assertNotIn("Microsoft.AspNetCore.Http", projects["Rz"]["global_usings"])
+        self.assertIn("System.Threading.Tasks", projects["Rz"]["global_usings"])
+        self.assertTrue(any("Razor" in w for w in result.warnings))
+        # Explicit FrameworkReference on a Razor project applies to it and flows to direct consumers only.
+        self.assertIn(str(asp / "Microsoft.AspNetCore.Http.dll"), projects["WebRz"]["references"])
+        self.assertIn(str(asp / "Microsoft.AspNetCore.Http.dll"), projects["App"]["references"])
+        self.assertNotIn(str(asp / "Microsoft.AspNetCore.Http.dll"), projects["Other"]["references"])
+
+    def test_imported_props_expand_default_target_frameworks_and_ignore_ide_or_branch(self):
+        self.put("Directory.Build.props", '<Project><Import Project="build\\TargetFrameworks.props" /></Project>')
+        self.put("build/TargetFrameworks.props", (
+            '<Project><PropertyGroup>'
+            '<DefaultTargetFramework>net8.0</DefaultTargetFramework>'
+            '<CommonTargetFrameworks Condition="\'$(CommonTargetFrameworks)\' == \'\'">net8.0</CommonTargetFrameworks>'
+            '</PropertyGroup>'
+            '<PropertyGroup Condition="\'$(BuildingInsideVisualStudio)\' == \'true\' or \'$(BuildingByReSharper)\' == \'true\'">'
+            '<CommonTargetFrameworks>$(DefaultTargetFramework)</CommonTargetFrameworks>'
+            '</PropertyGroup></Project>'
+        ))
+        self.put("modules/Directory.Build.props", (
+            '<Project><Import Project="..\\Directory.Build.props" />'
+            '<PropertyGroup><TargetFrameworks>$(CommonTargetFrameworks)</TargetFrameworks></PropertyGroup></Project>'
+        ))
+        self.put("modules/Mod/Mod.csproj", '<Project Sdk="Microsoft.NET.Sdk"></Project>')
+        result = self.discover("modules/Mod/Mod.cs")
+        self.assertEqual(result.targets, (("modules/Mod/Mod.csproj", "net8.0"),))
+        self.assertEqual(result.warnings, ())
+        # Uncertain conditional override of TargetFramework must not be guessed.
+        self.put("bad/Bad.csproj", (
+            '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+            '<TargetFramework>net8.0</TargetFramework>'
+            '<TargetFramework Condition="\'$(UnknownFlag)\' == \'1\'">net9.0</TargetFramework>'
+            '</PropertyGroup></Project>'
+        ))
+        with self.assertRaisesRegex(ValueError, "framework"):
+            self.discover("bad/Bad.cs")
 
 
 if __name__ == "__main__":

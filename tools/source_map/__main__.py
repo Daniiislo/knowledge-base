@@ -6,6 +6,7 @@ from pathlib import Path
 from subprocess import CalledProcessError
 
 from tools.source_map.adapters.catalog import PROFILES, load_batch_profiles
+from tools.source_map.navigation import find_nodes, walk
 from tools.source_map.pipeline.build import build_graph
 
 
@@ -60,6 +61,8 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
     build.add_argument("--repo", type=Path, default=Path.cwd())
     build.add_argument("--allow", action="append", required=True, help="repository-relative path; repeat as needed")
     build.add_argument("--exclude", action="append", default=[], help="repository-relative path; repeat as needed")
+    build.add_argument("--support-allow", action="append", default=[],
+                       help="repository-relative path used only for compilation support; never emitted in the graph")
     build.add_argument("--output", type=Path, required=True, help="new JSON file; never overwritten")
     build.add_argument("--adapter", choices=tuple(PROFILES), help="explicit experimental batch adapter")
     build.add_argument("--adapter-option", action="append", default=[], help="adapter setting key=value")
@@ -70,6 +73,20 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
     query.add_argument("--direction", choices=("in", "out", "both"), default="both")
     query.add_argument("--relation", help="filter adjacent edges, for example calls")
 
+    find = commands.add_parser("find", help="rank possible entry points for a word or phrase")
+    find.add_argument("--graph", type=Path, required=True)
+    find.add_argument("--text", required=True)
+    find.add_argument("--limit", type=int, default=20)
+
+    follow = commands.add_parser("walk", help="follow relationships from known node IDs within limits")
+    follow.add_argument("--graph", type=Path, required=True)
+    follow.add_argument("--seed", action="append", required=True, help="node ID; repeat as needed")
+    follow.add_argument("--direction", choices=("in", "out", "both"), default="out")
+    follow.add_argument("--relation", action="append", default=[], help="repeat as needed; default is all")
+    follow.add_argument("--depth", type=int, default=3)
+    follow.add_argument("--max-nodes", type=int, default=100)
+    follow.add_argument("--max-edges", type=int, default=200)
+
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
@@ -77,13 +94,20 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
                 args.adapter, args.adapter_option, repo_root=args.repo,
             )
             graph = build_graph(args.repo, allow=tuple(args.allow), exclude=tuple(args.exclude),
-                                batch_adapters=adapters)
+                                support_allow=tuple(args.support_allow), batch_adapters=adapters)
             # Use exclusive creation so a generated snapshot cannot replace an existing file.
             with args.output.open("x", encoding="utf-8", newline="\n") as output:
                 output.write(_json(graph))
         else:
             graph = _read_graph(args.graph)
-            print(_json(_query(graph, args.symbol, args.direction, args.relation)), end="")
+            if args.command == "find":
+                result = find_nodes(graph, args.text, args.limit)
+            elif args.command == "walk":
+                result = walk(graph, args.seed, args.direction, args.relation, args.depth,
+                              args.max_nodes, args.max_edges)
+            else:
+                result = _query(graph, args.symbol, args.direction, args.relation)
+            print(_json(result), end="")
     except (OSError, ValueError, KeyError, TypeError, CalledProcessError) as error:
         parser.exit(1, f"source map: {error}\n")
     return 0

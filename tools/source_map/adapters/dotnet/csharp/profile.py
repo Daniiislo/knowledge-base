@@ -1,5 +1,7 @@
 """Select trusted compiler-adapter profiles without consulting the scanned repository."""
 
+from functools import lru_cache
+import hashlib
 import json
 from pathlib import Path
 import stat
@@ -80,24 +82,77 @@ def _context_overrides(options: dict[str, str]) -> dict[str, tuple[str, ...]]:
     return result
 
 
-def _extractor(settings: dict[str, str], context: dict[str, tuple[str, ...]], *, projects=None):
-    from .roslyn import create_roslyn_extractor
+def _extractors(settings: dict[str, str], context: dict[str, tuple[str, ...]], *,
+                projects=None, expected_support_hashes=None):
+    from .roslyn import create_roslyn_extractors
 
     # The factory checks the trusted helper executable or DLL against the requested mode.
     host = Path(settings["dotnet"]) if "dotnet" in settings else None
     options = {"projects": projects} if projects is not None else {}
-    return create_roslyn_extractor(Path(settings["helper"]), Path(settings["references"]), host, **options, **context)
+    if expected_support_hashes is not None:
+        options["expected_support_hashes"] = expected_support_hashes
+    return create_roslyn_extractors(Path(settings["helper"]), Path(settings["references"]), host, **options, **context)
 
 
-def _csharp_batch(extract) -> BatchAdapter:
-    return BatchAdapter("csharp", SUFFIXES, extract)
+def _extractor(settings: dict[str, str], context: dict[str, tuple[str, ...]], *, projects=None):
+    return _extractors(settings, context, projects=projects)[0]
 
 
-def explicit_adapter(options: dict[str, str], *, projects=None) -> BatchAdapter:
+@lru_cache(maxsize=1024)
+def _file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _identity(settings: dict[str, str], context: dict[str, tuple[str, ...]], projects=None, *,
+              support_scope: tuple[str, ...] = (), support_hashes: dict[str, str] | None = None) -> str:
+    # Hash contents rather than install paths, so the same compiler and context match across machines.
+    helper = Path(settings["helper"])
+    compiler = [helper, *(helper.parent / name for name in (
+        "RoslynHelper.dll", "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll"))]
+    references = sorted(Path(settings["references"]).glob("*.dll"))
+    rows = [{**row, **({"references": [_file_digest(Path(ref)) for ref in row["references"]]}
+                       if "references" in row else {})} for row in projects or ()]
+    document = {"compiler": {path.name: _file_digest(path) for path in compiler if path.is_file()},
+                "references": {path.name: _file_digest(path) for path in references},
+                "context": context, "projects": rows if projects is not None else None}
+    if support_scope or support_hashes:
+        document["support_scope"] = sorted(support_scope)
+        document["support_hashes"] = dict(sorted((support_hashes or {}).items()))
+    return hashlib.sha256(json.dumps(document, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _csharp_batch(extract, identity, extract_with_support=None) -> BatchAdapter:
+    return BatchAdapter("csharp", SUFFIXES, extract, identity=identity,
+                        extract_with_support=extract_with_support)
+
+
+def explicit_adapter(options: dict[str, str], *, projects=None,
+                     support_scope: tuple[str, ...] = (),
+                     support_hashes: dict[str, str] | None = None) -> BatchAdapter:
     if options.keys() - _CONTEXT_OPTIONS not in _PATH_OPTION_SETS:
         raise ValueError("csharp-roslyn requires helper and references; a DLL also requires dotnet")
     context = _context_overrides({key: value for key, value in options.items() if key in _CONTEXT_OPTIONS})
-    return _csharp_batch(_extractor(options, context, projects=projects))
+    # Bind approved support hashes directly into the extractor so stale bytes fail before compilation.
+    extract, raw_extract_support = _extractors(
+        options, context, projects=projects, expected_support_hashes=support_hashes,
+    )
+    observed_support: dict[str, str] = {}
+
+    def extract_with_support(sources, supports):
+        result = raw_extract_support(sources, supports)
+        if support_hashes is None:
+            observed_support.clear()
+            observed_support.update({p: hashlib.sha256(data).hexdigest() for p, data in supports.items()})
+        return result
+
+    return _csharp_batch(
+        extract,
+        lambda: _identity(
+            options, context, projects, support_scope=support_scope,
+            support_hashes=support_hashes if support_hashes is not None else (observed_support or None),
+        ),
+        extract_with_support=extract_with_support if projects is not None else None,
+    )
 
 
 def _local(path: Path) -> bool:
@@ -136,4 +191,5 @@ def default_adapter(options: dict[str, str], repo_root: Path | None) -> BatchAda
             raise ValueError(f"Invalid Roslyn configuration. {_CONFIG_HINT} {exc}") from exc
         return compiler(sources)
 
-    return _csharp_batch(extract)
+    # Provenance asks for this only after an approved C# scan has already used the same file.
+    return _csharp_batch(extract, lambda: _identity(_read_config(_user_config_path()), context))
