@@ -2,11 +2,56 @@
 
 > Product baseline · 2026-12-15 · This document specifies intended behavior, not delivered features. The pilot repository and module are not yet selected.
 
+Architecture clarification: 2026-12-22. [Vietnamese companion](PRODUCT_DESIGN.vi.md).
+
+## Architecture authority and reading order
+
+This is the canonical product architecture and outcome contract. Read it before proposing a feature spec, implementation plan, benchmark or architecture change. Then read the relevant accepted decisions and the [roadmap](ROADMAP.md). Detailed architecture is recorded in [build, storage and access](decisions/2026-12-16-kb-build-storage-and-access.md) and [business-rule knowledge building](decisions/2026-12-17-kb-business-rule-builder.md). A task-specific draft, presentation or component benchmark cannot silently replace this contract. A later accepted decision may change it explicitly; keep this document synchronized rather than treating older wording as an override.
+
+Component work may be intentionally narrow. Its spec must name the end-user capability it supports, the inputs/outputs it provides to adjacent components, and what remains unverified at product level. Scope boundaries for a source-map task must not be interpreted as removal of knowledge synthesis, external-document evidence or maintenance from the product.
+
 ## Problem and outcome
 
 An AI agent often starts a task by rediscovering the same repository. Code and tests can show what happens; documents and decision records may hold the reason. An answer or correction kept in a single chat does not reliably help the next session.
 
 **Outcome:** An agent working on a software project can find the relevant code, explain the applicable project knowledge with evidence, and flag knowledge that needs repair. A maintainer can review updates so future sessions benefit. The first release must do this on an authorized real project; prepared output or a synthetic fixture alone does not count as acceptance.
+
+The primary question-answering outcome is reusable knowledge about project behavior: conditions, blockers, exceptions and supported rationale. For example, a reader asking when a payment action is visible should receive the documented conditions and exceptions with evidence, without requiring a new full-code investigation for each question. Knowledge can originate in code, tests, configuration, project documents or their combination; a document-only rule is a first-class input even when no corresponding implementation exists.
+
+## End-to-end knowledge flow
+
+```mermaid
+flowchart TD
+    C[Approved code, tests and configuration] --> M[Source map generation]
+    C --> B[Knowledge Builder: investigate and draft claims]
+    D[Approved project documents] --> B
+    M -->|Locate relevant code and relationships| B
+    B --> R[Review claims, evidence and conflicts]
+    R --> K[Reviewed knowledge pages]
+    K --> I[KB index and authorized snapshot]
+    M -->|Only permitted map data| I
+    I --> A[ask: retrieve and answer with citations]
+    E[Changed evidence or agent gap reports] --> U[Curator: investigate and propose a bounded update]
+    U --> R
+```
+
+The Knowledge Factory covers creation, access and maintenance of these artifacts. The source map locates implementation and relationships; the Knowledge Builder reads and verifies bounded evidence to explain behavior. They are complementary. A better parser or a larger graph alone does not establish a useful KB. Knowledge building is capability-centered and reusable, rather than custom logic for each project or a dump of file summaries. Workflow names here describe responsibilities; they do not commit a new CLI name or announce shipped features.
+
+Build-time investigation and read-time answering are separate. An authorized builder can inspect original sources to draft pages. A reader starts from the index and retrieves relevant reviewed pages and permitted map data. A reader without a checkout must be able to answer covered questions from the published snapshot alone; the reader cannot require hidden source access to complete those answers. Local readers may verify original evidence when authorized and needed, but this is not a requirement to rediscover the whole codebase on every question.
+
+Each behavior page must preserve its scope, prerequisites, blockers, exceptions, observable outcomes, runtime-state dependencies and evidence per substantive claim. Record source ID, locator, revision/hash and review status. Distinguish observed implementation, intended policy and confirmed rationale. Preserve conflicts explicitly rather than inventing a reconciled rule. General eligibility rules do not establish whether a specific entity qualifies now without approved current-state evidence.
+
+Track coverage by capability/question as verified, partial, not covered or needing re-verification. Evidence changes can stale a page even if code is unchanged. An ask response must disclose relevant gaps, staleness, conflicting or inaccessible evidence; reporting a gap does not update or publish knowledge. Curator proposes changes for review and rechecks source/page revisions before applying them.
+
+## Product and component acceptance
+
+Keep three evidence levels separate:
+
+1. **Map correctness:** source-derived facts and relationships are correct, missing/uncertain context is visible, and map lifecycle works. Fixtures, edge counts and successful scans cannot substitute for real-project checks.
+2. **Knowledge construction:** the builder finds the required evidence and produces reviewable, correct conditions and exceptions from code-only, document-only and combined inputs. To claim a source-map improvement benefits the KB, measure its contribution at this stage, not only symbol lookup.
+3. **Knowledge consumption and maintenance:** a fresh agent answers covered behavior questions using the reviewed KB, including a reader with no checkout/source connector. Check authorized citations, conflicts, missing/stale evidence and affected-page re-review after code or document changes. Do not rescue a published-KB acceptance test through undisclosed source access.
+
+Freeze representative questions and independently checkable answers before tuning. Compare the same sources, revisions, model, permissions and budgets when claiming usefulness or savings; measure construction cost separately from answering cost. Component completion does not imply completion of downstream levels. Concrete sample sizes, numerical thresholds and run budgets belong in an approved pilot spec, not in this architecture contract. Preserve the milestone sequence below; this contract does not authorize implementing all components at once.
 
 ## Users and product boundary
 
