@@ -1,0 +1,411 @@
+"""Register sources, then build, review, publish locally, read, and maintain evidence-based knowledge."""
+
+import argparse
+from collections.abc import Callable
+from contextlib import contextmanager
+import json
+from hashlib import sha256
+from pathlib import Path
+from subprocess import CalledProcessError
+
+from tools.knowledge_base.build.drafts import prepare_draft, split_builder_envelope, validate_draft
+from tools.knowledge_base.contracts import (
+    CLASSIFICATIONS, MAX_JSON_BYTES, SOURCE_KINDS, canonical_digest, decode_json,
+    read_json, unknown_provenance, validate,
+)
+from tools.knowledge_base.intake.catalog import load_catalog, private_output
+from tools.knowledge_base.intake.ingest import ingest_document, register_source, start_catalog
+from tools.knowledge_base.intake.maps import record_map
+from tools.knowledge_base.maintain import freshness
+from tools.knowledge_base.maintain.freshness import (
+    apply_proposal, detect_changes, make_proposal, require_base, update_status, verify_current,
+)
+from tools.knowledge_base.publish.snapshots import (
+    activate_snapshot, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, review_page_digest,
+)
+from tools.knowledge_base.read.retrieval import retrieve_pages
+
+
+def _json(value: dict) -> str:
+    return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+def _compact_json(value: dict) -> str:
+    """Keep overview rows compact, expanding large nested templates for line readers."""
+    def compact(item) -> str:
+        return json.dumps(item, separators=(",", ":"), sort_keys=True)
+
+    def render(item, *, outer=False) -> list[str]:
+        encoded = compact(item)
+        if isinstance(item, dict) and (outer or len(encoded) > 2048):
+            rows = [(compact(key) + ":", item[key]) for key in sorted(item)]
+            opening, closing = "{", "}"
+        elif isinstance(item, list) and item:
+            rows = [("", child) for child in item]
+            opening, closing = "[", "]"
+        else:
+            return [encoded]
+        lines = [opening]
+        for index, (prefix, child) in enumerate(rows):
+            child_lines = render(child)
+            child_lines[0] = prefix + child_lines[0]
+            if index + 1 < len(rows):
+                child_lines[-1] += ","
+            lines.extend(child_lines)
+        return [*lines, closing]
+
+    return "\n".join(render(value, outer=True)) + "\n"
+
+
+def _write_new(path: Path, value: dict, *, compact: bool = False) -> None:
+    # Exclusive creation keeps a rerun from replacing an earlier draft, packet, or result.
+    with path.open("x", encoding="utf-8", newline="\n") as output:
+        output.write(_compact_json(value) if compact else _json(value))
+
+
+@contextmanager
+def _reserved(path: Path, changed: Callable[[], bool]):
+    """Hold a new result file before changing the KB, so an active change is always reported."""
+    with path.open("x", encoding="utf-8", newline="\n") as output:
+        output.write(_json({"status": "started", "detail": "If this text remains, the command stopped early; "
+                            "check the knowledge base before retrying"}))
+        output.flush()
+
+        def finish(value: dict) -> None:
+            output.seek(0)
+            output.truncate()
+            output.write(_json(value))
+
+        try:
+            yield finish
+        except BaseException as error:
+            output.close()
+            try:
+                untouched = not changed()
+            except OSError:
+                untouched = False
+            if untouched:
+                path.unlink()
+            elif isinstance(error, (OSError, ValueError)):
+                raise ValueError("The command failed late and the knowledge base may have changed; "
+                                 "check its index and status before retrying") from error
+            raise
+
+
+def _read_graph(path: Path | None) -> dict | None:
+    if path is None:
+        return None
+    graph = read_json(path)
+    if any(not isinstance(graph.get(key), list) for key in ("nodes", "edges")):
+        raise ValueError("Expected a source map with nodes and edges")
+    return graph
+
+
+def _start_catalog(args) -> tuple[int, dict]:
+    catalog = start_catalog(args.capability, args.vocabulary, code_root=args.code_root, allow=args.allow,
+                            exclude=args.exclude, document_root=args.document_root, tool_identity=args.tool_identity,
+                            context=read_json(args.context) if args.context is not None else None)
+    _write_new(private_output(args.output, catalog), catalog)
+    return 0, {"status": "started", "roots": sorted(catalog["roots"]),
+               "context": "recorded" if catalog["context"] is not None else "unknown"}
+
+
+def _register_source(args) -> tuple[int, dict]:
+    result = register_source(load_catalog(args.catalog), args.file, args.source_id, kind=args.kind,
+                             root_id=args.root_id, version=args.version, classification=args.classification,
+                             reader_label=args.reader_label, moved=args.moved)
+    # An unchanged source keeps its catalog, so drafts and reviews bound to that catalog stay valid.
+    written = result["outcome"] != "unchanged"
+    if written:
+        _write_new(private_output(args.output, result["catalog"]), result["catalog"])
+    return 0, {"status": result["outcome"], "source_id": result["source_id"],
+               "changed_fields": result["changed_fields"], "catalog_written": written,
+               "map_cleared": result["map_cleared"]}
+
+
+def _record_map(args) -> tuple[int, dict]:
+    catalog = record_map(load_catalog(args.catalog), _read_graph(args.graph))
+    _write_new(private_output(args.output, catalog), catalog)
+    recorded = catalog["map"]
+    return 0, {"status": "recorded", "coverage": recorded["coverage"],
+               "unknown": sorted(key for key, value in recorded.items() if value is None)}
+
+
+def _ingest_document(args) -> tuple[int, dict]:
+    catalog = load_catalog(args.catalog)
+    extract = ingest_document(catalog, args.source_id)
+    _write_new(private_output(args.output, catalog), extract)
+    return 0, {"status": "extracted", "source_id": args.source_id, "sha256": extract["sha256"],
+               "blocks": len(extract["blocks"])}
+
+
+def _prepare(args) -> tuple[int, dict]:
+    catalog = load_catalog(args.catalog)
+    packet = prepare_draft(catalog, _read_graph(args.graph), catalog["capability_id"], view=args.view)
+    _write_new(args.output, packet, compact=args.view == "overview")
+    if args.view == "overview":
+        return 0, {
+            "status": "prepared", "view": "overview", "evidence": 0,
+            "omitted_evidence": packet["omitted_evidence_count"], "gaps": len(packet["gaps"]),
+        }
+    return 0, {"status": "prepared", "evidence": len(packet["evidence"]), "gaps": len(packet["gaps"])}
+
+
+def _unpack_builder(args) -> tuple[int, dict]:
+    catalog = load_catalog(args.catalog)
+    with args.envelope.open("rb") as handle:
+        raw = handle.read(MAX_JSON_BYTES + 1)
+    draft, investigation = split_builder_envelope(decode_json(raw))
+    digest = canonical_digest(draft)
+    if (draft["capability_id"] != catalog["capability_id"]
+            or draft["source_manifest_digest"] != canonical_digest(catalog)
+            or investigation["capability_id"] != draft["capability_id"]
+            or investigation["source_manifest_digest"] != draft["source_manifest_digest"]
+            or investigation["draft_digest"] != digest):
+        raise ValueError("The envelope does not match this catalog and immutable draft")
+    destination = private_output(args.destination, catalog)
+    # This private handoff never overwrites an earlier attempt. The receipt is written last;
+    # an interrupted directory without it is incomplete and must not be handed to review.
+    destination.mkdir()
+    with (destination / "response.json").open("xb") as output:
+        output.write(raw)
+    _write_new(destination / "draft.json", draft)
+    _write_new(destination / "investigation.json", investigation)
+    binding = {
+        "schema": 1, "status": "unpacked_unreviewed", "repairs_applied": False,
+        "raw_response_sha256": sha256(raw).hexdigest(), "draft_digest": digest,
+        "investigation_digest": canonical_digest(investigation),
+        "draft_file_sha256": sha256((destination / "draft.json").read_bytes()).hexdigest(),
+        "investigation_file_sha256": sha256((destination / "investigation.json").read_bytes()).hexdigest(),
+    }
+    _write_new(destination / "response-binding.json", binding)
+    return 0, binding
+
+
+def _validate_draft(args) -> tuple[int, dict]:
+    if args.envelope is not None:
+        if args.draft is not None or args.investigation is not None:
+            raise ValueError("Use --envelope alone, or --draft with optional --investigation")
+        draft, investigation = split_builder_envelope(read_json(args.envelope))
+    else:
+        if args.draft is None:
+            raise ValueError("Supply --draft or --envelope")
+        draft = read_json(args.draft)
+        investigation = read_json(args.investigation) if args.investigation is not None else None
+    result = validate_draft(draft, load_catalog(args.catalog), investigation=investigation)
+    if args.review is not None:
+        # The reviewer copies this digest after checking exactly these claims and this coverage.
+        result["review_page_digest"] = review_page_digest(draft, read_json(args.review))
+    _write_new(args.output, result)
+    return (0 if result["eligible_for_review"] else 1), {
+        "status": result["status"], "draft_digest": result["draft_digest"],
+        "findings": len(result["findings"]), "investigation_checked": investigation is not None}
+
+
+def _snapshot(args) -> tuple[int, dict]:
+    result = create_snapshot(read_json(args.draft), load_catalog(args.catalog), read_json(args.review),
+                             args.destination)
+    return 0, {"status": "created", "snapshot_id": result["snapshot_id"], "files": len(result["files"]),
+               "unknown_provenance": unknown_provenance(result)}
+
+
+def _activate(args) -> tuple[int, dict]:
+    activate_snapshot(args.kb_root, args.snapshot_id, expected_digest(args.expected_index_digest))
+    return 0, {"status": "activated", "snapshot_id": args.snapshot_id, "index_digest": index_digest(args.kb_root)}
+
+
+def _inspect(args) -> tuple[int, dict]:
+    result = retrieve_pages(args.index, args.query, args.limit)
+    _write_new(args.output, result)
+    return 0, {"status": result["status"], "matches": len(result["matches"]), "truncated": result["truncated"],
+               "index_digest": result["index_digest"]}
+
+
+def _load_snapshot_folder(folder: Path) -> dict:
+    folder = folder.absolute()
+    return load_snapshot(folder.parent.parent, folder.name)
+
+
+def _check_changes(args) -> tuple[int, dict]:
+    overlay = (args.kb_root, args.snapshot_id, args.expected_status_digest, args.expected_index_digest)
+    if any(value is None for value in overlay) and any(value is not None for value in overlay):
+        raise ValueError("Use --kb-root, --snapshot-id, --expected-status-digest, and --expected-index-digest together")
+    # The previous catalog is compared as a record; its old files may no longer exist.
+    previous = validate(read_json(args.previous_catalog), "catalog")
+    current = load_catalog(args.current_catalog)
+    verify_current(current)
+    changes = detect_changes(previous, current, read_json(args.dependencies)["dependencies"])
+    if args.snapshot is not None:
+        # A dependency record from another draft could miss an affected claim without any visible sign.
+        require_base(_load_snapshot_folder(args.snapshot)["manifest"], changes)
+    checked_at = freshness.now()
+    if args.kb_root is not None:
+        expected, index = expected_digest(args.expected_status_digest), expected_digest(args.expected_index_digest)
+
+    path = args.kb_root / "status.json" if args.kb_root is not None else None
+    before = file_digest(path) if path is not None and path.is_file() else None
+
+    def changed() -> bool:
+        # Another writer's version is not ours. The clock has whole seconds, so compare the bytes as well.
+        return path is not None and path.is_file() and file_digest(path) != before and (
+            read_json(path).get("checked_at") == checked_at)
+
+    # The result repeats both catalogs, which contain private paths.
+    with _reserved(private_output(args.output, current), changed) as finish:
+        if args.kb_root is not None:
+            update_status(args.kb_root, args.snapshot_id, changes, expected, index, checked_at)
+        finish(changes)
+    return 0, {"status": changes["status"], "synthesis_required": changes["synthesis_required"],
+               "affected_claims": len(changes["affected_claim_ids"]), "overlay_updated": args.kb_root is not None,
+               "base_verified": args.kb_root is not None or args.snapshot is not None}
+
+
+def _propose_update(args) -> tuple[int, dict]:
+    draft = read_json(args.replacement_draft) if args.replacement_draft else None
+    proposal = make_proposal(_load_snapshot_folder(args.snapshot), read_json(args.changes), draft)
+    _write_new(private_output(args.output, proposal["changes"]["inputs"]["current"]), proposal)
+    return 0, {"status": proposal["status"], "changed_claims": len(proposal["changed_claims"]),
+               "unresolved_claims": len(proposal["unresolved_claim_ids"])}
+
+
+def _apply_update(args) -> tuple[int, dict]:
+    proposal, review = read_json(args.proposal), read_json(args.review)
+    catalog = load_catalog(args.catalog)
+    expected = expected_digest(args.expected_index_digest)
+    before = index_digest(args.kb_root)
+    with _reserved(args.output, lambda: index_digest(args.kb_root) != before) as finish:
+        result = apply_proposal(proposal, review, catalog, args.kb_root, expected)
+        finish(result)
+    return 0, result
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="knowledge_base", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    start = commands.add_parser("start-catalog", help="fix one capability and its approved roots in a new catalog")
+    start.add_argument("--capability", required=True)
+    start.add_argument("--vocabulary", action="append", required=True, help="project word for the topic; repeat")
+    start.add_argument("--code-root", type=Path, help="Git repository; needs --allow")
+    start.add_argument("--allow", action="append", default=[], help="folder inside the code root; repeat")
+    start.add_argument("--exclude", action="append", default=[], help="path inside the code root; repeat")
+    start.add_argument("--document-root", type=Path, help="approved folder that holds the documents")
+    start.add_argument("--context", type=Path, help="JSON object with the approved build context; "
+                       "without it the context is recorded as unknown")
+    start.add_argument("--tool-identity", default="kb preview")
+    start.add_argument("--output", type=Path, required=True)
+    start.set_defaults(run=_start_catalog)
+
+    register = commands.add_parser("register-source", help="record one approved file and its version")
+    register.add_argument("--catalog", type=Path, required=True)
+    register.add_argument("--file", type=Path, required=True, help="one file inside an approved root")
+    register.add_argument("--source-id", required=True, help="stable ID; reuse it when the file changes")
+    register.add_argument("--kind", choices=sorted(SOURCE_KINDS), help="default: document")
+    register.add_argument("--root-id", help="default: documents, or the code root for other kinds")
+    register.add_argument("--version", help="label readers see; must change when the content changes")
+    register.add_argument("--classification", choices=sorted(CLASSIFICATIONS))
+    register.add_argument("--reader-label", help="name readers see; must not reveal private details")
+    register.add_argument("--moved", action="store_true", help="confirm that this source ID moved to this file")
+    register.add_argument("--output", type=Path, required=True, help="new catalog; not written when unchanged")
+    register.set_defaults(run=_register_source)
+
+    source_map = commands.add_parser("record-map", help="record the source map that supports the registered code")
+    source_map.add_argument("--catalog", type=Path, required=True)
+    source_map.add_argument("--graph", type=Path, required=True)
+    source_map.add_argument("--output", type=Path, required=True, help="new catalog; record the map last")
+    source_map.set_defaults(run=_record_map)
+
+    ingest = commands.add_parser("ingest-document", help="write a private extract with paragraph locators")
+    ingest.add_argument("--catalog", type=Path, required=True)
+    ingest.add_argument("--source-id", required=True)
+    ingest.add_argument("--output", type=Path, required=True)
+    ingest.set_defaults(run=_ingest_document)
+
+    prepare = commands.add_parser("prepare", help="write a private packet of located evidence and gaps")
+    prepare.add_argument("--catalog", type=Path, required=True)
+    prepare.add_argument("--graph", type=Path)
+    prepare.add_argument("--view", choices=("full", "overview"), default="full",
+                         help="full (default) includes raw evidence hits; overview omits raw hits and duplicate sources metadata for navigation")
+    prepare.add_argument("--output", type=Path, required=True)
+    prepare.set_defaults(run=_prepare)
+
+    unpack = commands.add_parser("unpack-builder", help="derive private review inputs from a locked builder response")
+    unpack.add_argument("--catalog", type=Path, required=True)
+    unpack.add_argument("--envelope", type=Path, required=True)
+    unpack.add_argument("--destination", type=Path, required=True, help="new private directory; existing attempts are preserved")
+    unpack.set_defaults(run=_unpack_builder)
+
+    check = commands.add_parser("validate-draft", help="check a draft's structure and evidence locators")
+    check.add_argument("--catalog", type=Path, required=True)
+    check.add_argument("--draft", type=Path, help="draft JSON; omit only when using --envelope")
+    check.add_argument("--output", type=Path, required=True)
+    check.add_argument("--investigation", type=Path, help="private investigation ledger and omissions audit")
+    check.add_argument("--envelope", type=Path, help="immutable single-response envelope containing draft and investigation")
+    check.add_argument("--review", type=Path, help="proposed review; reports the digest it must record")
+    check.set_defaults(run=_validate_draft)
+
+    snapshot = commands.add_parser("snapshot", help="export approved claims as an immutable snapshot")
+    snapshot.add_argument("--catalog", type=Path, required=True)
+    snapshot.add_argument("--draft", type=Path, required=True)
+    snapshot.add_argument("--review", type=Path, required=True)
+    snapshot.add_argument("--destination", type=Path, required=True,
+                          help="folder that receives a new <snapshot-id> subfolder")
+    snapshot.set_defaults(run=_snapshot)
+
+    activate = commands.add_parser("activate", help="point the local index at a reviewed snapshot")
+    activate.add_argument("--kb-root", type=Path, required=True)
+    activate.add_argument("--snapshot-id", required=True)
+    activate.add_argument("--expected-index-digest", required=True, help="current SHA-256, or absent")
+    activate.set_defaults(run=_activate)
+
+    inspect = commands.add_parser("inspect", help="find reviewed pages for a question")
+    inspect.add_argument("--index", type=Path, required=True)
+    inspect.add_argument("--query", required=True)
+    inspect.add_argument("--output", type=Path, required=True)
+    inspect.add_argument("--limit", type=int, default=5)
+    inspect.set_defaults(run=_inspect)
+
+    changes = commands.add_parser("check-changes", help="find reviewed claims affected by changed evidence")
+    changes.add_argument("--previous-catalog", type=Path, required=True)
+    changes.add_argument("--current-catalog", type=Path, required=True)
+    changes.add_argument("--dependencies", type=Path, required=True, help="validate-draft result for the snapshot")
+    changes.add_argument("--output", type=Path, required=True)
+    changes.add_argument("--snapshot", type=Path, help="folder of the snapshot that the dependencies must belong to")
+    changes.add_argument("--kb-root", type=Path, help="with the next three options, update the freshness overlay")
+    changes.add_argument("--snapshot-id")
+    changes.add_argument("--expected-status-digest", help="current SHA-256 of status.json, or absent")
+    changes.add_argument("--expected-index-digest", help="current SHA-256 of index.md, which must link the snapshot")
+    changes.set_defaults(run=_check_changes)
+
+    propose = commands.add_parser("propose-update", help="describe a bounded correction for review")
+    propose.add_argument("--snapshot", type=Path, required=True, help="folder of the active snapshot")
+    propose.add_argument("--changes", type=Path, required=True)
+    propose.add_argument("--output", type=Path, required=True)
+    propose.add_argument("--replacement-draft", type=Path)
+    propose.set_defaults(run=_propose_update)
+
+    apply = commands.add_parser("apply-update", help="activate a reviewed correction as a new snapshot")
+    apply.add_argument("--proposal", type=Path, required=True)
+    apply.add_argument("--review", type=Path, required=True)
+    apply.add_argument("--catalog", type=Path, required=True)
+    apply.add_argument("--kb-root", type=Path, required=True)
+    apply.add_argument("--expected-index-digest", required=True)
+    apply.add_argument("--output", type=Path, required=True)
+    apply.set_defaults(run=_apply_update)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        status, result = args.run(args)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, CalledProcessError) as error:
+        # Operating-system messages can contain private paths, so only our own wording is shown.
+        detail = str(error) if type(error) is ValueError else type(error).__name__
+        status, result = 1, {"status": "error", "detail": detail}
+    print(_json(result), end="")
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

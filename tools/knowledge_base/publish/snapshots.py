@@ -1,0 +1,464 @@
+"""Turn an approved review into an immutable, portable snapshot and a local index."""
+
+from collections.abc import Callable
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import tempfile
+from unicodedata import normalize
+from urllib.parse import unquote
+
+from tools.knowledge_base.build.drafts import validate_draft
+from tools.knowledge_base.contracts import (
+    NOT_APPLICABLE, SCHEMA, SNAPSHOT_SCHEMA, UNKNOWN, canonical_digest, digest as checked_digest, parse_locator,
+    read_json, snapshot_identity, validate, validate_coverage,
+)
+from tools.knowledge_base.intake.catalog import is_link, read_source
+from tools.source_map.identity import package_digest
+
+
+_ENGINE = Path(__file__).resolve().parents[1]
+_SNAPSHOT_ID = re.compile(r"[0-9a-f]{32}", re.ASCII)
+_MARKDOWN = re.compile(r"([\\`*_\[\]<>#|~&]|^[-+=])")
+# Web and mail addresses, without the punctuation that ends a sentence.
+_ADDRESS = re.compile(r"(?:[a-z][a-z0-9+.-]{0,20}://|www\.|mailto:|[\w.+-]{1,64}@(?=[\w-]+\.))"
+                      r"[^\s`|<>\[\]\\]*[^\s`|<>\[\]\\.,;:!?)'\"]", re.IGNORECASE)
+# The same addresses written without a scheme: a host name, an IP address, or a host with a port.
+_HOST = re.compile(r"(?<![\w.@-])(?:(?:[\w-]+\.)+[a-z][\w-]+(?![\w-])|\d{1,3}(?:\.\d{1,3}){3}|[\w-]+(?=:\d{2,5}/))"
+                   r"(?::\d+)?(?:/[^\s`|<>\[\]\\]*)?", re.IGNORECASE)
+_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://|mailto:")
+_ESCAPE = re.compile(r"\\.")
+_ESCAPE_OR_CODE = re.compile(r"\\(.)|`[^`\n]*`")
+_ANCHOR = re.compile(r'<a id="([A-Za-z0-9._-]+)"></a>')
+_LINK = re.compile(r"\]\(([^)]*)\)")
+# The renderer never writes these forms, so finding one means that the page was not produced here.
+_FOREIGN_LINK = re.compile(r"\]:|\]\[|<(?!a id=\"[A-Za-z0-9._-]+\"></a>|/a>)")
+_SNAPSHOT_LINK = re.compile(r"snapshots/([0-9a-f]{32})/index\.md", re.ASCII)
+_EXCERPT = 30
+_QUOTED_WORDS = 8
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+")
+_WORD = re.compile(r"\w+")
+_ROLES = (("prerequisite", "Prerequisites"), ("blocker", "Blockers"), ("exception", "Exceptions"),
+          ("outcome", "Outcomes"), ("runtime_dependency", "Runtime dependencies"), ("description", "Description"))
+_KINDS = {"observed_implementation": "Observed implementation", "intended_policy": "Intended policy",
+          "confirmed_rationale": "Confirmed rationale"}
+_COVERAGE = {"verified": "verified", "partial": "partial", "not_covered": "not covered",
+             "needs_reverification": "needs re-verification"}
+
+
+def unlinked(path: Path) -> Path:
+    """Refuse a location that a symlink or junction could redirect."""
+    absolute = path.absolute()
+    if ".." in absolute.parts or any(is_link(part) for part in (absolute, *absolute.parents)):
+        raise ValueError("Knowledge locations must not contain links or parent references")
+    return absolute
+
+
+def file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def index_digest(kb_root: Path) -> str | None:
+    index = kb_root / "index.md"
+    return file_digest(index) if index.is_file() else None
+
+
+def expected_digest(value: str) -> str | None:
+    """Translate the command-line literal `absent` into the no-file expectation."""
+    return None if value == "absent" else checked_digest(value, "expected digest")
+
+
+def index_body(capability: str, snapshot_id: str) -> bytes:
+    return "\n".join(["# Project knowledge", "", f"- [{_plain(capability)}](snapshots/{snapshot_id}/index.md)", "",
+                      "Follow the link for reviewed statements, evidence, and coverage.", ""]).encode("utf-8")
+
+
+def replace_expected(path: Path, body: bytes, expected: str | None, label: str,
+                     confirm: Callable[[], None] = lambda: None) -> None:
+    """Swap one file atomically, but only while it is still the version the caller saw.
+
+    `confirm` runs right before that check and raises when another condition for the write no longer holds.
+    """
+    path = unlinked(path)
+    handle, name = tempfile.mkstemp(prefix=f".{label}-", dir=path.parent)
+    working = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as output:
+            output.write(body)
+        confirm()
+        # Compare right before the swap, so an owner's edit is kept instead of replaced.
+        if (file_digest(path) if path.is_file() else None) != expected:
+            raise ValueError(f"The {label} changed or does not match the expected digest")
+        if expected is None:
+            working.rename(path)
+        else:
+            os.replace(working, path)
+    finally:
+        working.unlink(missing_ok=True)
+
+
+def _approved(draft: dict, review: dict) -> list[dict]:
+    wanted = set(review["approved_claim_ids"])
+    return sorted((claim for claim in draft["claims"] if claim["id"] in wanted), key=lambda claim: claim["id"])
+
+
+def review_page_digest(draft: dict, review: dict) -> str:
+    """Bind a review to the exact claims and coverage that it approves."""
+    return canonical_digest({"claims": _approved(draft, review), "coverage": review["reviewed_coverage"]})
+
+
+def _check_review(draft: dict, catalog: dict, review: dict) -> dict:
+    """Check the review against its draft and sources, and return the draft's validation result."""
+    validate(review, "review")
+    checked = validate_draft(draft, catalog)
+    if not checked["eligible_for_review"]:
+        raise ValueError("The draft no longer passes validation, so its review cannot be used")
+    if (review["draft_digest"] != checked["draft_digest"]
+            or review["source_manifest_digest"] != checked["source_manifest_digest"]
+            or review["reviewed_page_digest"] != review_page_digest(draft, review)):
+        raise ValueError("The review does not match this draft, its sources, or its reviewed page")
+    approved, rejected = set(review["approved_claim_ids"]), set(review["rejected_claim_ids"])
+    if approved | rejected != {claim["id"] for claim in draft["claims"]}:
+        raise ValueError("The review must approve or reject every claim")
+    if not approved:
+        raise ValueError("The review must approve at least one claim before anything is exported")
+    validate_coverage(review["reviewed_coverage"], approved, {gap["id"] for gap in draft["gaps"]})
+    if {gap["id"] for gap in draft["gaps"]} != {name for entry in review["reviewed_coverage"]
+                                                for name in entry["gap_ids"]}:
+        raise ValueError("The review must keep every drafted gap visible; settle a gap in a new draft")
+    before = {entry["question_id"]: entry for entry in draft["question_coverage"]}
+    after = {entry["question_id"]: entry for entry in review["reviewed_coverage"]}
+    if before.keys() != after.keys():
+        raise ValueError("The review must keep every drafted question")
+    conflicted = {claim["id"] for claim in draft["claims"] if set(claim["conflicts_with"]) & approved}
+    for question, entry in after.items():
+        lost = set(before[question]["claim_ids"]) & rejected
+        if entry["status"] == "verified" and (lost or conflicted & set(entry["claim_ids"])):
+            raise ValueError("A question with a rejected or conflicting claim cannot stay verified")
+    return checked
+
+
+def _fold(value: str) -> str:
+    """Compare text without regard to case, spacing, or how its accents are encoded."""
+    return " ".join(normalize("NFC", normalize("NFC", value).casefold()).split())
+
+
+def _word_runs(value: str) -> set[tuple[str, ...]]:
+    words = _WORD.findall(value)
+    return {tuple(words[start:start + _QUOTED_WORDS]) for start in range(len(words) - _QUOTED_WORDS + 1)}
+
+
+def _address_key(raw: str) -> str:
+    """Reduce an address to its host and path. The scheme, port, login, and query do not change what it reveals."""
+    value = _fold(unquote(raw)).rstrip(".,;:!?)'\"")
+    scheme = _SCHEME.match(value)
+    host, _, path = re.split(r"[?#]", value[scheme.end():] if scheme else value)[0].partition("/")
+    if scheme and scheme[0] != "mailto:":
+        host = host.rpartition("@")[2]
+    host = re.sub(r":\d*$", "", host).removeprefix("www.").rstrip(".")
+    return "/".join([host, *(part for part in path.split("/") if part)])
+
+
+def _addresses(value: str, *, hosts: bool) -> set[str]:
+    """Find addresses with or without a scheme. A bare dotted name counts as a host only when `hosts` is set,
+    because private code is full of names such as `notebook.Archive`."""
+    bare = {key for key in map(_address_key, _HOST.findall(value)) if hosts or "/" in key}
+    return ({_address_key(match) for match in _ADDRESS.findall(value)} | bare) - {""}
+
+
+def _same_place(first: str, second: str) -> bool:
+    """Tell whether one address equals the other or contains it. A bare host contains all of its pages."""
+    short, long = sorted((first, second), key=len)
+    return long.startswith(short) and ("/" in short or long[len(short):][:1] in ("", "/"))
+
+
+def _refuse_private_text(catalog: dict, published: list[str]) -> None:
+    """Block private paths and literal quotes. A paraphrase still needs the reviewer's judgment."""
+    published = [_fold(value) for value in published]
+    body = " ".join(published)
+    runs = set().union(*map(_word_runs, published))
+    addresses = set().union(*(_addresses(value, hosts=True) for value in published))
+    secrets = set()
+    for root in catalog["roots"].values():
+        secrets.update({root, root.replace("\\", "/")})
+    for source in catalog["sources"]:
+        if source["classification"] == "private":
+            secrets.update({source["relative_path"], Path(source["relative_path"]).name})
+            content = read_source(catalog, source["id"])["text"]
+            if runs & _word_runs(_fold(content)):
+                raise ValueError("A published statement quotes a private source; describe it in other words")
+            # An address is short enough to pass the quote checks, but it can expose a private system or person.
+            private = _addresses(_fold(content), hosts=False)
+            if any(_same_place(address, known) for address in addresses for known in private):
+                raise ValueError("A published statement contains an address from a private source")
+            # This also finds a host without a dot, which looks like an ordinary word when it has no scheme.
+            secrets.update(known for known in private if "/" in known)
+            parts = (_fold(part) for line in content.splitlines() for part in _SENTENCE.split(line))
+            secrets.update(part for part in parts if len(part) >= _EXCERPT)
+    if any(_fold(secret) in body for secret in secrets):
+        raise ValueError("A published statement contains a private path or source excerpt")
+
+
+def _plain(value: str) -> str:
+    """Keep reviewed text as text: it cannot introduce a heading, code fence, link, or HTML element."""
+    value, parts, end = " ".join(value.split()), [], 0
+    for match in _ADDRESS.finditer(value):
+        # Markdown viewers turn a bare address into a link; a code span shows it unchanged instead.
+        parts += [_MARKDOWN.sub(r"\\\1", value[end:match.start()]), f"`{match[0]}`"]
+        end = match.end()
+    return "".join(parts) + _MARKDOWN.sub(r"\\\1", value[end:])
+
+
+def _place(reference: str) -> str:
+    _, form, first, second = parse_locator(reference)
+    if form == "lines":
+        return f"lines {first}-{second}"
+    return f"section {first}, paragraph {second}" if first else f"paragraph {second}"
+
+
+def _public_ids(draft: dict, review: dict) -> dict[str, str]:
+    """Give each cited source an ordinal ID, because a source ID could describe private material."""
+    cited = sorted({name for claim in _approved(draft, review) for name in claim["evidence_ids"]})
+    return {name: f"e{number:02d}" for number, name in enumerate(cited, 1)}
+
+
+def _provenance(catalog: dict, evidence: dict[str, str]) -> dict:
+    """Name the versions behind a snapshot. A missing record is published as unknown, never guessed."""
+    code = any(source["kind"] != "document" for source in catalog["sources"])
+    absent = UNKNOWN if code else NOT_APPLICABLE
+    source_map, context = catalog["map"] or {}, catalog["context"]
+    dirty = source_map.get("dirty")
+    return {
+        "code_revision": source_map.get("code_revision") or absent,
+        # Changed file names stay private, so readers get their number and one digest.
+        "working_tree": ({"changed_files": len(dirty), "digest": canonical_digest(dirty)} if dirty is not None
+                         else absent),
+        "source_map": ({"digest": source_map["digest"], "coverage": source_map["coverage"],
+                        "tool_digest": source_map["tool_digest"] or UNKNOWN} if source_map else absent),
+        "compiler_context": source_map.get("compiler_context") or absent,
+        "approved_context": canonical_digest(context) if context is not None else absent,
+        "tool_identity": catalog["tool_identity"], "engine_digest": package_digest(_ENGINE),
+        "sources": {evidence[source["id"]]: {key: source[key] for key in ("kind", "version", "sha256")}
+                    for source in catalog["sources"] if source["id"] in evidence}}
+
+
+def _render(draft: dict, catalog: dict, review: dict) -> dict[str, str]:
+    capability = draft["capability_id"]
+    claims = _approved(draft, review)
+    public = {claim["id"] for claim in claims}
+    sources = {source["id"]: source for source in catalog["sources"]}
+    evidence = _public_ids(draft, review)
+    gaps = {gap["id"]: gap["text"] for gap in draft["gaps"]}
+    used_gaps = {name for entry in review["reviewed_coverage"] for name in entry["gap_ids"]}
+    _refuse_private_text(catalog, [
+        capability, catalog["tool_identity"], review["reviewer_role"], *catalog["vocabulary"], *gaps.values(),
+        *(claim["text"] for claim in claims), *public, *gaps,
+        *(entry["question_id"] for entry in review["reviewed_coverage"]),
+        *(sources[name][key] for name in evidence for key in ("reader_label", "version"))])
+
+    page = [f"# {_plain(capability)}", "", "Vocabulary: " + ", ".join(map(_plain, catalog["vocabulary"])), ""]
+    for role, title in _ROLES:
+        rows = [claim for claim in claims if claim["role"] == role]
+        if rows:
+            page += [f"## {title}", ""]
+        for claim in rows:
+            links = ", ".join(f"[{_plain(sources[name]['reader_label'])}](../evidence/{evidence[name]}.md)"
+                              for name in sorted(claim["evidence_ids"]))
+            page += [f'<a id="{claim["id"]}"></a>', f"### {_plain(claim['id'])}", "", _plain(claim["text"]), "",
+                     f"- Basis: {_KINDS[claim['kind']]}", "- Review status: approved", f"- Evidence: {links}"]
+            others = sorted(set(claim["conflicts_with"]) & public)
+            if others:
+                page.append("- Conflicts with: " + ", ".join(f"[{name}](#{name})" for name in others))
+            page.append("")
+    page += ["## Coverage", "", "| Question | Status | Claims | Gaps |", "| --- | --- | --- | --- |"]
+    for entry in review["reviewed_coverage"]:
+        linked = ", ".join(f"[{name}](#{name})" for name in entry["claim_ids"]) or "none"
+        open_gaps = "; ".join(_plain(gaps[name]) for name in entry["gap_ids"]) or "none"
+        page.append(f"| {_plain(entry['question_id'])} | {_COVERAGE[entry['status']]} | {linked} | {open_gaps} |")
+
+    files = {f"pages/{capability}.md": "\n".join(page) + "\n"}
+    for name, public_id in evidence.items():
+        source = sources[name]
+        shared = source["classification"] == "reader_approved"
+        lines = [f"# {_plain(source['reader_label'])}", "", f"- Evidence ID: {public_id}",
+                 f"- Type: {source['kind']}", f"- Version: {_plain(source['version'])}",
+                 "- Original: " + ("approved for readers; ask the maintainer for a copy" if shared else
+                                   "restricted; the reviewed statements below are self-contained"),
+                 "", "## Reviewed statements", ""]
+        for claim in claims:
+            places = [_place(ref) for ref in claim["locator_refs"] if parse_locator(ref)[0] == name]
+            if places:
+                where = f" ({'; '.join(places)})" if shared else ""
+                lines.append(f"- [{_plain(claim['id'])}](../pages/{capability}.md#{claim['id']}){where}: "
+                             f"{_plain(claim['text'])}")
+        files[f"evidence/{public_id}.md"] = "\n".join(lines) + "\n"
+    files["coverage.json"] = json.dumps({
+        "schema": SCHEMA, "capability_id": capability, "vocabulary": catalog["vocabulary"],
+        "questions": review["reviewed_coverage"], "gaps": {name: gaps[name] for name in sorted(used_gaps)},
+        "claims": [{"id": claim["id"], "text": claim["text"], "kind": claim["kind"], "role": claim["role"],
+                    "evidence": [evidence[name] for name in sorted(claim["evidence_ids"])],
+                    "conflicts_with": sorted(set(claim["conflicts_with"]) & public)} for claim in claims],
+    }, indent=2, sort_keys=True) + "\n"
+    files["index.md"] = "\n".join([
+        "# Knowledge snapshot", "", f"- [{_plain(capability)}](pages/{capability}.md): "
+        + ", ".join(map(_plain, catalog["vocabulary"])), "- [Coverage](coverage.json)", "- [Manifest](manifest.json)",
+        ""])
+    return files
+
+
+def link_targets(body: str) -> list[str]:
+    """List link targets, ignoring escaped text that only looks like a link."""
+    return _LINK.findall(_ESCAPE.sub("", body))
+
+
+def _visible_text(body: str) -> str:
+    """Return the text a Markdown viewer would scan for addresses: escapes resolved, code spans removed."""
+    return _ESCAPE_OR_CODE.sub(lambda match: match[1] or " ", body)
+
+
+def _check_links(files: dict[str, str]) -> None:
+    """Accept only links to a file and anchor of this snapshot, and no address a viewer would turn into a link."""
+    known = {*files, "manifest.json"}
+    anchors = {name: set(_ANCHOR.findall(body)) for name, body in files.items()}
+    for name, body in files.items():
+        if not name.endswith(".md"):
+            continue
+        if _FOREIGN_LINK.search(_ESCAPE.sub("", body)):
+            raise ValueError("A page contains a link form that reviewed pages never use")
+        if _ADDRESS.search(_visible_text(body)):
+            raise ValueError("A page contains a web or mail address outside a code span")
+        for target in link_targets(body):
+            path, _, anchor = target.partition("#")
+            resolved = os.path.normpath(os.path.join(os.path.dirname(name), path)).replace("\\", "/") if path else name
+            if resolved not in known:
+                raise ValueError("A rendered link leaves the snapshot")
+            if anchor and anchor not in anchors.get(resolved, ()):
+                raise ValueError("A rendered link names a missing statement")
+
+
+def build_snapshot(draft: dict, catalog: dict, review: dict) -> tuple[dict, dict[str, bytes]]:
+    """Check the review and return the manifest with every file, without writing anything."""
+    checked = _check_review(draft, catalog, review)
+    files = _render(draft, catalog, review)
+    _check_links(files)
+    encoded = {name: body.encode("utf-8") for name, body in files.items()}
+    decisions = {key: value for key, value in review.items() if key != "reviewed_at"}
+    manifest = {"schema": SNAPSHOT_SCHEMA, "capability_id": draft["capability_id"],
+                "source_manifest_digest": review["source_manifest_digest"],
+                "provenance": _provenance(catalog, _public_ids(draft, review)),
+                "draft_digest": review["draft_digest"],
+                # Curators must later present exactly this record, or an affected claim could be left out.
+                "dependencies_digest": canonical_digest(checked["dependencies"]),
+                "review_digest": canonical_digest(decisions), "reviewed_page_digest": review["reviewed_page_digest"],
+                "reviewer_role": review["reviewer_role"], "reviewed_at": review["reviewed_at"],
+                "files": {name: hashlib.sha256(body).hexdigest() for name, body in sorted(encoded.items())}}
+    manifest["snapshot_id"] = snapshot_identity(manifest)
+    validate(manifest, "snapshot")
+    encoded["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    return manifest, encoded
+
+
+def _make_staging_dir(folder: Path, prefix: str) -> Path:
+    """Create an exclusive sibling staging folder that preserves inherited Windows sandbox ACLs."""
+    if os.name != "nt":
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=folder))
+    for _ in range(100):
+        candidate = folder / f"{prefix}{secrets.token_hex(6)}"
+        try:
+            # Python 3.13+ on Windows gives mode=0o700 a protected DACL that strips sandbox SIDs.
+            os.mkdir(candidate)
+            return candidate
+        except FileExistsError:
+            continue
+    raise OSError("Could not create an exclusive snapshot staging directory")
+
+
+def create_snapshot(draft: dict, catalog: dict, review: dict, destination: Path) -> dict:
+    """Write <destination>/<snapshot ID> once, after every check has passed."""
+    manifest, encoded = build_snapshot(draft, catalog, review)
+    folder = unlinked(destination)
+    final = folder / manifest["snapshot_id"]
+    if os.path.lexists(final):
+        raise ValueError("This snapshot already exists and will not be overwritten")
+    folder.mkdir(parents=True, exist_ok=True)
+    # Build beside the final path, then rename, so readers never see a partial snapshot.
+    working = _make_staging_dir(folder, ".snapshot-")
+    try:
+        for name, body in encoded.items():
+            path = working / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(body)
+        # The sources must still match at the moment the snapshot becomes visible.
+        _check_review(draft, catalog, review)
+        working.rename(final)
+    except BaseException:
+        shutil.rmtree(working, ignore_errors=True)
+        raise
+    return manifest
+
+
+def verify_snapshot(kb_root: Path, snapshot_id: str) -> dict:
+    """Check that a stored snapshot contains exactly the reviewed bytes."""
+    if not isinstance(snapshot_id, str) or not _SNAPSHOT_ID.fullmatch(snapshot_id):
+        raise ValueError("Invalid snapshot ID")
+    folder = unlinked(kb_root / "snapshots" / snapshot_id)
+    if not folder.is_dir():
+        raise ValueError("The snapshot does not exist in this knowledge base")
+    entries = list(folder.rglob("*"))
+    if any(is_link(path) for path in entries):
+        raise ValueError("A snapshot must not contain links")
+    manifest = validate(read_json(folder / "manifest.json"), "snapshot")
+    actual = {path.relative_to(folder).as_posix(): file_digest(path) for path in entries
+              if path.is_file() and path != folder / "manifest.json"}
+    if (actual != manifest["files"] or manifest["snapshot_id"] != snapshot_id
+            or snapshot_identity(manifest) != snapshot_id):
+        raise ValueError("The snapshot was changed after review")
+    # Matching hashes prove consistency, not origin, so check where the content points as well.
+    content = validate(read_json(folder / "coverage.json"), "content")
+    cited = {ref for claim in content["claims"] for ref in claim["evidence"]}
+    allowed = {"index.md", "coverage.json", f"pages/{manifest['capability_id']}.md",
+               *(f"evidence/{ref}.md" for ref in cited)}
+    folders = {path.relative_to(folder).as_posix() for path in entries if path.is_dir()}
+    if (content["capability_id"] != manifest["capability_id"] or actual.keys() != allowed
+            or folders != {"pages", "evidence"} or manifest["provenance"]["sources"].keys() != cited):
+        raise ValueError("The snapshot content does not match its files")
+    _check_links({name: (folder / name).read_text(encoding="utf-8") if name.endswith(".md") else ""
+                  for name in actual})
+    return manifest
+
+
+def load_snapshot(kb_root: Path, snapshot_id: str) -> dict:
+    """Return a verified manifest together with its reader-visible claims and coverage."""
+    manifest = verify_snapshot(kb_root, snapshot_id)
+    return {"manifest": manifest, "content": read_json(kb_root / "snapshots" / snapshot_id / "coverage.json")}
+
+
+def activate_snapshot(kb_root: Path, snapshot_id: str, expected_index_digest: str | None) -> None:
+    """Point the index at a verified snapshot only if the index is still the expected version."""
+    root = unlinked(kb_root)
+    capability = verify_snapshot(root, snapshot_id)["capability_id"]
+    index = root / "index.md"
+    if expected_index_digest is not None and index.is_file():
+        for name in _SNAPSHOT_LINK.findall(index.read_text(encoding="utf-8")):
+            active = root / "snapshots" / name / "manifest.json"
+            if active.is_file() and read_json(active).get("capability_id") != capability:
+                raise ValueError("This index serves another capability; use a separate knowledge base folder")
+    # On the supported Windows host, the swap also fails if another process just created the index.
+    replace_expected(index, index_body(capability, snapshot_id), expected_index_digest, "index")
+
+
+def linked_snapshots(index: Path) -> list[str]:
+    """Accept only snapshot links in the local index; web links are never followed."""
+    names = []
+    for target in link_targets(index.read_text(encoding="utf-8")):
+        if target.startswith(("https://", "http://", "#")):
+            continue
+        match = _SNAPSHOT_LINK.fullmatch(target)
+        if match is None:
+            raise ValueError("The index links to a location outside its reviewed snapshots")
+        names.append(match[1])
+    return list(dict.fromkeys(names))

@@ -1,0 +1,2 @@
+# Knowledge fixtures are hashed byte for byte, so checkouts must not change line endings.
+tests/fixtures/kb_pilot/** text eol=lf

@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "capability_id": "archive-notebook",
+  "vocabulary": ["archive", "notebook", "retention"],
+  "code_root": "code",
+  "allow": ["src"],
+  "exclude": [],
+  "context": {"language": "csharp"},
+  "map": null,
+  "tool_identity": "synthetic-fixture",
+  "sources": [
+    {"id": "code-action", "kind": "code", "root_id": "code", "relative_path": "src/Action.cs",
+     "version": "fixture-1", "classification": "private", "reader_label": "Archive action implementation"},
+    {"id": "code-policy", "kind": "code", "root_id": "code", "relative_path": "src/Policy.cs",
+     "version": "fixture-1", "classification": "private", "reader_label": "Archive policy implementation"},
+    {"id": "doc-rule", "kind": "document", "root_id": "documents", "relative_path": "rules.md",
+     "version": "fixture-1", "classification": "reader_approved", "reader_label": "Notebook archive rules"},
+    {"id": "doc-guide", "kind": "document", "root_id": "documents", "relative_path": "guide.txt",
+     "version": "fixture-1", "classification": "reader_approved", "reader_label": "Notebook user guide"}
+  ]
+}

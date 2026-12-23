@@ -1,0 +1,3 @@
+Archiving hides a notebook from the default list.
+
+Support staff cannot archive a notebook on behalf of its owner.
