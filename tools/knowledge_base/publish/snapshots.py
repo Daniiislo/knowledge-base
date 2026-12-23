@@ -266,19 +266,26 @@ def _render(draft: dict, catalog: dict, review: dict) -> dict[str, str]:
         if rows:
             page += [f"## {title}", ""]
         for claim in rows:
-            links = ", ".join(f"[{_plain(sources[name]['reader_label'])}](../evidence/{evidence[name]}.md)"
-                              for name in sorted(claim["evidence_ids"]))
-            page += [f'<a id="{claim["id"]}"></a>', f"### {_plain(claim['id'])}", "", _plain(claim["text"]), "",
-                     f"- Basis: {_KINDS[claim['kind']]}", "- Review status: approved", f"- Evidence: {links}"]
+            # Keep a statement and everything needed to cite it on one line, so a text search returns it whole.
+            basis = "; ".join([_KINDS[claim["kind"]], ", ".join(sorted(evidence[name] for name in
+                                                                         claim["evidence_ids"]))])
             others = sorted(set(claim["conflicts_with"]) & public)
-            if others:
-                page.append("- Conflicts with: " + ", ".join(f"[{name}](#{name})" for name in others))
+            conflict = (" Conflicts with: " + ", ".join(f"[{name}](#{name})" for name in others)) if others else ""
+            page.append(f'- <a id="{claim["id"]}"></a>{_plain(claim["text"])} ({basis}){conflict}')
+        if rows:
             page.append("")
-    page += ["## Coverage", "", "| Question | Status | Claims | Gaps |", "| --- | --- | --- | --- |"]
-    for entry in review["reviewed_coverage"]:
-        linked = ", ".join(f"[{name}](#{name})" for name in entry["claim_ids"]) or "none"
-        open_gaps = "; ".join(_plain(gaps[name]) for name in entry["gap_ids"]) or "none"
-        page.append(f"| {_plain(entry['question_id'])} | {_COVERAGE[entry['status']]} | {linked} | {open_gaps} |")
+    page += ["## Coverage", ""]
+    page += [f"- {_plain(entry['question_id'])}: {_COVERAGE[entry['status']]}" for entry in review["reviewed_coverage"]]
+    if used_gaps:
+        page += ["", "## Not established", ""]
+    for name in sorted(used_gaps):
+        # Several questions can share a gap, so its text appears once with the questions it affects.
+        asked = ", ".join(_plain(entry["question_id"]) for entry in review["reviewed_coverage"]
+                          if name in entry["gap_ids"])
+        page.append(f"- {_plain(gaps[name])} ({asked})")
+    page += ["", "## Evidence", ""]
+    page += [f"- [{public_id}](../evidence/{public_id}.md): {_plain(sources[name]['reader_label'])}"
+             for name, public_id in evidence.items()]
 
     files = {f"pages/{capability}.md": "\n".join(page) + "\n"}
     for name, public_id in evidence.items():
@@ -287,14 +294,13 @@ def _render(draft: dict, catalog: dict, review: dict) -> dict[str, str]:
         lines = [f"# {_plain(source['reader_label'])}", "", f"- Evidence ID: {public_id}",
                  f"- Type: {source['kind']}", f"- Version: {_plain(source['version'])}",
                  "- Original: " + ("approved for readers; ask the maintainer for a copy" if shared else
-                                   "restricted; the reviewed statements below are self-contained"),
+                                   "restricted; the linked statements are self-contained"),
                  "", "## Reviewed statements", ""]
         for claim in claims:
             places = [_place(ref) for ref in claim["locator_refs"] if parse_locator(ref)[0] == name]
             if places:
                 where = f" ({'; '.join(places)})" if shared else ""
-                lines.append(f"- [{_plain(claim['id'])}](../pages/{capability}.md#{claim['id']}){where}: "
-                             f"{_plain(claim['text'])}")
+                lines.append(f"- [{_plain(claim['id'])}](../pages/{capability}.md#{claim['id']}){where}")
         files[f"evidence/{public_id}.md"] = "\n".join(lines) + "\n"
     files["coverage.json"] = json.dumps({
         "schema": SCHEMA, "capability_id": capability, "vocabulary": catalog["vocabulary"],

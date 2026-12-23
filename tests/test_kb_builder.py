@@ -526,7 +526,8 @@ class SkillTest(unittest.TestCase):
                        "investigation_inventory", "omissions audit", "--investigation", "--view overview",
                        "--view full", "existing prepared catalog", "\"conflicts_with\": []",
                        "already returned in full", "checked_unmapped_sources", "inspected_locators",
-                       "semantic review outcome", "uncited_evidence", "fresh agent that did not write the draft"):
+                       "semantic review outcome", "uncited_evidence", "fresh agent that did not write the draft",
+                       "outside the approved sources", "What else must be true"):
             self.assertIn(phrase, skill)
         for field in ("`id`", "`text`", "`kind`", "`role`", "`evidence_ids`", "`locator_refs`",
                       "`decisive`", "`conflicts_with`"):

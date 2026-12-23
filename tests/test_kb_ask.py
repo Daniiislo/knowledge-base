@@ -269,6 +269,8 @@ class AskSkillTest(unittest.TestCase):
         # Every file of the route is named before the optional command.
         for name in ("snapshots/<snapshot ID>/index.md", "coverage.json", "evidence/", "status.json", "manifest.json"):
             self.assertIn(name, skill[route:helper])
+        # The page is enough for most answers, so the files that repeat it are opened only for a stated need.
+        self.assertIn("Do not open the other files by default", skill[route:helper])
         for phrase in ("Stay inside the folder", "are not active", "integrity was not checked",
                        "do not ask for more access", "report the refusal"):
             self.assertIn(phrase, skill)

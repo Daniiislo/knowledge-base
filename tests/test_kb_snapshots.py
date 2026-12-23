@@ -91,6 +91,22 @@ class SnapshotTest(SnapshotCase):
         self.assertIn("Conflicts with: [comments-allowed](#comments-allowed)", page)
         self.assertIn("Conflicts with: [comments-block](#comments-block)", page)
 
+    def test_page_alone_holds_each_statement_once_with_its_basis_and_gaps(self):
+        folder = self.folder(self.create())
+        page = (folder / "pages/archive-notebook.md").read_text(encoding="utf-8")
+        for claim in self.draft["claims"]:
+            # One line per statement lets a text search return the statement with its basis and evidence.
+            [line] = [line for line in page.splitlines() if f'<a id="{claim["id"]}"></a>' in line]
+            self.assertIn(claim["text"], line)
+            self.assertRegex(line, r"\((Observed implementation|Intended policy|Confirmed rationale); e\d\d")
+            self.assertEqual(page.count(claim["text"]), 1)
+            for evidence in (folder / "evidence").iterdir():
+                self.assertNotIn(claim["text"], evidence.read_text(encoding="utf-8"))
+        for gap in self.draft["gaps"]:
+            self.assertEqual(page.count(gap["text"]), 1)
+        for entry in self.draft["question_coverage"]:
+            self.assertIn(f"{entry['question_id']}: {entry['status'].replace('_', ' ')}", page)
+
     def test_private_provenance_is_never_rendered(self):
         rendered = self.text(self.folder(self.create()))
         for secret in ("Policy.cs", "Action.cs", "code-policy", "HasOpenComments", str(self.code), str(self.docs),
@@ -160,12 +176,11 @@ class SnapshotTest(SnapshotCase):
         draft["claims"][0]["text"] = ("~~~ Only owners; see https://example.test/a_b, www.example.test or "
                                       "me@example.test.")
         folder = self.folder(self.create(draft))
-        for name in ("pages/archive-notebook.md", "evidence/e02.md"):
-            page = (folder / name).read_text(encoding="utf-8")
-            line = next(line for line in page.splitlines() if "Only owners" in line)
-            self.assertIn(r"\~\~\~ Only owners", line)
-            # Code spans keep the exact address without creating a link that leaves the snapshot.
-            self.assertIn("`https://example.test/a_b`, `www.example.test` or `me@example.test`.", line)
+        page = (folder / "pages/archive-notebook.md").read_text(encoding="utf-8")
+        line = next(line for line in page.splitlines() if "Only owners" in line)
+        self.assertIn(r"\~\~\~ Only owners", line)
+        # Code spans keep the exact address without creating a link that leaves the snapshot.
+        self.assertIn("`https://example.test/a_b`, `www.example.test` or `me@example.test`.", line)
 
     def test_address_from_a_private_source_is_refused(self):
         policy = self.code / "src/Policy.cs"
