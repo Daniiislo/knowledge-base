@@ -89,6 +89,17 @@ Seven mandatory facts were missing from the candidate-map drafts of the two reti
 
 A regression run on those two drafts found five of the seven facts in full and a sixth in part. It used a different model from the original builders and known cases, so it is not blind acceptance.
 
+### 6. Compact pages and claims inside approved sources (owner-approved, 2026-12-23)
+
+The first blind capability exposed two problems. Answering from the KB cost more than reading the code, because the skill had the reader open the page, `coverage.json`, the evidence files and the manifest, which repeated the same statements. One published claim also inferred a result that depends on code outside the approved sources.
+
+- The page holds each statement once, on one line, with its basis, evidence IDs and conflicts. Question status, gaps and evidence links follow. Evidence files keep versions and locations, and link to statements instead of repeating them. A reader who needs the claims of one question finds them in `coverage.json`.
+- The `ask` skill has the reader read the page once and open another file only for a stated need. `status.json` is still read first.
+- A claim states only what its cited sources settle. A result that also depends on something unapproved becomes a gap. The missing-rule check reports such claims as `too_broad`, and the reviewer rejects them even when they are probably right.
+- `coverage.json`, `inspect`, the schemas and the review digest are unchanged. Existing snapshots stay valid and readable.
+
+Rendering the same reviewed content again reduced the text the skill asks for from about 210,000 characters to 34,000. This is a size comparison on a used capability, not a token or quality result.
+
 ## Security and data boundaries
 
 ### Runnable envelope handoff correction

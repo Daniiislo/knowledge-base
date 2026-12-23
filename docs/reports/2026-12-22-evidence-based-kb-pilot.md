@@ -74,9 +74,31 @@ What this does and does not show:
 - The builder, checker, reviewer, readers and grader were Claude subagents, because the Codex quota was exhausted. The results cannot be compared directly with the earlier Codex runs, and access limits relied on instructions, not enforcement.
 - No source map was used. One reader answered all six questions in one session per arm, and the planned repeats were not run. G4 and G6 therefore remain open.
 
+## Second follow-up: cheaper reading and claims inside approved sources
+
+Two problems from the previous run were corrected first: the reader opened several files that repeat the page, and one claim went beyond the approved sources. See [section 6 of the builder spec](../specs/2026-12-23-builder-completeness-audit.md#6-compact-pages-and-claims-inside-approved-sources-owner-approved-2026-12-23). The workflow then ran once on another public repository from a different domain, with 68 code and test files and four documents. An independent agent froze 30 facts and six questions first. **Strict verdict: P1 fails by one partial fact.**
+
+| Check | Result |
+| --- | --- |
+| Mandatory facts | First draft 27/30, final KB 29/30 |
+| Decisive facts | First draft 22/25, final KB 24/25. The KB does not say that a leak described in the policy document has since been fixed. |
+| Material false claims in the final KB | 0 of 128 |
+| Answers from the KB only | 4/6. Both failures were graded as borderline. |
+| Answers from raw sources | 5/6. The failure was graded as borderline. |
+| Tokens reported by the host for the six answers | KB 364,485; raw sources 852,778. Every question cost less through the KB, by 32% to 77%. The median paired reduction is 50.7%. |
+
+What this does and does not show:
+
+- Reading from the KB is now much cheaper than reading the code. The cost part of G6 is met here, but the KB answers were not better than the raw ones, so G4 is not met.
+- One KB failure comes from the missing fact. In the other, the KB did not record that a response is documented in the code and that a refusal is not logged, so the answer called both unknown.
+- The missing-rule check returned 26 missing rules, 6 broad claims and 3 unknowns. The reviewer then rejected 18 of 128 claims, including two that depended on unapproved code. After one narrowing round, all 128 were approved.
+- The cost figures cannot be compared directly with the previous run. This time each question had its own session, and the approved sources were much larger, about 1.06 million characters.
+- The agents were again Claude subagents, without a source map. Access limits relied on instructions. The builder reported that a wildcard printed 10 unapproved files; the reviewer found no claim that uses them. The repeats were not run. The reader sessions ran in parallel with the P1 grading, although the plan makes them depend on it, because their cost was the question being tested.
+- Answers were graded without naming their origin, but the citation style can reveal it.
+
 ## Known limits
 
-- All three holdouts and the follow-up capability are now regression data and cannot support a new blind claim.
+- All three holdouts and both follow-up capabilities are now regression data and cannot support a new blind claim.
 - One KB root serves one capability. A snapshot does not describe the whole project or its live state.
 - In the active snapshot, 62 registered sources are unresolved and all eight investigation dimensions have open gaps.
 - Review cost was not metered, so total break-even is unknown.

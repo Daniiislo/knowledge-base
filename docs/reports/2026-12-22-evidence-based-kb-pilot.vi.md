@@ -74,9 +74,31 @@ Sau đó toàn bộ quy trình chạy một lần trên một repository công k
 - Builder, agent kiểm tra, reviewer, reader và người chấm đều là agent con của Claude, vì Codex hết hạn mức. Không thể so trực tiếp với các lượt Codex trước đó, và giới hạn truy cập dựa vào chỉ dẫn chứ không được cưỡng chế.
 - Không dùng source map. Mỗi nhánh có một reader trả lời cả sáu câu trong một phiên, và chưa chạy các lượt lặp lại đã lên kế hoạch. Vì vậy G4 và G6 vẫn còn mở.
 
+## Tiếp theo lần hai: đọc rẻ hơn và claim nằm trong nguồn được duyệt
+
+Hai vấn đề của lượt trước được sửa trước: reader mở nhiều file lặp lại nội dung trang, và một claim vượt quá nguồn được duyệt. Xem [mục 6 của spec builder](../specs/2026-12-23-builder-completeness-audit.vi.md#6-trang-gọn-và-claim-nằm-trong-nguồn-được-duyệt-chủ-sở-hữu-duyệt-2026-12-23). Sau đó quy trình chạy một lần trên một repository công khai khác, thuộc lĩnh vực khác, gồm 68 file code và test cùng bốn tài liệu. Một agent độc lập khóa trước 30 ý và sáu câu hỏi. **Kết luận theo tiêu chí chặt: P1 trượt vì một ý chưa đủ.**
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Ý bắt buộc | Bản nháp đầu 27/30, KB cuối 29/30 |
+| Ý quyết định | Bản nháp đầu 22/25, KB cuối 24/25. KB không nói rằng một lỗ hổng được mô tả trong tài liệu chính sách nay đã được sửa. |
+| Claim sai quan trọng trong KB cuối | 0 trên 128 |
+| Trả lời chỉ từ KB | 4/6. Cả hai câu trượt được chấm là sát ngưỡng. |
+| Trả lời từ nguồn gốc | 5/6. Câu trượt được chấm là sát ngưỡng. |
+| Token host báo cho sáu câu trả lời | KB 364.485; nguồn gốc 852.778. Câu nào đọc qua KB cũng tốn ít hơn, từ 32% đến 77%. Trung vị mức giảm theo cặp là 50,7%. |
+
+Điều này cho thấy và chưa cho thấy gì:
+
+- Đọc từ KB nay rẻ hơn nhiều so với đọc code. Phần chi phí của G6 đạt ở đây, nhưng câu trả lời từ KB không tốt hơn từ nguồn gốc, nên G4 chưa đạt.
+- Một câu trượt của KB bắt nguồn từ ý bị thiếu. Ở câu còn lại, KB không ghi rằng một phản hồi đã được mô tả trong code và rằng lượt từ chối không được ghi log, nên câu trả lời coi cả hai là chưa rõ.
+- Bước kiểm tra quy tắc bị thiếu trả về 26 quy tắc thiếu, 6 claim quá rộng và 3 điều chưa rõ. Sau đó reviewer loại 18 trên 128 claim, trong đó có hai claim phụ thuộc vào code chưa được duyệt. Sau một vòng thu hẹp, cả 128 claim được duyệt.
+- Không thể so trực tiếp số chi phí với lượt trước. Lần này mỗi câu hỏi có một phiên riêng, và nguồn được duyệt lớn hơn nhiều, khoảng 1,06 triệu ký tự.
+- Các agent vẫn là agent con của Claude, không dùng source map. Giới hạn truy cập dựa vào chỉ dẫn. Builder tự báo một wildcard đã in ra 10 file chưa được duyệt; reviewer không thấy claim nào dùng chúng. Các lượt lặp lại không được chạy. Các phiên reader chạy song song với việc chấm P1, dù plan yêu cầu chờ kết quả đó, vì chi phí của chúng chính là điều cần kiểm tra.
+- Người chấm không được cho biết nguồn gốc câu trả lời, nhưng kiểu trích dẫn có thể làm lộ.
+
 ## Giới hạn đã biết
 
-- Cả ba holdout và capability ở phần tiếp theo nay là dữ liệu hồi quy, không thể dùng để khẳng định kết quả blind mới.
+- Cả ba holdout và hai capability ở các phần tiếp theo nay là dữ liệu hồi quy, không thể dùng để khẳng định kết quả blind mới.
 - Một KB root phục vụ một capability. Snapshot không mô tả toàn bộ project hay trạng thái đang chạy.
 - Trong snapshot đang active, 62 nguồn đã đăng ký chưa được giải quyết và cả tám khía cạnh điều tra đều còn gap mở.
 - Chi phí review không được đo, nên chưa biết điểm hòa vốn tổng.

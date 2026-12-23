@@ -2,7 +2,7 @@
 
 [Bản tiếng Anh có thẩm quyền](2026-12-23-kb-completion.md) · [Kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md) · [Các gate](../specs/2026-12-22-source-map-agent-utility.vi.md) · [Báo cáo hiện trạng](../reports/2026-12-22-evidence-based-kb-pilot.vi.md)
 
-Trạng thái: **chủ sở hữu duyệt ngày 2026-12-23; đã dừng sau khi capability blind trượt P1.** Plan này thay các bước còn mở của [plan pilot](2026-12-22-evidence-based-kb-pilot.vi.md) và [plan audit builder](2026-12-23-builder-completeness-audit.vi.md). Phần đã làm và các kết quả thất bại của chúng được giữ nguyên.
+Trạng thái: **chủ sở hữu duyệt ngày 2026-12-23; hai capability blind đã trượt P1.** Plan này thay các bước còn mở của [plan pilot](2026-12-22-evidence-based-kb-pilot.vi.md) và [plan audit builder](2026-12-23-builder-completeness-audit.vi.md). Phần đã làm và các kết quả thất bại của chúng được giữ nguyên.
 
 ## Mục tiêu
 
@@ -98,4 +98,5 @@ Nếu có quyết định nào không được duyệt, dừng sau slice 2. Khi 
 - Quyết định 1–3 đã được duyệt. Sau đó chủ sở hữu đồng ý tìm nguyên nhân trước, nên bài kiểm tra synthetic ở slice 1 được thay bằng lượt hồi quy trên hai bản nháp cũ. Hành trình primary riêng ở slice 2 được bỏ qua.
 - Thay đổi so với slice 1: `validate-draft` có thêm một trường đầu ra, vì danh sách tính bằng code đã chỉ ra cả bảy ý bị thiếu.
 - Slice 3 chạy một lần, không có map, và trượt P1 khi chấm chặt. Xem [kết quả](../reports/2026-12-22-evidence-based-kb-pilot.vi.md).
-- Tiếp theo: chủ sở hữu quyết định có sửa vấn đề suy luận thiếu bằng chứng và chi phí đọc hay không. KB vẫn là bản nháp hỗ trợ cần chuyên gia review.
+- Sau đó chủ sở hữu duyệt việc sửa chi phí đọc và suy luận thiếu bằng chứng, và duyệt capability blind thứ hai. Capability này chạy một lần: không có claim sai quan trọng và trung vị token giảm 50,7%, nhưng P1 trượt vì một ý quyết định chưa đủ, và KB trả lời đúng 4/6 so với 5/6 từ nguồn gốc. Xem [kết quả lần hai](../reports/2026-12-22-evidence-based-kb-pilot.vi.md#tiếp-theo-lần-hai-đọc-rẻ-hơn-và-claim-nằm-trong-nguồn-được-duyệt).
+- Tiếp theo: chủ sở hữu quyết định P1 vẫn đòi 100% ý quyết định, hay chấp nhận thiếu một số ít ý khi không có claim sai quan trọng. Cho đến lúc đó KB vẫn là bản nháp hỗ trợ cần chuyên gia review.

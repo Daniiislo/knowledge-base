@@ -91,6 +91,17 @@ Hai bản nháp dùng map ứng viên ở hai holdout đã nghỉ thiếu tổng
 
 Lượt hồi quy trên hai bản nháp đó tìm được đầy đủ năm trong bảy ý và một phần của ý thứ sáu. Lượt này dùng model khác với builder ban đầu và các trường hợp đã biết, nên không phải nghiệm thu blind.
 
+### 6. Trang gọn và claim nằm trong nguồn được duyệt (chủ sở hữu duyệt, 2026-12-23)
+
+Capability blind đầu tiên cho thấy hai vấn đề. Trả lời từ KB tốn hơn đọc code, vì skill bắt reader mở trang, `coverage.json`, các file evidence và manifest, trong khi chúng lặp lại cùng các phát biểu. Một claim đã xuất bản còn suy ra kết quả phụ thuộc vào code ngoài nguồn được duyệt.
+
+- Trang ghi mỗi phát biểu một lần, trên một dòng, kèm cơ sở, ID evidence và mâu thuẫn. Tiếp theo là trạng thái câu hỏi, gap và link evidence. File evidence giữ phiên bản và vị trí, và dẫn link tới phát biểu thay vì lặp lại. Reader cần các claim của một câu hỏi thì tìm trong `coverage.json`.
+- Skill `ask` cho reader đọc trang một lần và chỉ mở file khác khi có nhu cầu được nêu rõ. `status.json` vẫn được đọc trước.
+- Claim chỉ nói điều mà nguồn được trích đủ để kết luận. Kết quả còn phụ thuộc vào thứ chưa được duyệt sẽ thành gap. Bước kiểm tra quy tắc bị thiếu báo claim như vậy là `too_broad`, và reviewer loại nó kể cả khi nó có vẻ đúng.
+- `coverage.json`, `inspect`, schema và review digest không đổi. Snapshot cũ vẫn hợp lệ và đọc được.
+
+Xuất lại cùng nội dung đã review làm lượng văn bản skill yêu cầu đọc giảm từ khoảng 210.000 còn 34.000 ký tự. Đây là so sánh kích thước trên một capability đã dùng, không phải kết quả về token hay chất lượng.
+
 ### Sửa bước bàn giao envelope chạy được
 
 Coordinator đã cài dùng `unpack-builder --catalog <catalog> --envelope <locked-response> --destination <new-private-directory>` trước review/export. Lệnh đọc byte có giới hạn một lần, từ chối JSON trùng key và catalog/draft/ledger không khớp, tạo thư mục mới theo cách exclusive. Đầu ra gồm `response.json` đúng byte gốc, `draft.json` giữ nguyên nội dung, `investigation.json` gắn hash và `response-binding.json` ghi cuối với hash raw/derived cùng `repairs_applied: false`. Từ chối thư mục đã tồn tại. Thư mục lỗi không có binding receipt là chưa hoàn tất, được giữ lại; caller chọn đích mới thay vì ghi đè. Validate cặp draft/ledger đã tách, review độc lập rồi đưa draft riêng cho `snapshot`. Envelope hoặc kết quả validation không phải draft snapshot. Lệnh không duyệt nội dung hoặc thay ràng buộc digest response/session đầu tiên.
