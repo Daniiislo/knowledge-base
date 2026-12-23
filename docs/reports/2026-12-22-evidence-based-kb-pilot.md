@@ -1,0 +1,61 @@
+# Evidence-based KB pilot: status report
+
+[Vietnamese companion](2026-12-22-evidence-based-kb-pilot.vi.md) · [Spec and gates](../specs/2026-12-22-source-map-agent-utility.md) · [Completion plan](../plans/2026-12-23-kb-completion.md)
+
+Updated 2026-12-23. **Verdict: not accepted.** The workflow runs end to end and gives correct answers on the primary capability. On unseen capabilities the first draft still misses decisive rules, and the source map has not shown a reliable benefit.
+
+This report keeps the results that decide the next step. Target names, answer keys, transcripts and the full measurement history stay in the restricted work record. No failed result was removed or regraded.
+
+## What works
+
+- An installed agent can register approved code and Markdown or text documents, draft claims, export a reviewed snapshot, answer from it without a checkout, and find claims whose evidence changed.
+- A reviewed primary snapshot with 38 claims is active locally. Six of six new KB-only answers passed independent grading, with no source access. This snapshot has no paired raw-source run, and its source working-tree state is unknown. Review had to correct one claim that omitted a bypass condition.
+- Setup resolves supported C# references from one approved plan. Nobody has to find a DLL.
+
+This was verified on Windows x64 with Codex and a local marketplace. Claude Code, remote reading, PDF/DOCX input and a published release were not verified.
+
+## Gates
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| G1 Map | Samples pass | Primary: 27/30 calls and 10/10 method relations. Second holdout: 30/30 and 5/5. No forbidden links. The first holdout failed with 22/30. |
+| G2 Builder | **Fail** | Primary: 18/18 mandatory facts. Second holdout: 17/22, three decisive facts missing. Third holdout: 18/20, one decisive fact missing. |
+| G3 Map usefulness | **Fail** | See the table below. |
+| G4 Reader | Primary only | Raw input 6/6 and KB 6/6. Holdout readers were not run because the knowledge was known to be incomplete. |
+| G5 Truth and access | Primary only | No material false claim and no access outside the active snapshot. |
+| G6 Answer cost | Primary only | Median paired token reduction of 28.66%, measured on an earlier reviewed snapshot. Two of six questions cost more through the KB. |
+| G7 Maintenance | Partial | The original stale-document answer failed. A separate four-question check of the corrected reader passed. |
+| G8 Host | Partial | A signed-in host ran all four skills with an earlier engine. The final version-bound audit is missing. |
+
+## Builder comparison
+
+A has no map, B uses the previous map, and C uses the candidate map. These are the valid final-configuration runs.
+
+| Scope | Arm | Mandatory facts | Tokens |
+| --- | --- | ---: | ---: |
+| Primary | A | 18/18 | 341,555 |
+| Primary | B | 18/18 | 500,212 |
+| Primary | C | 18/18 | 419,134 |
+| Second holdout | A | 16/22 | 288,728 |
+| Second holdout | B | 19/22 | 425,846 |
+| Second holdout | C | 17/22 | 422,148 |
+
+A later overview-based run failed the structural handoff in all six sessions, so it has no gate credit. Its content is still informative: every arm found 18/18 facts on the primary scope and 18/20 on the third holdout. C used 535,400 tokens against B's 439,798 on the primary scope, and 382,929 against 548,886 on the third holdout, where it lost a mandatory fact. An earlier single run with the investigation ledger used 886,176 tokens and also failed the handoff.
+
+B had two provenance errors in the final primary run and one material overstatement in an earlier one.
+
+An earlier primary run showed a 30.92% token reduction for C against B. Final measurements replaced it, and B's record in that run had an identity error. Do not quote it as a current benefit.
+
+## What the results say
+
+1. **Recall is the main quality gap.** Arm C made no material false claim in the graded runs above, but it missed rules on both later holdouts. The arm without a map missed them too, so map changes alone will not close the gap.
+2. **Review does not look for missing rules.** The reviewer checks claims and gaps that already exist. No step asks a second reader to look for conditions the draft never mentions.
+3. **Map savings are not stable.** C used fewer tokens than B in some runs and more in others.
+4. **The structural failures came partly from the harness.** It left out the validation loop that the installed skill provides. A later session with that loop submitted a valid draft, but a provider error stopped it before its final answer, so its total cost is unknown.
+
+## Known limits
+
+- All three holdouts are now regression data and cannot support a new blind claim.
+- One KB root serves one capability. A snapshot does not describe the whole project or its live state.
+- In the active snapshot, 62 registered sources are unresolved and all eight investigation dimensions have open gaps.
+- Review cost was not metered, so total break-even is unknown.

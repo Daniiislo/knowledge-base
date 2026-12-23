@@ -6,6 +6,8 @@ When a task touches an unfamiliar feature, an agent needs to know where the beha
 
 [Get started](#install-the-windows-preview) · [Product design](docs/PRODUCT_DESIGN.md) · [Roadmap](docs/ROADMAP.md)
 
+For design and planning, start with the [canonical product architecture](docs/PRODUCT_DESIGN.md#architecture-authority-and-reading-order). It connects source maps, knowledge built from code and documents, cited answers, and reviewed maintenance; a component preview does not establish the complete KB outcome.
+
 ## How it works
 
 | Component | What it gives your agent |
@@ -35,6 +37,13 @@ package list and approve only the packages you want installed. Setup then
 creates `kb-source-map.json` in the project root. It reuses verified cached
 packages on later runs and never overwrites an existing map.
 
+For C#, the unreleased version of setup also finds target frameworks, project
+links and package references. You choose the project and folders and approve one
+plan. You never look for a DLL or write a package list. References that setup
+cannot supply are listed, and the map stays partial for those projects. The
+published v0.2.0 helper does not support this yet. People who only read a
+knowledge base need none of these tools.
+
 Roslyn, Node and TypeScript are separate [release assets](https://github.com/Daniiislo/knowledge-base/releases/tag/v0.2.0). The plugin never downloads them without approval. This preview does not create business-knowledge pages.
 
 To remove the plugin or switch marketplace refs:
@@ -47,6 +56,33 @@ codex plugin marketplace remove knowledge-base
 See the [runtime setup design](docs/specs/2026-12-21-runtime-setup.md) for
 approval and cache behavior. Claude Code manifests are included; host
 invocation in Claude Code was not verified for this preview.
+
+## Try the unreleased knowledge workflow
+
+The repository contains a candidate for building and reading reviewed knowledge.
+It is not part of the published v0.2.0 preview and is not accepted yet. On the
+pilot capability, answers from the reviewed KB were correct. On unseen
+capabilities, drafts still missed important rules. See the
+[status report](docs/reports/2026-12-22-evidence-based-kb-pilot.md) for
+the measurements and limits, and the [completion plan](docs/plans/2026-12-23-kb-completion.md)
+for the remaining work. To try the local candidate, stage
+a plugin with `tools/stage_init_preview.py`; this does not install a released product.
+
+| Skill | What it does |
+| --- | --- |
+| `build-knowledge` | Registers approved files, extracts located evidence, and checks a draft before review. |
+| `ask` | Answers from a reviewed local snapshot, with citations, gaps, and freshness. |
+| `curate` | Finds claims whose evidence changed and applies a correction after review. |
+
+To add a document, give `build-knowledge` one approved Markdown or text file and
+a capability. The [intake guide](plugins/kb/skills/build-knowledge/references/intake.md)
+shows the folder layout and a complete synthetic example. The original file stays
+where it is.
+
+Source maps, catalogs, extracts, and drafts are generated and stay private. Only
+approved claims are exported to `docs/kb/snapshots/<id>/`, and rebuilding a map
+never changes them. Reading a knowledge base from a remote URL depends on the
+host's own tools and has not been verified.
 
 ## Contributing
 
