@@ -1,0 +1,137 @@
+{
+  "schema": 2,
+  "scopes": {
+    "primary": {
+      "capability_id": "primary-capability",
+      "source_snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "roots": [
+        "<primary-root>"
+      ],
+      "paths": [
+        "src"
+      ],
+      "documents": [
+        "doc-rule",
+        "doc-guide"
+      ],
+      "versions": {
+        "code": "fixture-1",
+        "context": "fixture-1",
+        "tool": "fixture-1"
+      },
+      "questions": {
+        "Q1": "Synthetic primary question about code only?",
+        "Q2": "Synthetic primary question about document only?",
+        "Q3": "Synthetic primary question about combined?",
+        "Q4": "Synthetic primary question about conflict?",
+        "Q5": "Synthetic primary question about missing evidence?",
+        "Q6": "Synthetic primary question about runtime state?"
+      },
+      "overlays": [
+        {
+          "question_id": "Q4",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      ],
+      "graph_quota": {
+        "relations": [
+          "calls",
+          "defines"
+        ],
+        "cross_project": 5
+      }
+    },
+    "holdout": {
+      "capability_id": "holdout-capability",
+      "source_snapshot": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "roots": [
+        "<holdout-root>"
+      ],
+      "paths": [
+        "src"
+      ],
+      "documents": [
+        "doc-rule",
+        "doc-guide"
+      ],
+      "versions": {
+        "code": "fixture-1",
+        "context": "fixture-1",
+        "tool": "fixture-1"
+      },
+      "questions": {
+        "Q1": "Synthetic holdout question about code only?",
+        "Q2": "Synthetic holdout question about document only?",
+        "Q3": "Synthetic holdout question about combined?",
+        "Q4": "Synthetic holdout question about conflict?",
+        "Q5": "Synthetic holdout question about missing evidence?",
+        "Q6": "Synthetic holdout question about runtime state?"
+      },
+      "overlays": [
+        {
+          "question_id": "Q4",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      ],
+      "graph_quota": {
+        "relations": [
+          "calls",
+          "defines"
+        ],
+        "cross_project": 0
+      }
+    }
+  },
+  "builder_prompt": "Draft knowledge for the capability.",
+  "lifecycle_prompts": {
+    "code_changed": "Synthetic probe: code_changed?",
+    "code_corrected": "Synthetic probe: code_corrected?",
+    "document_changed": "Synthetic probe: document_changed?",
+    "document_corrected": "Synthetic probe: document_corrected?"
+  },
+  "host": "synthetic-host",
+  "model": "synthetic-model",
+  "effort": "high",
+  "processing_destination": "local-only",
+  "budgets": {
+    "builder": {
+      "tokens": 10000,
+      "seconds": 600
+    },
+    "reader_raw": {
+      "tokens": 10000,
+      "seconds": 600
+    },
+    "reader_kb": {
+      "tokens": 10000,
+      "seconds": 600
+    },
+    "repeat": {
+      "tokens": 10000,
+      "seconds": 600
+    },
+    "lifecycle": {
+      "tokens": 10000,
+      "seconds": 600
+    }
+  },
+  "total_token_ceiling": 400000,
+  "token_accounting": {
+    "cached": "included_in_input",
+    "reasoning": "included_in_output"
+  },
+  "identities": {
+    "baseline": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "candidate": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "truth": {
+    "primary": {
+      "key_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "cases_digest": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "holdout": {
+      "key_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cases_digest": "4444444444444444444444444444444444444444444444444444444444444444"
+    }
+  }
+}

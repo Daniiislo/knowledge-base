@@ -1,0 +1,88 @@
+{
+  "schema": 2,
+  "scope": "primary",
+  "mandatory_claims": [
+    {
+      "id": "owner-required",
+      "decisive": true,
+      "locators": [
+        "code-policy#L17-L17"
+      ],
+      "alternatives": [
+        "ownership is mandatory"
+      ]
+    },
+    {
+      "id": "comments-block",
+      "decisive": true,
+      "locators": [
+        "code-policy#L16-L16"
+      ],
+      "alternatives": []
+    },
+    {
+      "id": "retention-30-days",
+      "decisive": false,
+      "locators": [
+        "doc-rule#H2P1"
+      ],
+      "alternatives": []
+    }
+  ],
+  "lifecycle_claims": [
+    {
+      "id": "retention-60-days",
+      "decisive": true,
+      "locators": [
+        "doc-rule-v2#H2P1"
+      ],
+      "alternatives": []
+    }
+  ],
+  "forbidden_claims": [
+    {
+      "id": "always-allowed",
+      "text": "Everyone can archive."
+    }
+  ],
+  "questions": {
+    "Q1": {
+      "mandatory": [
+        "owner-required",
+        "comments-block"
+      ],
+      "requires": []
+    },
+    "Q4": {
+      "mandatory": [
+        "comments-block"
+      ],
+      "requires": [
+        "conflict"
+      ]
+    },
+    "Q6": {
+      "mandatory": [
+        "owner-required"
+      ],
+      "requires": [
+        "uncertainty"
+      ]
+    },
+    "document_changed": {
+      "mandatory": [
+        "owner-required"
+      ],
+      "requires": [
+        "uncertainty"
+      ]
+    },
+    "document_corrected": {
+      "mandatory": [
+        "retention-60-days",
+        "owner-required"
+      ],
+      "requires": []
+    }
+  }
+}
