@@ -1,5 +1,7 @@
 # Automatic C# context in setup
 
+Update 2026-12-22: package references no longer have to exist locally. Setup can propose reviewed downloads for approval; see the [setup amendment](2026-12-22-source-map-agent-utility.md#amendment-2026-12-22-c-setup-and-lifecycle-truth).
+
 The installed setup derives a draft for SDK-style C# projects from relevant tracked project files, literal local imports and existing restore metadata. It does not evaluate MSBuild, restore packages, execute targets, or read source outside the approved scope. Framework packs and package compile references must already exist in the trusted local locations. The draft reports the selected target when a project targets several frameworks and reports unresolved metadata or compatible framework-reference substitutions. The user reviews assumptions before a partial scan. A changed draft invalidates approval. Unsupported or incomplete ownership stops the setup rather than silently flattening projects.
 
 Release acceptance: use a newly installed candidate; generate graphs for the same scopes in the pilot application, FluentValidation, and Polly without a hand-written manifest. The pilot application should produce a project-aware graph from existing metadata. Verify the public-library assumption prompt before map creation, then explicitly redeem it in the benchmark. Compare exact call destinations and cross-file edges against the manual-context candidate. Confirm previous maps are untouched. CLI validation is separate from in-app invocation, distribution and publication.
