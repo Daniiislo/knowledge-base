@@ -150,6 +150,10 @@ For an envelope, the coordinator runs `unpack-builder --catalog <catalog> --enve
 - `omissions_audit`: `performed` must be `true`, `open_gap_ids` must match `draft.gaps`, `checked_all_documents` may be `true` only after observing complete block delivery through the final block and closing metadata of every approved document extract (matching `unit_count`; citing one paragraph is not whole-document verification, and if a read hits a character cap such as 40,000 characters before the requested end line, advance after the last complete delivered line rather than the requested end line—otherwise mark that document `unresolved` with a linked coverage gap), and `checked_unmapped_sources` must be `true` whenever non-document sources exist and the catalog lacks complete `current` map coverage (never set `true` without checking unmapped sources).
 - Passing `validate-draft --investigation` (or `--envelope`) is evidence of structural/ledger binding only; it never proves evidence was actually read, proves semantic completeness, or upgrades `question_coverage` to `verified`.
 
+## Uncited evidence
+
+`validate-draft` always reports `uncited_evidence` with two lists of locators and source IDs, never source text. `documents` names each paragraph that no claim cites, even when the document has other citations. `sources` names each code, test, or configuration file that no claim cites. The lists do not affect `status`. They tell the fresh agent in the "Find missing rules" step where to look. An empty list does not prove that the draft is complete, because a cited file can still contain an unrecorded rule.
+
 ## Review
 
 The reviewer writes this file after checking the evidence.

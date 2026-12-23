@@ -60,9 +60,27 @@ Registering a file does not approve or publish any statement.
    This preserves `response.json` byte for byte and writes `draft.json`, the bound `investigation.json`, and `response-binding.json`. Require a successful exit and the binding receipt, then validate the two derived files with `--draft` and `--investigation` as above. Hand those files and the raw response/receipt to the reviewer; `snapshot --draft` uses the derived `draft.json`, never the envelope or validation result. A failed attempt without a receipt is incomplete: preserve it and choose a new directory. This split does not repair claims, approve knowledge or change the locked response.
 7. Report the `draft_digest` and keep the first valid draft and its investigation ledger unchanged. Save later corrections as separate files so omissions stay visible.
 
+## Find missing rules
+
+The first draft usually states rules correctly but leaves some out. Do this once, after the first valid draft is locked and before review.
+
+1. Take `uncited_evidence` from the `validate-draft` result. `documents` lists every document paragraph that no claim cites. `sources` lists every other approved file that no claim cites. An entry is a place to check, not an error.
+2. Give the task to a fresh agent that did not write the draft, using the host's own subagent feature. If the host has none, ask the user to run this step in a new session. Give it the draft, the list, the approved sources, and the document extracts. Do not give it your opinion of the draft.
+3. The fresh agent opens every listed paragraph and file, then checks the branches of the cited files for conditions the draft does not state. It writes a private list with one result per entry:
+   - `missing`: a condition, blocker, exception, default, outcome, setup step, or documented choice that the draft does not state.
+   - `too_broad`: an existing claim that is false in some case. Name the claim and the case.
+   - `unknown`: the sources mention something but do not settle it, or name a component whose files are not approved. The draft needs a gap.
+   - `nothing`: no rule here, with a reason of a few words. Similar entries, such as sample code or license text, may share one reason.
+
+   Every `missing`, `too_broad`, and `unknown` result needs a locator and one sentence. Report only what the source says and what matters to this capability.
+4. Check each result against its source. Add or narrow claims and add gaps in a **new** draft file, update the investigation ledger to match, and run `validate-draft` on both. If you reject a result, write down why. Keep the first draft unchanged.
+
 ## Hand off for review
 
-`awaiting_review` with `investigation_checked: true` means structure, locators, and investigation bindings are valid. It is evidence of investigation, **not** proof of semantic truth or completeness. Do not hand off a new build with `investigation_checked: false`. Give the reviewer the draft, the investigation ledger, the validation result (including `investigation_summary`), and the cited sources. The reviewer checks every substantive claim and open gap against its evidence and approves or rejects it. Do not approve your own draft or describe it as reviewed.
+Give the review to another fresh agent or to a person, not to the author. Include the list from the previous step.
+
+
+`awaiting_review` with `investigation_checked: true` means structure, locators, and investigation bindings are valid. It is evidence of investigation, **not** proof of semantic truth or completeness. Do not hand off a new build with `investigation_checked: false`. Give the reviewer the draft, the investigation ledger, the validation result (including `investigation_summary`), and the cited sources. The reviewer checks every substantive claim and open gap against its evidence and approves or rejects it, then confirms that every `missing`, `too_broad`, and `unknown` result was handled or has a sound reason for rejection. Do not approve your own draft or describe it as reviewed.
 
 ## Export after review
 

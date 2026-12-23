@@ -79,6 +79,16 @@ Observed builder runs and code inspection show three structural gaps in the curr
   - Approved document extracts (`extracts/<id>.json`) must be read in bounded windows through the final extract block and closing metadata, checking delivered blocks against `unit_count` in `investigation_inventory`. If a read hits a character cap (e.g., 40,000 chars) before the requested end line, the next read must advance from the last complete **delivered** line rather than the requested end line. Citing a single paragraph does not establish whole-document verification; if any approved document extract remains partially delivered or truncated, do not claim document scope covered or set `checked_all_documents: true`—record `unresolved` and an explicit coverage gap instead.
   - No new serialized table, schema field, packet hit cap expansion, all-code-read requirement, or validator/harness change is introduced.
 
+### 5. Missing-rule check before review (owner-approved, 2026-12-23)
+
+Seven mandatory facts were missing from the candidate-map drafts of the two retired holdouts. Their read logs show that the builder had read the main source of five and did not record them fully. It never opened the file for the other two and did not report that. Most of the losses were document paragraphs: once one paragraph was cited, the whole document counted as handled. None was caused by a missing map edge.
+
+- `validate_draft` always returns `uncited_evidence`: `documents` lists each paragraph no claim cites, and `sources` lists each non-document file no claim cites. It contains locators and IDs only. It never changes `status`, and an empty list does not prove completeness. All seven missing facts had at least one locator on this list.
+- The skill gives the list to a fresh agent, which returns `missing`, `too_broad`, `unknown` or `nothing` for every entry. The author checks the results and writes a new draft and ledger. A third agent or a person reviews. There is one round, and the first draft stays unchanged.
+- The change adds no command, input schema or dependency.
+
+A regression run on those two drafts found five of the seven facts in full and a sixth in part. It used a different model from the original builders and known cases, so it is not blind acceptance.
+
 ## Security and data boundaries
 
 ### Runnable envelope handoff correction

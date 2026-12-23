@@ -81,6 +81,16 @@ Bằng chứng chạy thực tế phạm vi chính và kiểm tra mã nguồn hi
 
 ## Ranh giới bảo mật và dữ liệu
 
+### 5. Kiểm tra quy tắc bị thiếu trước review (chủ sở hữu duyệt, 2026-12-23)
+
+Hai bản nháp dùng map ứng viên ở hai holdout đã nghỉ thiếu tổng cộng bảy ý bắt buộc. Nhật ký đọc cho thấy builder đã đọc nguồn chính của năm ý nhưng không ghi đủ. Với hai ý còn lại, nó chưa từng mở file và cũng không báo điều đó. Phần lớn chỗ mất là đoạn tài liệu: khi một đoạn được trích, cả tài liệu bị coi là đã xử lý. Không ý nào mất vì map thiếu cạnh.
+
+- `validate_draft` luôn trả về `uncited_evidence`: `documents` liệt kê từng đoạn chưa claim nào trích, `sources` liệt kê từng file không phải tài liệu chưa claim nào trích. Danh sách chỉ có locator và ID. Nó không bao giờ đổi `status`, và danh sách rỗng không chứng minh đã đủ. Cả bảy ý bị thiếu đều có ít nhất một locator trong danh sách này.
+- Skill giao danh sách cho một agent mới. Agent này trả về `missing`, `too_broad`, `unknown` hoặc `nothing` cho mọi mục. Tác giả kiểm tra kết quả rồi viết bản nháp và ledger mới. Một agent thứ ba hoặc một người thực hiện review. Chỉ có một vòng, và bản nháp đầu giữ nguyên.
+- Thay đổi này không thêm lệnh, schema đầu vào hay dependency.
+
+Lượt hồi quy trên hai bản nháp đó tìm được đầy đủ năm trong bảy ý và một phần của ý thứ sáu. Lượt này dùng model khác với builder ban đầu và các trường hợp đã biết, nên không phải nghiệm thu blind.
+
 ### Sửa bước bàn giao envelope chạy được
 
 Coordinator đã cài dùng `unpack-builder --catalog <catalog> --envelope <locked-response> --destination <new-private-directory>` trước review/export. Lệnh đọc byte có giới hạn một lần, từ chối JSON trùng key và catalog/draft/ledger không khớp, tạo thư mục mới theo cách exclusive. Đầu ra gồm `response.json` đúng byte gốc, `draft.json` giữ nguyên nội dung, `investigation.json` gắn hash và `response-binding.json` ghi cuối với hash raw/derived cùng `repairs_applied: false`. Từ chối thư mục đã tồn tại. Thư mục lỗi không có binding receipt là chưa hoàn tất, được giữ lại; caller chọn đích mới thay vì ghi đè. Validate cặp draft/ledger đã tách, review độc lập rồi đưa draft riêng cho `snapshot`. Envelope hoặc kết quả validation không phải draft snapshot. Lệnh không duyệt nội dung hoặc thay ràng buộc digest response/session đầu tiên.

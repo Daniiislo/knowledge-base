@@ -35,6 +35,21 @@ class BuilderTest(KnowledgeWorkspace):
         self.assertEqual(dependencies["claims"]["no-delegation"], ["code-action", "doc-guide"])
         self.assertEqual(dependencies["source_manifest_digest"], canonical_digest(catalog))
 
+    def test_evidence_that_no_claim_uses_is_listed_without_its_text(self):
+        catalog = self.catalog()
+        draft = draft_for(catalog)
+        result = validate_draft(draft, catalog)
+        # One citation does not settle a whole document, so its other paragraphs stay on the list.
+        self.assertEqual(result["uncited_evidence"], {
+            "documents": ["doc-rule#H1P1", "doc-rule#H3P2", "doc-guide#H0P1"], "sources": []})
+        self.assertTrue(result["eligible_for_review"])
+        self.assertNotIn("Support staff", json.dumps(result))
+
+        draft["claims"] = [entry for entry in draft["claims"] if entry["id"] not in ("no-delegation", "retention")]
+        listed = validate_draft(draft, catalog)["uncited_evidence"]
+        self.assertEqual(listed["sources"], ["code-action"])
+        self.assertLessEqual({"doc-rule#H2P1", "doc-guide#H0P2"}, set(listed["documents"]))
+
     def test_unregistered_source_and_missing_locator_block_review(self):
         catalog = self.catalog()
         draft = draft_for(catalog)
@@ -511,7 +526,7 @@ class SkillTest(unittest.TestCase):
                        "investigation_inventory", "omissions audit", "--investigation", "--view overview",
                        "--view full", "existing prepared catalog", "\"conflicts_with\": []",
                        "already returned in full", "checked_unmapped_sources", "inspected_locators",
-                       "semantic review outcome"):
+                       "semantic review outcome", "uncited_evidence", "fresh agent that did not write the draft"):
             self.assertIn(phrase, skill)
         for field in ("`id`", "`text`", "`kind`", "`role`", "`evidence_ids`", "`locator_refs`",
                       "`decisive`", "`conflicts_with`"):

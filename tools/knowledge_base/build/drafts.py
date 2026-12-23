@@ -7,7 +7,7 @@ from tools.knowledge_base.contracts import (
     INVESTIGATION_DIMENSIONS, SCHEMA, canonical_digest, claim_digest, validate,
 )
 from tools.knowledge_base.intake.catalog import read_source
-from tools.knowledge_base.intake.ingest import locate
+from tools.knowledge_base.intake.ingest import blocks, locate
 
 
 # Each kind of claim needs evidence that is able to establish it.
@@ -216,6 +216,25 @@ def _investigation_findings(draft: dict, catalog: dict, sources: dict[str, dict]
     return findings, summary
 
 
+def _uncited_evidence(draft: dict, sources: dict[str, dict]) -> dict:
+    """List what no claim cites, so a second reader can look for rules the draft never mentions.
+
+    An entry is a place to check, not an error. A cited file can still contain an unrecorded rule.
+    """
+    cited = {reference for claim in draft["claims"] for reference in claim["locator_refs"]}
+    cited_sources = {reference.split("#")[0] for reference in cited}
+    documents = []
+    for name, source in sources.items():
+        if source["kind"] == "document":
+            # Paragraph 0 is the heading itself. Paragraphs are listed one by one because citing
+            # one of them says nothing about the others.
+            documents += [reference for block in blocks(source) if block["paragraph"]
+                          and (reference := f"{name}#H{block['heading']}P{block['paragraph']}") not in cited]
+    return {"documents": documents,
+            "sources": [name for name, source in sources.items()
+                        if source["kind"] != "document" and name not in cited_sources]}
+
+
 def validate_draft(draft: dict, catalog: dict, *, investigation: dict | None = None) -> dict:
     """Check structure, locators, and optional investigation bindings. Cannot certify semantic truth."""
     validate(draft, "draft")
@@ -251,7 +270,7 @@ def validate_draft(draft: dict, catalog: dict, *, investigation: dict | None = N
     result = {
         "schema": SCHEMA, "status": "invalid" if findings else "awaiting_review",
         "eligible_for_review": not findings, "draft_digest": digest, "source_manifest_digest": manifest,
-        "findings": findings,
+        "findings": findings, "uncited_evidence": _uncited_evidence(draft, sources),
         "investigation_status": "checked" if investigation_summary is not None else "not_provided",
         "dependencies": {"schema": SCHEMA, "capability_id": draft["capability_id"],
                          "source_manifest_digest": manifest, "draft_digest": digest,
