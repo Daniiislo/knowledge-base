@@ -18,6 +18,10 @@ else:
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.source_map.adapters.dotnet.csharp.package_references import archive_members, load_pins  # noqa: E402
+
 PACKAGE_NAMES = ("tree_sitter", "tree_sitter_c_sharp", "tree_sitter_typescript")
 
 
@@ -81,6 +85,8 @@ def main() -> None:
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--site-packages", type=Path, required=True)
     parser.add_argument("--runtime-catalog", type=Path, help="stage a slim plugin with a reviewed runtime catalog")
+    parser.add_argument("--reference-catalog", type=Path,
+                        help="add a reviewed references.json; matching archives in its assets folder are bundled")
     parser.add_argument("--roslyn-bundle", type=Path)
     parser.add_argument("--node-bundle", type=Path)
     parser.add_argument("--typescript-package", type=Path)
@@ -158,6 +164,21 @@ def main() -> None:
         except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
             parser.error(f"Invalid runtime catalog: {exc}")
 
+    # Compile references follow the same rule: a reviewed list, and only archives that match it.
+    reference_assets = []
+    if args.reference_catalog:
+        try:
+            references = real_path(args.reference_catalog, directory=False)
+            if references.name != "references.json" or destination.is_relative_to(references.parent):
+                raise ValueError("Use a separately reviewed references.json input")
+            for pin in load_pins(references).values():
+                archive = references.parent / "assets" / pin.filename
+                if archive.exists():
+                    archive_members(real_path(archive, directory=False).read_bytes(), pin)
+                    reference_assets.append(archive)
+        except (OSError, ValueError) as exc:
+            parser.error(f"Invalid reference catalog: {exc}")
+
     destination.mkdir()
     for marketplace in (".agents/plugins", ".claude-plugin"):
         target = destination / marketplace
@@ -184,6 +205,11 @@ def main() -> None:
             (runtime / "assets").mkdir()
         for relative, asset in sorted(assets.items()):
             shutil.copy2(asset, runtime / relative)
+    if args.reference_catalog:
+        shutil.copy2(references, plugin / "runtime/references.json")
+        for archive in reference_assets:
+            (plugin / "runtime/assets").mkdir(exist_ok=True)
+            shutil.copy2(archive, plugin / "runtime/assets" / archive.name)
     preview = plugin / "preview"
     # Keep JS/Vue compiler adapters; only the C# native project source is unnecessary.
     csharp_source = ROOT / "tools/source_map/adapters/dotnet/csharp"
@@ -194,6 +220,8 @@ def main() -> None:
         return ignored
 
     shutil.copytree(ROOT / "tools/source_map", preview / "engine/tools/source_map", ignore=engine_ignore)
+    # Ship the production knowledge engine only; the evaluator and its keys stay with the tester.
+    shutil.copytree(ROOT / "tools/knowledge_base", preview / "engine/tools/knowledge_base", ignore=ignore)
     for package in package_paths:
         shutil.copytree(package, preview / "python-packages" / package.name, ignore=ignore)
     if roslyn:
