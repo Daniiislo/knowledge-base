@@ -13,6 +13,24 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from plugins.kb.runtime.packages import Package, PackageError, install_package, installed_package
 
 
+def assert_inherited_windows_acl(case, folder):
+    """Restricted-token host access depends on retaining inherited sandbox SIDs."""
+    import ctypes
+    import ctypes.wintypes as wt
+
+    descriptor = ctypes.c_void_p()
+    security = ctypes.windll.advapi32
+    case.assertEqual(security.GetNamedSecurityInfoW(
+        str(folder), 1, 4, None, None, None, None, ctypes.byref(descriptor)), 0)
+    try:
+        control, revision = wt.WORD(), wt.DWORD()
+        case.assertNotEqual(security.GetSecurityDescriptorControl(
+            descriptor, ctypes.byref(control), ctypes.byref(revision)), 0)
+        case.assertEqual(control.value & 0x1000, 0)
+    finally:
+        ctypes.windll.kernel32.LocalFree(descriptor)
+
+
 def archive_for(items):
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
@@ -44,6 +62,20 @@ class SetupPackagesTest(unittest.TestCase):
 
     def write(self, data):
         (self.assets / "tool.zip").write_bytes(data)
+
+    def test_cold_cache_and_staging_preserve_inherited_windows_acl(self):
+        from plugins.kb.runtime import packages
+
+        original = packages._stage_archive
+
+        def check_stage(catalog, package, archive):
+            assert_inherited_windows_acl(self, archive.parent)
+            return original(catalog, package, archive)
+
+        with patch.object(packages, "_stage_archive", side_effect=check_stage):
+            result = install_package(self.cache, self.catalog, self.package)
+        for folder in (self.cache, result.parent, result):
+            assert_inherited_windows_acl(self, folder)
 
     def test_exact_install_offline_and_cache_tampering(self):
         self.assertIsNone(installed_package(self.cache, self.package))

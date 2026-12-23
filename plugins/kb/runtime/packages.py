@@ -12,6 +12,8 @@ from http.client import HTTPException
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
 import stat
 import struct
 from tempfile import TemporaryDirectory
@@ -50,6 +52,8 @@ class Package:
     sha256: str
     size: int
     files: dict[str, str]
+    # What the packager verified about this artifact, for example "csharp_projects".
+    capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -160,10 +164,33 @@ def _directory_chain(path: Path, *, create: bool) -> None:
         except FileNotFoundError:
             if not create:
                 raise
-            directory.mkdir(mode=0o700, exist_ok=True)
+            # Windows mode 0700 removes inherited restricted-token sandbox access.
+            directory.mkdir(mode=0o777 if os.name == "nt" else 0o700, exist_ok=True)
             info = directory.lstat()
         if not _is_directory(info):
             raise PackageError("package path traverses an unsafe directory")
+
+
+@contextmanager
+def _staging_directory(parent: Path):
+    """Keep atomic staging inside the approved cache and retain Windows host ACLs."""
+    if os.name != "nt":
+        with TemporaryDirectory(prefix=".stage-", dir=parent) as temporary:
+            yield Path(temporary)
+        return
+    for _ in range(100):
+        stage = parent / f".stage-{secrets.token_hex(12)}"
+        try:
+            # Exclusive creation: never adopt or remove a pre-existing directory.
+            stage.mkdir()
+        except FileExistsError:
+            continue
+        try:
+            yield stage
+        finally:
+            shutil.rmtree(stage)
+        return
+    raise PackageError("cannot create package staging directory")
 
 
 @contextmanager
@@ -181,9 +208,9 @@ def _read_regular(path: Path):
 
 
 def _digest_stream(handle: BinaryIO, limit: int, *, output: BinaryIO | None = None,
-                   deadline: float | None = None) -> tuple[int, str]:
+                   deadline: float | None = None, algorithm=sha256) -> tuple[int, str]:
     count = 0
-    digest = sha256()
+    digest = algorithm()
     read = getattr(handle, "read1", handle.read) if deadline is not None else handle.read
     while True:
         if deadline is not None and monotonic() > deadline:
@@ -393,8 +420,7 @@ def install_package(cache: Path, catalog_root: Path, package: Package) -> Path:
 
         # The private stage and final directory are on one volume. Windows
         # rename publishes atomically and fails even for an empty existing dst.
-        with TemporaryDirectory(prefix=".stage-", dir=final.parent) as temporary:
-            stage = Path(temporary)
+        with _staging_directory(final.parent) as stage:
             archive = stage / "artifact.zip"
             payload = stage / "package"
             payload.mkdir()

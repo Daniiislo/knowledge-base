@@ -13,6 +13,11 @@ from .packages import Package, installed_package
 
 
 _CATALOG_LIMIT = 1024 * 1024
+# A packager declares these only after the packaged helper acknowledged the matching protocol probe.
+CSHARP_PROJECTS = "csharp_projects"
+CSHARP_COMPILATION_SUPPORT = "csharp_compilation_support"
+CSHARP_PRIVATE_DEPENDENCIES = "csharp_private_dependencies"
+_CAPABILITIES = frozenset({CSHARP_PROJECTS, CSHARP_COMPILATION_SUPPORT, CSHARP_PRIVATE_DEPENDENCIES})
 _NAMES = {
     "roslyn": "KB Roslyn helper and .NET 8 reference assemblies",
     "node": "Node.js",
@@ -49,6 +54,8 @@ class Selection:
     available: dict[str, Runtime]
     missing: tuple[str, ...]
     profiles: tuple[tuple[str, dict[str, str]], ...]
+    # Installed runtimes that were found but cannot do what this scope needs.
+    incompatible: tuple[str, ...] = ()
 
 
 def _absolute_local(path: Path) -> bool:
@@ -125,7 +132,11 @@ def load_catalog(plugin: Path) -> dict[str, Package]:
             raise ValueError("Unsupported runtime catalog schema")
         catalog = {}
         for row in document["packages"]:
-            if not isinstance(row, dict) or row.keys() != {"id", "version", "source", "sha256", "size", "files"}:
+            caps = row.get("capabilities", [])
+            if (not isinstance(row, dict) or row.keys() - {"capabilities"}
+                    != {"id", "version", "source", "sha256", "size", "files"}
+                    or not isinstance(caps, list) or len(set(caps)) != len(caps)
+                    or any(not isinstance(item, str) or item not in _CAPABILITIES for item in caps)):
                 raise ValueError("Runtime package fields are invalid")
             identifier, version, source, checksum, size, files = (
                 row[key] for key in ("id", "version", "source", "sha256", "size", "files")
@@ -139,13 +150,22 @@ def load_catalog(plugin: Path) -> dict[str, Package]:
                     or not isinstance(files, dict) or not 0 < len(files) <= 4096
                     or not all(isinstance(digest, str) and _HEX.fullmatch(digest) for digest in files.values())):
                 raise ValueError("Runtime package manifest is invalid")
-            catalog[identifier] = Package(identifier, version, source, checksum, size, files)
+            catalog[identifier] = Package(identifier, version, source, checksum, size, files,
+                                          tuple(row.get("capabilities", ())))
         return catalog
     except (OSError, ValueError, RecursionError) as exc:
         raise ValueError("The installed runtime catalog is invalid") from exc
 
 
-def offerable(plugin: Path, package: Package) -> bool:
+def offerable(plugin: Path, package: Package, *, csharp_projects: bool = False,
+              csharp_support: bool = False, csharp_private_deps: bool = False) -> bool:
+    # Do not offer a download that is already known not to support this scope.
+    if csharp_projects and package.id == "roslyn" and CSHARP_PROJECTS not in package.capabilities:
+        return False
+    if csharp_support and package.id == "roslyn" and CSHARP_COMPILATION_SUPPORT not in package.capabilities:
+        return False
+    if csharp_private_deps and package.id == "roslyn" and CSHARP_PRIVATE_DEPENDENCIES not in package.capabilities:
+        return False
     # A local offline package can be checked without networking or touching the cache.
     return not package.source.startswith("assets/") or _inside(plugin / "runtime" / package.source, plugin / "runtime")
 
@@ -210,12 +230,13 @@ _BUNDLE_PROBES = {
 
 
 def _discover(identifier: str, plugin: Path, repo: Path, cache: Path, catalog: Mapping[str, Package],
-              profiles, program: Path) -> Runtime | None:
+              profiles, program: Path, usable) -> Runtime | None:
+    """Return the first installed runtime for which `usable` holds."""
     folder, inspect_preview, inspect_cache = _BUNDLE_PROBES[identifier]
-    if options := inspect_preview(plugin / "preview" / folder):
+    if (options := inspect_preview(plugin / "preview" / folder)) and usable(options):
         return Runtime("bundled", options)
     if identifier == "roslyn":
-        if options := _configured_roslyn(repo, profiles["csharp-roslyn"]):
+        if (options := _configured_roslyn(repo, profiles["csharp-roslyn"])) and usable(options):
             return Runtime("configured", options)
     if identifier == "node":
         system_node = program / "nodejs/node.exe"
@@ -223,13 +244,14 @@ def _discover(identifier: str, plugin: Path, repo: Path, cache: Path, catalog: M
             return Runtime("system", options)
     package = catalog.get(identifier)
     deployed = None if package is None else installed_package(cache, package)
-    if deployed is not None and (options := inspect_cache(deployed)):
+    if deployed is not None and (options := inspect_cache(deployed)) and usable(options):
         return Runtime("cache", options)
     return None
 
 
 def select_runtimes(paths: list[str], plugin: Path, repo: Path, cache: Path, catalog: Mapping[str, Package],
-                    profiles, program: Path, vue_major: str | None) -> Selection:
+                    profiles, program: Path, vue_major: str | None, csharp_projects: bool = False,
+                    csharp_support: bool = False, csharp_private_deps: bool = False) -> Selection:
     suffixes = {Path(path).suffix.lower() for path in paths}
     rules = [rule for rule in _RULES if suffixes.intersection(profiles[rule.profile].suffixes)]
     # Vue remains a separately prebundled preview. Do not auto-select a compiler major.
@@ -246,14 +268,30 @@ def select_runtimes(paths: list[str], plugin: Path, repo: Path, cache: Path, cat
             rules.append(_VUE)
 
     required = tuple(dict.fromkeys(identifier for rule in rules for identifier in rule.packages))
-    available = {}
+    available, incompatible = {}, set()
+
+    def usable(options: dict[str, str]) -> bool:
+        # Find an outdated helper now, before anyone approves a plan that it cannot carry out.
+        if (not csharp_projects and not csharp_support and not csharp_private_deps) or "helper" not in options:
+            return True
+        from tools.source_map.adapters.dotnet.csharp.roslyn import (
+            accepts_compilation_support, accepts_private_dependencies, accepts_project_context,
+        )
+
+        if (accepts_project_context(options)
+                and (not csharp_support or accepts_compilation_support(options))
+                and (not csharp_private_deps or accepts_private_dependencies(options))):
+            return True
+        incompatible.add("roslyn")
+        return False
+
     for name in required:
-        runtime = _discover(name, plugin, repo, cache, catalog, profiles, program)
+        runtime = _discover(name, plugin, repo, cache, catalog, profiles, program, usable)
         if runtime is not None:
             available[name] = runtime
     missing = tuple(name for name in required if name not in available)
     if missing:
-        return Selection(required, available, missing, ())
+        return Selection(required, available, missing, (), tuple(sorted(incompatible)))
 
     configured = []
     for rule in rules:

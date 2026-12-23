@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
@@ -50,6 +51,28 @@ def _selected(root: Path, names: list[str]) -> dict[str, Path]:
 def _digest(path: Path) -> str:
     with path.open("rb") as data:
         return hashlib.file_digest(data, "sha256").hexdigest()
+
+
+def _capabilities(name: str, root: Path) -> dict[str, list[str]]:
+    """Declare C# helper capabilities only when this exact helper acknowledges each protocol probe."""
+    if name != "roslyn":
+        return {}
+    # Also support running this file by path, where the `tools` package is not importable yet.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from tools.source_map.adapters.dotnet.csharp.roslyn import (
+        accepts_compilation_support, accepts_private_dependencies, accepts_project_context,
+    )
+
+    options = {"helper": str(root / "RoslynHelper.exe"), "references": str(root / "refs/net8.0")}
+    caps = []
+    if accepts_project_context(options):
+        caps.append("csharp_projects")
+    if accepts_compilation_support(options):
+        caps.append("csharp_compilation_support")
+    if accepts_private_dependencies(options):
+        caps.append("csharp_private_dependencies")
+    return {"capabilities": caps} if caps else {}
 
 
 def _zip_package(destination, name, version, entries, tag):
@@ -132,7 +155,8 @@ def main():
         # Catalog is written only after all archives are complete; this script never publishes.
         destination.mkdir()
         (destination / "assets").mkdir()
-        packages = [_zip_package(destination, *bundle, args.release_tag) for bundle in bundles]
+        packages = [{**_zip_package(destination, *bundle, args.release_tag),
+                     **_capabilities(bundle[0], root if args.roslyn_bundle else destination)} for bundle in bundles]
         (destination / "catalog.json").write_text(
             json.dumps({"schema": 1, "packages": packages}, indent=2) + "\n",
             encoding="utf-8", newline="\n",
