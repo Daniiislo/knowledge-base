@@ -148,11 +148,16 @@ def convert_pdf(source: Path, poppler: Path, target: Path) -> dict:
                     if isinstance(part, list) and part[0] == "Caption":
                         add(text(part))
                 body = list(rows(child))
-                # The first row is a header only when the PDF says so.
-                headers = [clean(text(cell)) for cell in body.pop(0)] if body and any(c[0] == "TH" for c in body[0]) else []
+                # Column headers fill the first row. A header cell beside a value names its own row instead.
+                # An empty last cell may be a missing value, so such a row is a header only when the PDF says so.
+                headed = bool(body and body[0]) and all(
+                    cell[0] == "TH" or not clean(text(cell)) for cell in body[0]) and any(
+                    cell[0] == "TH" and "/Scope /Row" not in cell[1] for cell in body[0]) and (
+                    body[0][-1][0] == "TH" or any("/Scope /Column" in cell[1] for cell in body[0]))
+                header, labels = None, []
                 written, previous, spans = 0, None, {}
                 for row in body:
-                    values, filled, queue = [], set(), list(row)
+                    values, wide, filled, queue = [], [], set(), list(row)
                     while queue or len(values) in spans:
                         column = len(values)
                         if column in spans:
@@ -161,18 +166,30 @@ def convert_pdf(source: Path, poppler: Path, target: Path) -> dict:
                             if left > 1:
                                 spans[column] = (value, left - 1)
                             values.append(value)
-                            filled.add(column)
+                            wide.append(value)
+                            if value:
+                                filled.add(column)
                             continue
                         cell = queue.pop(0)
                         value, stated = clean(text(cell)), {key: int(count) for key, count in _SPAN.findall(cell[1])}
+                        covered = [value, *[""] * (min(stated.get("ColSpan", 1), 256) - 1)]
                         if stated.get("RowSpan", 1) > 1:
-                            spans[column] = (value, stated["RowSpan"] - 1)
-                        values += [value, *[""] * (min(stated.get("ColSpan", 1), 256) - 1)]
-                    if not any(values) or values == headers:
+                            # Hold every covered column, so the next rows keep their cells under the right header.
+                            spans.update({column + index: (part, stated["RowSpan"] - 1)
+                                          for index, part in enumerate(covered)})
+                        values += covered
+                        wide += [value] * len(covered)
+                    if headed and header is None:
+                        # A wide header names each column below it.
+                        header, labels = values, wide
+                        continue
+                    if not any(values) or values == header:
                         continue
                     first = re.sub(r"\s+", "", next(value for value in values if value))[:20]
+                    # A row that starts with its own header cell is a new row, even after a page break.
+                    keyed = bool(row) and row[0][0] == "TH" and bool(clean(text(row[0])))
                     # Word splits a row at a page break. Join only text that ends one page and starts the next.
-                    if previous is not None and first[0].islower() and len(values) == len(previous[0]) and any(
+                    if previous is not None and not keyed and first[0].islower() and len(values) == len(previous[0]) and any(
                             first in after[:_PAGE_EDGE] and any(
                                 re.sub(r"\s+", "", value)[-20:] in before[-_PAGE_EDGE:] for value in previous[0] if value)
                             for before, after in zip(edges, edges[1:])):
@@ -187,13 +204,13 @@ def convert_pdf(source: Path, poppler: Path, target: Path) -> dict:
                         written += 1
                         report["filled_cells"] += len(filled)
                     previous = values, filled
-                    labels = [*headers, *[""] * (len(values) - len(headers))]
+                    named = [*labels, *[""] * (len(values) - len(labels))]
                     add(" | ".join(f"{label}: {value}".strip() if label else value for label, value in zip(
-                        labels, (f"{value} [row above]" if index in filled else value for index, value in enumerate(values)))))
+                        named, (f"{value} [row above]" if index in filled else value for index, value in enumerate(values)))))
                 report["rows"] += written
                 if not written:
                     report["empty_tables"] += 1
-                    result.append(f"[Table is empty in the original: {' | '.join(headers)}]")
+                    result.append(f"[Table is empty in the original: {' | '.join(filter(None, header or []))}]")
             else:
                 emit(child)
         add("".join(run))

@@ -79,5 +79,6 @@ Profile nhận `helper` và `goroot`, cùng các tùy chọn `goos`, `goarch` v�
 - Hai server riêng tư, tính cả file test: 12.185/12.190 và 2.300/2.300 lời gọi nội bộ khớp với mốc có gói bên thứ ba, không có đích khác nhau. Bốn trong năm lời gọi thiếu đi qua interface không tên, vốn không có khai báo để trỏ tới. Lời gọi thứ năm phụ thuộc vào một kiểu của bên thứ ba.
 - Các lần quét lặp lại cho kết quả giống hệt nhau. Đầu ra của fixture Markdown, JavaScript và TypeScript không đổi, trừ mã băm của công cụ.
 - Giới hạn đã biết: method khai báo ở file khác với kiểu của nó có tên kiểu trong tên đầy đủ, nhưng chưa có cạnh sở hữu. Phần 2 sẽ thêm quan hệ giữa các file.
-- Chưa chạy: Windows, Python 3.14, các phiên bản Go khác, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
+- Bản sửa sau merge theo review: file viết dở, chú thích `//line` đứng trước lỗi cú pháp hoặc đường dẫn module, import không dùng được không còn làm dừng lần quét. 38 test Go đã chạy trên Windows x64 với Go 1.26.12 và Python 3.14; ba test trong đó dùng chương trình giả kiểu POSIX nên bị bỏ qua ở đây.
+- Chưa chạy: các phiên bản Go ngoài 1.26, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
 - Việc tiếp theo: chủ dự án xem diff của phần 1, sau đó làm phần 2.

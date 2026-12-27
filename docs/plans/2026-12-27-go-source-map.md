@@ -79,5 +79,6 @@ The profile takes `helper` and `goroot`, with optional `goos`, `goarch` and `tag
 - Private servers, test files included: 12,185 of 12,190 and 2,300 of 2,300 in-repository calls match the baseline with third-party packages, with no different target. Four of the five missing calls go through an unnamed interface, which has no declaration to point to. The fifth depends on a third-party type.
 - Repeated scans were identical. Output for Markdown, JavaScript and TypeScript fixtures stayed the same apart from the tool digest.
 - Known limit: a method declared in another file than its type has the type in its qualified name, but no ownership edge. Slice 2 adds relations between files.
-- Not run: Windows, Python 3.14, other Go versions, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
+- Review fixes after the merge: an unfinished file, a `//line` comment before a syntax error, or an unusable module or import path no longer stops the scan. 38 Go tests run on Windows x64 with Go 1.26.12 and Python 3.14; three of them use a POSIX stand-in and are skipped there.
+- Not run: Go versions other than 1.26, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
 - Next action: owner reviews the slice 1 diff, then slice 2.

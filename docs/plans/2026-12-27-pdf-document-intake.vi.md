@@ -28,7 +28,8 @@ Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. Kế hoạch này t
 
 - Test: 16 test đạt trên macOS với Python 3.13 và Poppler 26.08.0, gồm một test dùng Poppler thật.
 - Hai đặc tả riêng tư dài 41 và 32 trang: 95/95 và 74/74 yêu cầu có mã thành dòng riêng. Đã ghép bảy dòng bị ngắt trang. Từ duy nhất không có trong kết quả là một mã bị nối qua chỗ xuống dòng. Hai lần chạy cho file giống hệt nhau.
-- Chưa chạy: Windows, Python 3.14, plugin đã cài, các bản Poppler khác, và PDF xuất từ công cụ khác ngoài Word và Chrome.
+- Bản sửa sau merge theo review: tiêu đề của dòng, tiêu đề phủ nhiều cột và ô gộp cả dòng lẫn cột đều giữ giá trị đúng dưới tiêu đề của nó. 24 test đạt trên Windows x64 với Python 3.14 và Poppler 26.09.0. Chưa chuyển lại hai đặc tả riêng tư.
+- Chưa chạy: plugin đã cài, các bản Poppler ngoài hai bản này, và PDF xuất từ công cụ khác ngoài Word và Chrome.
 - Việc tiếp theo: phát hiện thay đổi của tài liệu theo từng khối, để sửa một dòng không đánh dấu mọi claim trích dẫn tài liệu đó. Phần này cần phê duyệt riêng.
 
 ## Quy tắc khi làm

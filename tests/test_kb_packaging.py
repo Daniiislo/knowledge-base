@@ -76,10 +76,12 @@ class StagedPluginTest(KnowledgeWorkspace):
     def test_payload_contains_production_modules_only(self):
         engine = self.plugin / "preview/engine/tools"
         self.assertEqual({path.name for path in engine.iterdir()}, {"source_map", "knowledge_base"})
+        # The dashboard template is the only production file that is not a Python module.
         self.assertEqual({path.relative_to(engine).as_posix() for path in (engine / "knowledge_base").rglob("*")
                           if path.is_file()},
                          {path.relative_to(ROOT / "tools").as_posix()
-                          for path in (ROOT / "tools/knowledge_base").rglob("*.py")})
+                          for path in (ROOT / "tools/knowledge_base").rglob("*.py")}
+                         | {"knowledge_base/read/dashboard.html"})
         names = {path.name for path in self.plugin.rglob("*")}
         for forbidden in ("kb_evaluation", "kb_pilot", "primary-key.json", "pilot.json", "tests"):
             self.assertNotIn(forbidden, names)

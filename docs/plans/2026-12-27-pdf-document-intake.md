@@ -28,7 +28,8 @@ Status: approved by the owner on 2026-12-27. Implements the [PDF intake spec](..
 
 - Tests: 16 pass on macOS with Python 3.13 and Poppler 26.08.0, including one with real Poppler.
 - Two private specifications of 41 and 32 pages: 95 of 95 and 74 of 74 coded requirements became their own rows. Seven rows split by page breaks were joined. The only absent word was a code joined across a line break. Two runs gave identical files.
-- Not run: Windows, Python 3.14, the installed plugin, other Poppler versions and PDFs exported by tools other than Word and Chrome.
+- Review fixes after the merge: row headers, wide headers and cells that span both rows and columns keep each value under its own header. 24 tests pass on Windows x64 with Python 3.14 and Poppler 26.09.0. The private specifications were not converted again.
+- Not run: the installed plugin, Poppler versions other than these two and PDFs exported by tools other than Word and Chrome.
 - Next action: detect document changes by block, so that an edited row does not flag every claim that cites the document. This needs separate approval.
 
 ## Working rules

@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // fileFacts uses compact rows; the Python adapter names and validates each column.
@@ -162,6 +163,12 @@ func main() {
 		return at.Line, at.Column
 	}
 
+	// A damaged file can hold any string as a path. The adapter refuses the whole scan for a name it cannot show.
+	usable := func(name string) bool {
+		return name != "" && len(name) <= 1024 &&
+			!strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
+	}
+
 	// Read module files first: a source file belongs to the nearest go.mod above it.
 	modules := map[string]*module{}
 	declared := map[string]int{}
@@ -183,6 +190,9 @@ func main() {
 			modulePath := fields[1]
 			if unquoted, err := strconv.Unquote(modulePath); err == nil {
 				modulePath = unquoted
+			}
+			if !usable(modulePath) {
+				continue
 			}
 			root := strings.TrimSuffix(strings.TrimSuffix(name, "go.mod"), "/")
 			modules[root] = newModule(root, modulePath)
@@ -214,15 +224,21 @@ func main() {
 		facts := result[name]
 		folder, base := path.Split(name)
 		folder = strings.TrimSuffix(folder, "/")
-		syntax, err := parser.ParseFile(fset, name, approved.Files[name], parser.SkipObjectResolution)
+		// Without AllErrors, the parser drops the whole file after ten errors.
+		syntax, err := parser.ParseFile(fset, name, approved.Files[name], parser.SkipObjectResolution|parser.AllErrors)
 		if err != nil {
 			line, column := 1, 1
-			if list, ok := err.(scanner.ErrorList); ok && len(list) > 0 && list[0].Pos.Line > 0 {
-				line, column = list[0].Pos.Line, list[0].Pos.Column
+			if list, ok := err.(scanner.ErrorList); ok && len(list) > 0 {
+				// A //line comment changes the reported line and the order, but never the byte offset.
+				first := slices.MinFunc(list, func(a, b *scanner.Error) int { return a.Pos.Offset - b.Pos.Offset })
+				// Count in the text: at the end of a file, the parser's own position can lie past the last line.
+				before := approved.Files[name][:first.Pos.Offset]
+				line, column = 1+strings.Count(before, "\n"), len(before)-strings.LastIndex(before, "\n")
 			}
 			facts.Diagnostics = append(facts.Diagnostics, []any{"syntax_error", line, column})
 		}
-		if syntax == nil || syntax.Name == nil {
+		if syntax.Name.Name == "" {
+			// The parser returns an empty file when the package clause is missing or unfinished.
 			continue
 		}
 		// Cgo is off, so the Go tool would leave out a file that imports "C" as well.
@@ -261,7 +277,7 @@ func main() {
 
 		for _, entry := range syntax.Imports {
 			imported, err := strconv.Unquote(entry.Path.Value)
-			if err != nil || imported == "" {
+			if err != nil || !usable(imported) {
 				continue
 			}
 			if _, inside := owner.local(imported); inside {
