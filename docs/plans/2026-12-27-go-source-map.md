@@ -1,0 +1,83 @@
+# Go source map plan
+
+Status: approved by the owner on 2026-12-27. Slice 1 is done locally; slices 2 to 4 are not started. Implements the [Go source map spec](../specs/2026-12-27-go-source-map.md). [Vietnamese companion](2026-12-27-go-source-map.vi.md).
+
+Each slice can be verified alone and ends with a reviewable diff. Stop after a slice if its checks fail.
+
+## Before slice 1
+
+- Obtain approval for the spec and its two owner decisions.
+- Obtain approval to install the three packages already pinned in `tools/source_map/requirements.txt` into a virtual environment outside the repository. The adapter catalog imports `tree_sitter`, so no build command starts without them.
+- Record the current test result as the baseline, including existing failures caused by the platform or Python version.
+
+## Slice 1: declarations, calls and modules
+
+| File | Change |
+| --- | --- |
+| `tools/source_map/adapters/golang/compiler/main.go`, `go.mod` | Helper that reads JSON from standard input, checks types and writes JSON facts. Standard library only. |
+| `tools/source_map/adapters/golang/adapter.py` | Trusted paths, stripped environment, limits, output validation and compiler identity. |
+| `tools/source_map/adapters/catalog.py` | Register the explicit `go-types` profile for `.go` and `.mod`. No default adapter. |
+| `tests/test_go_adapter.py`, `tests/fixtures/go/` | Synthetic modules and expected facts. |
+
+1. Write failing tests through the `build` and `query` commands for one two-package module.
+2. Implement the helper and the adapter until they pass.
+3. Add negative cases for names, shadowing, embedding, generics, test files, build constraints, two modules with one path, a missing `go.mod` and a syntax error.
+4. Add safety cases: a helper or Go installation inside the repository, invalid helper output, a timeout and a size limit.
+5. Compare other languages' output before and after the change.
+
+The profile takes `helper` and `goroot`, with optional `goos`, `goarch` and `tags`. A maintainer builds the helper once with a documented `go build` command. The scan itself never compiles anything. The `.mod` suffix applies only to files named `go.mod`; another `.mod` file keeps its file node and gets a diagnostic.
+
+**Done when:** all synthetic cases pass, and acceptance items 3, 5 and 6 of the spec hold for calls.
+
+## Slice 2: interface implementations
+
+| File | Change |
+| --- | --- |
+| `tools/source_map/models.py`, `pipeline/batch.py`, `pipeline/assemble.py` | One optional record for a relation between declarations in two files, validated like a call target. |
+| Helper, adapter and tests | `implements` facts with their negative cases. |
+
+1. Test a pointer receiver, a value receiver, an embedded type, a same-named method with another signature, an empty interface and a type constraint.
+2. Confirm that `walk` reaches an implementation from an interface method with `--direction in`.
+3. Confirm that output for other languages stays byte-identical.
+
+**Done when:** every synthetic case passes, and 10 interfaces chosen in advance on a private server match the source.
+
+## Slice 3: Goravel routes
+
+1. Test literal and constant paths, nested prefixes, middleware chains, `Group` closures, a router passed to a function, a function used with two prefixes, a dynamic route and an unrelated type with a `Get` method.
+2. Add route extraction to the helper as a separate pass over checked files.
+3. Check the 20 routes per private server that were chosen before the run.
+
+**Done when:** acceptance item 4 holds and no synthetic route has a wrong path or handler.
+
+## Slice 4: comparison and documentation
+
+1. Run the same synthetic fixture through Graphify in a separate environment. Record matches, deliberate differences and unverified items. This needs approval for its Go grammar package.
+2. Document how to build the helper and scan a Go module in `README.md`.
+3. Record the accepted compiler choice in `docs/decisions/`, with a Vietnamese companion.
+4. Check the final diff against the spec, and report what ran and what did not.
+
+## Risks
+
+| Risk | Response |
+| --- | --- |
+| A missing third-party type hides an in-repository call. | Keep the 99% check and the reason `missing_type_information`. Loading third-party packages is a later option that needs approval. |
+| Results differ between Go versions. | Record the Go version in the map identity. Test one stated version. |
+| Loading the standard library takes several seconds. | Accept it in this version. The measured scans took about 10 seconds. |
+| Route rules do not cover another project's style. | Report `dynamic_route` instead of guessing. |
+
+## Working rules
+
+- Keep single-use logic inline. Extract a function only for real reuse or when the runtime requires one. Never extract one for a test.
+- Keep private project names, paths and code out of the repository and test fixtures.
+- Commit, push, open a pull request or install a package only after explicit owner approval.
+
+## Checkpoint
+
+- Accepted decisions: the spec, both owner decisions and the installation of the three pinned packages outside the repository.
+- Slice 1 tests: 34 Go tests pass on macOS arm64 with Go 1.26.0 and Python 3.13. The existing suite gives the same result as before the change: 382 passed, 6 failed, 3 collection errors, 71 skipped. The existing failures come from the platform, the Python version or a missing Roslyn configuration.
+- Private servers, test files included: 12,185 of 12,190 and 2,300 of 2,300 in-repository calls match the baseline with third-party packages, with no different target. Four of the five missing calls go through an unnamed interface, which has no declaration to point to. The fifth depends on a third-party type.
+- Repeated scans were identical. Output for Markdown, JavaScript and TypeScript fixtures stayed the same apart from the tool digest.
+- Known limit: a method declared in another file than its type has the type in its qualified name, but no ownership edge. Slice 2 adds relations between files.
+- Not run: Windows, Python 3.14, other Go versions, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
+- Next action: owner reviews the slice 1 diff, then slice 2.

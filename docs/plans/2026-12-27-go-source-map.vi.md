@@ -1,0 +1,83 @@
+# Kế hoạch source map cho Go
+
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. Phần 1 đã xong ở máy cục bộ; phần 2 đến 4 chưa bắt đầu. Kế hoạch này thực hiện [spec source map cho Go](../specs/2026-12-27-go-source-map.vi.md). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn.
+
+Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để review. Dừng lại sau một phần nếu phần đó không qua kiểm tra.
+
+## Trước phần 1
+
+- Có phê duyệt cho spec và hai quyết định trong đó.
+- Có phê duyệt để cài ba gói đã ghim sẵn trong `tools/source_map/requirements.txt` vào một môi trường ảo nằm ngoài repo. Danh mục adapter import `tree_sitter`, nên thiếu các gói này thì không lệnh build nào chạy được.
+- Ghi lại kết quả test hiện tại làm mốc, gồm cả các lỗi sẵn có do nền tảng hoặc phiên bản Python.
+
+## Phần 1: khai báo, lời gọi và module
+
+| File | Thay đổi |
+| --- | --- |
+| `tools/source_map/adapters/golang/compiler/main.go`, `go.mod` | Chương trình phụ đọc JSON từ đầu vào chuẩn, kiểm tra kiểu và ghi dữ kiện JSON. Chỉ dùng thư viện chuẩn. |
+| `tools/source_map/adapters/golang/adapter.py` | Đường dẫn tin cậy, môi trường cắt gọn, giới hạn, kiểm tra đầu ra và định danh compiler. |
+| `tools/source_map/adapters/catalog.py` | Đăng ký profile chọn rõ `go-types` cho `.go` và `.mod`. Không có adapter mặc định. |
+| `tests/test_go_adapter.py`, `tests/fixtures/go/` | Các module giả và dữ kiện mong đợi. |
+
+1. Viết test chưa đạt qua lệnh `build` và `query` cho một module có hai package.
+2. Viết chương trình phụ và adapter cho tới khi test đạt.
+3. Thêm ca phủ định cho trùng tên, che tên, nhúng kiểu, generic, file test, điều kiện build, hai module trùng đường dẫn, thiếu `go.mod` và lỗi cú pháp.
+4. Thêm ca an toàn: chương trình phụ hoặc bản cài Go nằm trong repo, đầu ra không hợp lệ, hết thời gian và vượt giới hạn kích thước.
+5. So đầu ra của các ngôn ngữ khác trước và sau thay đổi.
+
+Profile nhận `helper` và `goroot`, cùng các tùy chọn `goos`, `goarch` và `tags`. Người bảo trì build chương trình phụ một lần bằng lệnh `go build` có hướng dẫn. Bản thân lần quét không biên dịch gì. Đuôi `.mod` chỉ áp dụng cho file tên `go.mod`; file `.mod` khác vẫn có node file và nhận một chẩn đoán.
+
+**Hoàn thành khi:** mọi ca giả đều đạt, và các mục chấp nhận 3, 5 và 6 của spec đúng với phần lời gọi.
+
+## Phần 2: hiện thực interface
+
+| File | Thay đổi |
+| --- | --- |
+| `tools/source_map/models.py`, `pipeline/batch.py`, `pipeline/assemble.py` | Một bản ghi tùy chọn cho quan hệ giữa hai khai báo ở hai file, được kiểm tra như đích của lời gọi. |
+| Chương trình phụ, adapter và test | Dữ kiện `implements` cùng các ca phủ định. |
+
+1. Test receiver con trỏ, receiver giá trị, kiểu nhúng, method trùng tên nhưng khác chữ ký, interface rỗng và ràng buộc kiểu.
+2. Xác nhận `walk` đi được từ method của interface tới phần hiện thực với `--direction in`.
+3. Xác nhận đầu ra của các ngôn ngữ khác giữ nguyên từng byte.
+
+**Hoàn thành khi:** mọi ca giả đều đạt, và 10 interface chọn trước trên một server riêng tư khớp với mã nguồn.
+
+## Phần 3: route của Goravel
+
+1. Test đường dẫn viết sẵn và hằng, prefix lồng nhau, chuỗi middleware, closure `Group`, router truyền vào hàm, một hàm dùng với hai prefix, route động và một kiểu không liên quan có method `Get`.
+2. Thêm phần trích xuất route vào chương trình phụ, là một lượt riêng trên các file đã kiểm tra kiểu.
+3. Kiểm 20 route đã chọn trước khi chạy trên mỗi server riêng tư.
+
+**Hoàn thành khi:** mục chấp nhận 4 đúng và không route giả nào sai đường dẫn hoặc handler.
+
+## Phần 4: so sánh và tài liệu
+
+1. Chạy cùng fixture giả qua Graphify trong một môi trường riêng. Ghi lại chỗ khớp, chỗ cố ý khác và phần chưa kiểm. Bước này cần phê duyệt cho gói grammar Go của Graphify.
+2. Ghi cách build chương trình phụ và quét một module Go vào `README.md`.
+3. Ghi lựa chọn compiler đã duyệt vào `docs/decisions/`, kèm bản tiếng Việt.
+4. Đối chiếu diff cuối với spec, rồi báo phần đã chạy và phần chưa chạy.
+
+## Rủi ro
+
+| Rủi ro | Cách xử lý |
+| --- | --- |
+| Thiếu kiểu của bên thứ ba làm mất một lời gọi nội bộ. | Giữ mức kiểm 99% và lý do `missing_type_information`. Nạp gói bên thứ ba là lựa chọn về sau và cần phê duyệt. |
+| Kết quả khác nhau giữa các phiên bản Go. | Ghi phiên bản Go vào định danh của map. Test một phiên bản được nêu rõ. |
+| Nạp thư viện chuẩn mất vài giây. | Chấp nhận trong bản này. Các lần quét đã đo mất khoảng 10 giây. |
+| Quy tắc route không phủ cách viết của dự án khác. | Báo `dynamic_route`, không đoán. |
+
+## Quy tắc khi làm
+
+- Giữ logic dùng một lần ngay tại chỗ gọi. Chỉ tách hàm khi thật sự dùng lại hoặc khi môi trường chạy yêu cầu. Không bao giờ tách hàm chỉ để phục vụ test.
+- Không đưa tên, đường dẫn và code của dự án riêng tư vào repo hay fixture.
+- Chỉ commit, push, mở pull request hoặc cài gói sau khi chủ dự án phê duyệt rõ ràng.
+
+## Điểm dừng hiện tại
+
+- Quyết định đã duyệt: spec, cả hai quyết định của chủ dự án và việc cài ba gói đã ghim bên ngoài repo.
+- Test phần 1: 34 test Go đạt trên macOS arm64 với Go 1.26.0 và Python 3.13. Bộ test có sẵn cho cùng kết quả như trước thay đổi: 382 đạt, 6 không đạt, 3 lỗi nạp file, 71 bỏ qua. Các lỗi sẵn có đến từ nền tảng, phiên bản Python hoặc thiếu cấu hình Roslyn.
+- Hai server riêng tư, tính cả file test: 12.185/12.190 và 2.300/2.300 lời gọi nội bộ khớp với mốc có gói bên thứ ba, không có đích khác nhau. Bốn trong năm lời gọi thiếu đi qua interface không tên, vốn không có khai báo để trỏ tới. Lời gọi thứ năm phụ thuộc vào một kiểu của bên thứ ba.
+- Các lần quét lặp lại cho kết quả giống hệt nhau. Đầu ra của fixture Markdown, JavaScript và TypeScript không đổi, trừ mã băm của công cụ.
+- Giới hạn đã biết: method khai báo ở file khác với kiểu của nó có tên kiểu trong tên đầy đủ, nhưng chưa có cạnh sở hữu. Phần 2 sẽ thêm quan hệ giữa các file.
+- Chưa chạy: Windows, Python 3.14, các phiên bản Go khác, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
+- Việc tiếp theo: chủ dự án xem diff của phần 1, sau đó làm phần 2.
