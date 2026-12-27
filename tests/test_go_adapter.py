@@ -221,6 +221,44 @@ class GoCallTest(unittest.TestCase):
         self.assertIn(("a/bad.go", "syntax_error"), diagnostics(graph))
         self.assertIn(("m/a.use", "a/a.go", "m/a.one"), calls(graph))
 
+    def test_file_without_a_package_name_does_not_stop_the_scan(self):
+        unfinished = {"empty": "", "comment": "// later\n", "name": "package\n", "keyword": "package func\n",
+                      "clause": "func lost() {}\n", "blank": "\n\n",
+                      "import": "package a\nimport `x\ny`\n",
+                      "long": f'package a\nimport "{"x" * 5000}"\n'}
+        graph = scan({"go.mod": "module m\n", "a/a.go": "package a\n\nfunc one() {}\n\nfunc use() { one() }\n",
+                      **{f"a/{name}.go": body for name, body in unfinished.items()}})
+        # The parser accepts any string as an import path, so those files have no syntax error.
+        self.assertEqual(diagnostics(graph), sorted((f"a/{name}.go", "syntax_error") for name in unfinished
+                                                    if name not in ("import", "long")))
+        self.assertEqual(calls(graph), [("m/a.use", "a/a.go", "m/a.one")])
+
+    def test_module_file_without_a_usable_path_does_not_stop_the_scan(self):
+        for line in ('module ""', 'module "a\\tb"', "module a\u200bb", "module " + "x" * 5000):
+            with self.subTest(line=line[:20]):
+                graph = scan({"go.mod": "module m\n", "a/a.go": "package a\n\nfunc one() {}\n\nfunc use() { one() }\n",
+                              "b/go.mod": line + "\n"})
+                self.assertEqual(diagnostics(graph), [("b/go.mod", "module_context_missing")])
+                self.assertEqual(calls(graph), [("m/a.use", "a/a.go", "m/a.one")])
+
+    def test_file_with_many_syntax_errors_keeps_its_valid_parts(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\nfunc one() {}\n" + "var = 1\n" * 20 + "func use() { one() }\n")})
+        self.assertEqual(diagnostics(graph), [("a/a.go", "syntax_error")])
+        self.assertEqual(calls(graph), [("m/a.use", "a/a.go", "m/a.one")])
+
+    def test_syntax_error_position_ignores_line_comments(self):
+        # The later error is reported in a file whose name sorts first, so order must not follow the comment either.
+        # The last file ends inside a function, which is the usual state of an unfinished edit.
+        body = "package a\n//line z.go:900\nfunc broken( {\n//line a.go:1\nvar = 1\n"
+        graph = scan({"go.mod": "module m\n", "a/a.go": "package a\n\nfunc one() {}\n\nfunc use() { one() }\n",
+                      "a/bad.go": body, "a/wide.go": "package a\n/*line z.go:900:77*/ func broken( {\n",
+                      "a/zero.go": "package a\n\nfunc open() {\n"})
+        found = {entry["path"]: (entry["reason"], entry["line"]) for entry in graph["diagnostics"]}
+        self.assertEqual(found, {"a/bad.go": ("syntax_error", 3), "a/wide.go": ("syntax_error", 2),
+                                 "a/zero.go": ("syntax_error", 4)})
+        self.assertIn(("m/a.use", "a/a.go", "m/a.one"), calls(graph))
+
     def test_import_alias_and_dot_import_resolve(self):
         graph = scan({"go.mod": "module m\n", "lib/lib.go": "package lib\n\nfunc Run() {}\n\nfunc Stop() {}\n",
                       "a/a.go": 'package a\n\nimport other "m/lib"\n\nfunc use() { other.Run() }\n',

@@ -65,6 +65,7 @@ Kết quả cho thấy bỏ gói bên thứ ba gần như không mất gì ở h
 - Không đi theo `go.work`, `vendor` và `replace`. Các lời gọi liên quan giữ trạng thái chưa phân giải.
 - Kiểm tra file `_test.go` cùng package của nó. Lời gọi trong test có thể trỏ tới code chính, nhưng code chính không bao giờ trỏ tới khai báo trong test.
 - Xét điều kiện build cho một nền tảng được nêu rõ: mặc định `linux/amd64`, tắt cgo, có tùy chọn cho nền tảng hoặc tag khác. File ngoài nền tảng đó vẫn có node file và nhận chẩn đoán `excluded_by_build_constraint`. Định danh của map ghi lại các thiết lập này.
+- File hỏng hoặc đang viết dở nhận `syntax_error` tại đúng vị trí thật và không làm dừng lần quét. Các phần hợp lệ của file được giữ lại. Khi không có tên package, file chỉ còn node file. Đường dẫn module hoặc import bị trống, có ký tự không in được hoặc dài hơn 1.024 byte thì bị bỏ qua. Định danh dài hơn 4.096 ký tự vẫn bị từ chối.
 
 ### Hiện thực interface
 
