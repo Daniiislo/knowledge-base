@@ -28,7 +28,8 @@ The page shows the map. It does not explain a rule and is not evidence of one.
 - Draw each named function, method and constructor, and any other declaration that starts or receives a call, such as a C# property or a callable variable. Name a member after its owner, for example `Order.Pay`.
 - Draw a call that starts outside every function under its file.
 - Draw `implements` between two methods when the map has it. Mark the methods of an interface.
-- Count the calls that the map could not resolve. Do not draw them.
+- Count the calls that the map could not resolve, and show the count on the function or file that makes them. Do not draw a line for them.
+- Show a function that calls itself as its own caller and callee.
 - Leave out files that match `--exclude`, for example `*_test.go`.
 
 A call inside an unnamed function, such as a click handler, belongs to the nearest named function around it. The map does not record that function, so the builder finds it by indentation. In a private TypeScript repository, 3,501 of 8,629 calls start in an unnamed function. The rule agreed with the syntax tree for 3,458 of them. The line of the call is always exact.

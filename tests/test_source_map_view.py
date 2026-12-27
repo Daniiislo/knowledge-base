@@ -174,6 +174,16 @@ class SourceMapViewTest(unittest.TestCase):
         self.assertEqual([row["name"] for row in data["functions"]], ["Order.cs", "Outer", "Before", "Use"])
         self.assertEqual(self.calls(data), [("Order.cs", "Use", 13, "Use"), ("Outer", "Use", 8, "Use")])
 
+    def test_every_unresolved_call_is_counted_on_the_page(self):
+        data = self.view(self.build({"src/start.ts": "external();\n[1].map(() => other());\nfunction empty() {}\n"}))
+        counts = {row["name"]: row["unresolved"] for row in data["functions"]}
+        self.assertGreater(counts["start.ts"], 0)
+        self.assertEqual((counts["empty"], sum(counts.values())), (0, self.result["unresolved_calls"]))
+
+    def test_function_that_calls_itself_keeps_that_call(self):
+        data = self.view(self.build({"src/again.ts": "function again(n: number) {\n  if (n) again(n - 1);\n}\n"}))
+        self.assertEqual(self.calls(data), [("again", "again", 2, "again")])
+
     def test_excluded_files_take_their_calls_with_them(self):
         graph = self.build({"src/cart.ts": CART, "src/price.ts": PRICE,
                             "src/cart.test.ts": 'import { price } from "./price";\nfunction check() { price(""); }\n'})
@@ -197,8 +207,12 @@ class SourceMapViewTest(unittest.TestCase):
         secret = self.work / "secret.ts"
         secret.write_text(PRICE, encoding="utf-8")
         original = graph.read_text(encoding="utf-8")
-        (self.root / "src/link.ts").symlink_to(secret)
-        for target in (str(secret), "../work/secret.ts", "src/link.ts"):
+        targets = [secret.as_posix(), "../work/secret.ts"]
+        # A Windows account may lack the privilege to create a link; the other refusals still apply.
+        with contextlib.suppress(OSError):
+            (self.root / "src/link.ts").symlink_to(secret)
+            targets.append("src/link.ts")
+        for target in targets:
             with self.subTest(target):
                 graph.write_text(original.replace("src/price.ts", target), encoding="utf-8")
                 self.assertEqual([entry["text"] for entry in self.view(graph)["files"]], [None])

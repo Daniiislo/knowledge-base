@@ -128,7 +128,8 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
             if limit == 0:
                 break
 
-    used = {shown[edge[end]] for edge in calls for end in ("source", "target")}
+    # A caller that has only unresolved calls is drawn too. Otherwise its count would be missing from the page.
+    used = {shown[edge[end]] for edge in calls for end in ("source", "target")} | {shown[name] for name in unresolved}
     drawn = [name for name in nodes if name in named or name in used]
     number_of = {name: number for number, name in enumerate(drawn)}
     paths = list(dict.fromkeys(nodes[name]["path"] for name in drawn))

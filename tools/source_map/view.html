@@ -182,8 +182,9 @@ for (const [source, target] of DATA.implements) {
 }
 for (const entry of FUNCTIONS) {
   entry.calls.sort((a, b) => a.line - b.line || a.column - b.column);
-  entry.targets = unique(entry.calls.map(call => call.target)).filter(number => FUNCTIONS[number] !== entry);
-  entry.sources = unique(entry.callers.map(call => call.source)).filter(number => FUNCTIONS[number] !== entry);
+  // A function that calls itself stays in both lists.
+  entry.targets = unique(entry.calls.map(call => call.target));
+  entry.sources = unique(entry.callers.map(call => call.source));
 }
 // A function that calls many others shows how a feature works. The most called ones are usually small helpers.
 const starting = FUNCTIONS.map((_, number) => number).sort((a, b) => FUNCTIONS[b].targets.length - FUNCTIONS[a].targets.length || a - b);
@@ -564,7 +565,9 @@ function buildNetwork() {
     const fromX = x(wire.source) + BOX.width, fromY = y.get(wire.source) + BOX.height / 2;
     const toX = x(wire.target), toY = y.get(wire.target) + BOX.height / 2;
     const bend = toX > fromX ? (toX - fromX) / 2 : 70;
-    const d = `M${fromX} ${fromY}C${fromX + bend} ${fromY} ${toX - bend} ${toY} ${toX} ${toY}`;
+    // A call to itself runs over the top of its own box, inside the gap to the box above.
+    const d = wire.source === wire.target ? `M${fromX} ${fromY}C${fromX + 40} ${fromY - 46} ${toX - 40} ${toY - 46} ${toX} ${toY}`
+      : `M${fromX} ${fromY}C${fromX + bend} ${fromY} ${toX - bend} ${toY} ${toX} ${toY}`;
     const call = FUNCTIONS[wire.source].calls.find(entry => entry.target === wire.target);
     wire.path = el("path", { class: "wire", d });
     wire.end = [toX, toY];
@@ -613,7 +616,7 @@ function paintNetwork() {
       fades && !near.has(number) && "dim"].filter(Boolean).join(" "));
   }
   note.textContent = network.cut ? say("network_cut", { count: network.boxes.size })
-    : network.boxes.size > 1 ? say("help_network", { count: network.boxes.size })
+    : network.wires.length > 0 ? say("help_network", { count: network.boxes.size })
       : state.direction === "out" ? say("alone_out") : say("alone_in");
 }
 

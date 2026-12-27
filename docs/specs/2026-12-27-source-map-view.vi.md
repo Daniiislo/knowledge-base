@@ -28,7 +28,8 @@ Trang chỉ hiển thị map. Nó không giải thích quy tắc và không ph�
 - Vẽ mỗi hàm, method và constructor có tên, cùng mọi khai báo khác có gọi hoặc được gọi, chẳng hạn property của C# hoặc biến gọi được. Thành viên được ghi kèm nơi sở hữu, ví dụ `Order.Pay`.
 - Lời gọi nằm ngoài mọi hàm được vẽ dưới tên file.
 - Vẽ `implements` giữa hai method khi map có quan hệ này. Đánh dấu method của interface.
-- Đếm số lời gọi mà map không phân giải được. Không vẽ chúng.
+- Đếm số lời gọi mà map không phân giải được, và hiện số đó ở hàm hoặc file tạo ra chúng. Không vẽ đường nối cho chúng.
+- Hàm tự gọi chính nó xuất hiện ở cả phần gọi tới và phần được gọi của nó.
 - Bỏ các file khớp với `--exclude`, ví dụ `*_test.go`.
 
 Lời gọi bên trong một hàm không tên, chẳng hạn hàm xử lý khi bấm nút, thuộc về hàm có tên gần nhất bao quanh nó. Map không ghi hàm bao quanh, nên phần tạo trang tìm nó theo thụt lề. Trong một repo TypeScript riêng tư, 3.501 trên 8.629 lời gọi bắt đầu từ hàm không tên. Quy tắc này khớp với cây cú pháp ở 3.458 lời gọi. Dòng của lời gọi thì luôn chính xác.
