@@ -1,0 +1,128 @@
+# Source map cho Go
+
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27, gồm cả hai quyết định. Phần 1 đã làm xong ở máy cục bộ; xem điểm dừng trong kế hoạch. [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-go-source-map.vi.md).
+
+Spec này theo [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md), [quyết định về adapter dùng compiler](../decisions/2026-12-18-source-map-compiler.vi.md) và [quyết định về bố cục](../decisions/2026-12-18-source-map-layout.vi.md).
+
+## Vấn đề và khả năng cho người dùng cuối
+
+Hiện một file `.go` chỉ thành một node file với lý do `unsupported_language`. Người xây kiến thức cho server Go phải tìm handler, service và phần hiện thực bằng tìm kiếm văn bản.
+
+**Khả năng cho người dùng cuối:** người bảo trì quét các thư mục Go đã duyệt, rồi lần theo một tính năng từ route HTTP tới handler, qua các service được gọi, và qua interface tới các kiểu hiện thực nó. Bước xây kiến thức dùng kết quả này để tìm code cần đọc. Map không giải thích quy tắc và không phải bằng chứng cho quy tắc.
+
+## Hợp đồng giữa các phần
+
+| | Hợp đồng |
+| --- | --- |
+| Đầu vào | Các file `.go` và `go.mod` đã duyệt và được Git theo dõi, do luồng batch hiện có đọc dưới dạng byte. Mã nguồn thư viện chuẩn lấy từ một bản cài Go tin cậy nằm ngoài repo được quét. |
+| Đầu ra | Các bản ghi node, cạnh, lời gọi và chẩn đoán hiện có, thêm loại khai báo `route` và quan hệ `implements`. |
+| Nơi sử dụng | `query`, `find`, `walk`, `record-map` và `prepare`, không đổi lệnh. |
+
+## Cách làm
+
+Một chương trình phụ nhỏ viết bằng Go sẽ phân tích các file đã duyệt và kiểm tra kiểu bằng `go/parser` và `go/types` của thư viện chuẩn. Nó không phụ thuộc gói bên thứ ba. Python khởi chạy nó như một batch adapter, giống cách làm với TypeScript compiler, và kiểm tra mọi dữ liệu trả về.
+
+Các gói bên thứ ba không được nạp. Chương trình phụ thay mỗi gói bằng một gói rỗng và đi tiếp qua các lỗi kiểu phát sinh.
+
+### Các phương án đã cân nhắc
+
+| Phương án | Kết quả |
+| --- | --- |
+| **`go/types`, không nạp gói bên thứ ba** | Khuyến nghị. Đích chính xác, không tải gì, không thêm gói. Cần một bản cài Go tin cậy. |
+| `go/types`, có nạp gói bên thứ ba | Tìm được cùng các lời gọi nội bộ trong phép đo dưới đây. Chậm hơn và phụ thuộc vào cache module khớp với dự án. |
+| Tree-sitter kèm quy tắc theo tên và receiver | Không cần cài Go. Thêm một gói grammar và phải viết lại các quy tắc kiểu mà thư viện Go đã có. |
+
+### Phép đo tính khả thi
+
+Ngày 2026-12-27, một chương trình thử dùng xong bỏ đã so hai phương án `go/types` trên hai server Goravel riêng tư. Phép đo không tính file test. Một lời gọi được coi là khớp khi vị trí và đích giống nhau ở cả hai lần chạy.
+
+| | Server A | Server B |
+| --- | ---: | ---: |
+| Số file Go, không tính test | 527 | 156 |
+| Lời gọi tới hàm trong repo, khi có gói bên thứ ba | 8.684 | 1.915 |
+| Số lời gọi đó tìm được khi không có gói bên thứ ba | 8.683 | 1.915 |
+| Đích khác nhau | 0 | 0 |
+| Thời gian khi không có / có gói bên thứ ba | 10,5 s / 50,7 s | 7,9 s / 42,9 s |
+| Đăng ký route dạng chuỗi có handler phân giải được | 322/323 | 91/92 |
+
+Kết quả cho thấy bỏ gói bên thứ ba gần như không mất gì ở hai dự án này. Nó chưa đo dự án khác, file test, prefix của route hay cạnh `implements`. Mốc so sánh là bộ kiểm tra kiểu tĩnh, không phải hành vi lúc chạy.
+
+## Hành vi
+
+### Khai báo và lời gọi
+
+- Ghi hàm, method, struct, interface, các kiểu có tên khác, type alias, field của struct, method của interface, biến và hằng ở cấp package, kèm nơi sở hữu.
+- Chỉ tạo cạnh `calls` khi bộ kiểm tra kiểu xác định được hàm hoặc method khai báo trong các file đã duyệt. Lời gọi qua interface trỏ tới method của interface.
+- Bỏ qua phép chuyển kiểu và hàm dựng sẵn, vì chúng không phải lời gọi tới mã nguồn.
+- Giữ mọi lời gọi còn lại ở trạng thái chưa phân giải với một lý do: `external_target`, `dynamic_call`, `missing_type_information` hoặc `outside_scope`.
+- Gán lời gọi trong hàm vô danh cho khai báo bao quanh. Lời gọi trong phần khởi tạo cấp package thuộc về biến, hoặc thuộc về file khi không có biến.
+- Ghi `imports` dưới dạng namespace, giống C#.
+
+### Module, test và điều kiện build
+
+- Mỗi `go.mod` đã duyệt mở một module riêng tại thư mục của nó. Hai module trong một repo có thể trùng đường dẫn module, và các package của chúng không được lẫn vào nhau.
+- Khi không có `go.mod` đã duyệt, chỉ phân giải lời gọi trong cùng một package và báo `module_context_missing`.
+- Không đi theo `go.work`, `vendor` và `replace`. Các lời gọi liên quan giữ trạng thái chưa phân giải.
+- Kiểm tra file `_test.go` cùng package của nó. Lời gọi trong test có thể trỏ tới code chính, nhưng code chính không bao giờ trỏ tới khai báo trong test.
+- Xét điều kiện build cho một nền tảng được nêu rõ: mặc định `linux/amd64`, tắt cgo, có tùy chọn cho nền tảng hoặc tag khác. File ngoài nền tảng đó vẫn có node file và nhận chẩn đoán `excluded_by_build_constraint`. Định danh của map ghi lại các thiết lập này.
+
+### Hiện thực interface
+
+- Tạo `implements` từ kiểu tới interface, và từ method của kiểu tới method của interface, khi `types.Implements` xác nhận. Cả hai phải được khai báo trong các file đã duyệt.
+- Bỏ qua interface rỗng và interface chỉ dùng làm ràng buộc kiểu. Nếu kiểu hoặc interface nhúng một thành phần chưa được nạp, không tạo cạnh và báo lại.
+- Cạnh `implements` nghĩa là kiểu đó dùng được ở vị trí này. Nó không cho biết kiểu nào thực sự chạy.
+
+### Route của Goravel
+
+- Nhận ra lời gọi route qua đường dẫn import `github.com/goravel/framework/contracts/route` và lời gọi `facades.Route()`, không bao giờ chỉ dựa vào tên method.
+- Tạo khai báo `route` đặt tên bằng method và đường dẫn đầy đủ, ví dụ `POST /v1/orders/{id}/pay`. Lời gọi của nó có loại `route_handler` và trỏ tới handler.
+- Ghép prefix qua `Prefix`, `Middleware`, `Group` và các hàm nhận router làm tham số. Một hàm được gọi với hai prefix tạo ra hai route.
+- Chấp nhận chuỗi viết sẵn và hằng. Khi method, đường dẫn hoặc handler được tính lúc chạy, không tạo route và báo `dynamic_route`.
+- Middleware được ghi dưới dạng lời gọi, không phải quy tắc phân quyền.
+
+## Giới hạn an toàn
+
+- Không bao giờ chạy, build, restore, test hay sinh code cho dự án được quét, và không chạy chỉ thị toolchain của nó.
+- Khởi chạy chương trình phụ từ đường dẫn tuyệt đối tin cậy với môi trường đã cắt gọn, không có thiết lập mạng và không kế thừa thiết lập Go. Chương trình phụ đọc mã nguồn từ đầu vào và chỉ mở file trong bản cài Go tin cậy.
+- Từ chối chương trình phụ hoặc bản cài Go nằm trong repo được quét.
+- Áp dụng giới hạn kích thước file và batch hiện có, giới hạn thời gian và kiểm tra chặt đầu ra. Nếu chương trình phụ lỗi, không ghi graph.
+- Khi không dùng adapter Go, file `.go` giữ kết quả `unsupported_language` như hiện nay, để các lần quét nhiều ngôn ngữ đang chạy không bị lỗi.
+- Cùng đầu vào, thiết lập và phiên bản Go thì tạo ra cùng một chuỗi byte.
+
+## Đối chiếu Graphify
+
+Đã đọc mã nguồn Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`: `graphify/extractors/go.py`, `graphify/go_dispatch.py` và các hàm cho Go trong `graphify/extractors/resolution.py`. Đây là đọc mã nguồn, không phải so sánh khi chạy.
+
+| Chủ đề | Graphify | Thiết kế này |
+| --- | --- | --- |
+| Tách trích xuất và lắp ráp | Có | Giống |
+| Đích của lời gọi | Tree-sitter kèm quy tắc cho receiver, field và import | Bộ kiểm tra kiểu của Go |
+| Hiện thực interface | So tên method; độ tin cậy giảm khi có nhiều ứng viên | So đầy đủ chữ ký; không tạo cạnh khi thiếu kiểu |
+| Method truyền làm tham số | Ghi là lời gọi gián tiếp | Chỉ xử lý handler của route trong bản này |
+| Route của Goravel | Không thấy trong các file đã đọc | Khai báo route với đường dẫn đầy đủ |
+
+## Tiêu chí chấp nhận
+
+1. Fixture giả bao phủ mọi quy tắc ở trên, gồm cả ca phủ định: method trùng tên, tên bị che, hai module trùng đường dẫn, thiếu `go.mod`, khai báo chỉ có trong test, nền tảng bị loại và route động.
+2. Không fixture nào tạo ra đích sai. Kết quả chưa phân giải kèm đúng lý do được chấp nhận ở những chỗ spec cho phép.
+3. Trên hai server riêng tư, có mặt ít nhất 99% lời gọi nội bộ tìm được khi có gói bên thứ ba, và không có đích khác nhau. Lần này tính cả file test.
+4. Trên mỗi server riêng tư, 20 route chọn trước khi chạy khớp với mã nguồn về method, đường dẫn đầy đủ và handler.
+5. Đầu ra graph hiện có của các ngôn ngữ khác giữ nguyên từng byte, trừ mã băm của công cụ.
+6. Hai lần chạy trên đầu vào không đổi tạo ra cùng một chuỗi byte.
+7. Cùng một fixture giả được chạy qua Graphify, và cả hai đầu ra được đối chiếu với mã nguồn.
+
+Chỉ được công bố ở đây các số liệu đã làm sạch từ dự án riêng tư.
+
+## Những gì phần việc này không chứng minh
+
+- Cạnh nối UI với server, hoặc giữa hai server, qua HTTP.
+- Một map gộp Go với một compiler thứ hai được chọn rõ, chẳng hạn compiler mà TSX bắt buộc phải có. Lệnh hiện chỉ nhận một adapter chọn rõ.
+- Quét nhiều repo trong một lần.
+- Các web framework Go khác.
+- Đóng gói trong plugin đã cài và luồng `setup`, vốn chỉ hỗ trợ Windows x64.
+- Lợi ích đo được cho việc xây kiến thức. Điều đó cần so sánh có và không có map trên cùng một tính năng.
+
+## Các quyết định cần chủ dự án chốt
+
+1. Dùng bộ kiểm tra kiểu trong thư viện chuẩn của Go và yêu cầu một bản cài Go tin cậy.
+2. Cho phép thêm một bản ghi trung lập về ngôn ngữ cho các cạnh `implements` giữa hai file, trong model và phần lắp ráp dùng chung. Quyết định về bố cục nói adapter mới không sửa phần lắp ráp, nên đây là một ngoại lệ cần nêu rõ.

@@ -43,6 +43,28 @@ Intake never copies, moves, or changes an original. It refuses to write a catalo
 
 Reuse the source ID when a file changes. New content needs a new `--version`. A different location needs `--moved`. To remove a source, delete its entry in a copy of the catalog; there is no command for this. Change an approved build context the same way.
 
+## PDF files
+
+`convert-pdf` turns one tagged PDF, such as an export from Word, into a new Markdown file. It needs `pdfinfo` and `pdftotext` from a Poppler installation that the maintainer already trusts. The PDF is only read.
+
+```text
+kb convert-pdf --input "C:/work/incoming/rules.pdf" --poppler "C:/tools/poppler/bin" \
+  --output "C:/work/approved-documents/rules.md"
+```
+
+Each table row becomes one paragraph, such as `Code: NB-01 | Rule: Only the owner can archive.`, so a claim can cite one requirement. Read the report before registering the file:
+
+| Field | What to do |
+| --- | --- |
+| `source_sha256` | Put its first 12 characters in `--version`, for example `0.1 pdf 4f2a9c1d7e30`, to link the Markdown to the PDF. |
+| `figures` | The text inside these images is not in the file. Check them by eye, and record a gap when one matters. |
+| `filled_cells` | A merged cell was repeated and marked `[row above]`. Check that the value applies to the row. |
+| `joined_rows` | A row split by a page break was joined. Compare it with the PDF. |
+| `empty_tables` | The original table has headers but no content. |
+| `missing_words` | Up to 20 words that the PDF shows but the result lacks. Page headers and numbers are expected here. |
+
+Colors and highlighting are lost and not reported. A scanned or untagged PDF is refused: ask for a new export with structure tags, or for a Markdown version. When the PDF changes, convert it to a new file, replace the registered Markdown with it, and register the source again under the same ID.
+
 ## Versions that a snapshot records
 
 Every snapshot manifest names the code revision, changed working-tree files, source map, compiler context, approved build context, tool versions, and the version and hash of each cited source. Two commands supply what registration cannot know:
