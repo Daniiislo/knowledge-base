@@ -16,6 +16,7 @@ from tools.knowledge_base.contracts import (
 from tools.knowledge_base.intake.catalog import load_catalog, private_output
 from tools.knowledge_base.intake.ingest import ingest_document, register_source, start_catalog
 from tools.knowledge_base.intake.maps import record_map
+from tools.knowledge_base.intake.pdf import convert_pdf
 from tools.knowledge_base.maintain import freshness
 from tools.knowledge_base.maintain.freshness import (
     apply_proposal, detect_changes, make_proposal, require_base, update_status, verify_current,
@@ -108,6 +109,10 @@ def _start_catalog(args) -> tuple[int, dict]:
     _write_new(private_output(args.output, catalog), catalog)
     return 0, {"status": "started", "roots": sorted(catalog["roots"]),
                "context": "recorded" if catalog["context"] is not None else "unknown"}
+
+
+def _convert_pdf(args) -> tuple[int, dict]:
+    return 0, {"status": "converted", **convert_pdf(args.input, args.poppler, args.output)}
 
 
 def _register_source(args) -> tuple[int, dict]:
@@ -295,6 +300,14 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--tool-identity", default="kb preview")
     start.add_argument("--output", type=Path, required=True)
     start.set_defaults(run=_start_catalog)
+
+    convert = commands.add_parser("convert-pdf", help="turn one approved tagged PDF into Markdown that can be registered")
+    convert.add_argument("--input", type=Path, required=True, help="absolute path of the PDF; it is only read")
+    convert.add_argument("--poppler", type=Path, required=True,
+                         help="absolute folder of a trusted Poppler installation with pdfinfo and pdftotext")
+    convert.add_argument("--output", type=Path, required=True,
+                         help="new .md file inside the approved document root; never overwritten")
+    convert.set_defaults(run=_convert_pdf)
 
     register = commands.add_parser("register-source", help="record one approved file and its version")
     register.add_argument("--catalog", type=Path, required=True)
