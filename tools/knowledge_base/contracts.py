@@ -10,7 +10,9 @@ import re
 SCHEMA = 1
 # Version 2 records the approved context, the source map, and full input provenance. The package was never
 # released, so version 1 files of these kinds are refused rather than migrated.
-CATALOG_SCHEMA = SNAPSHOT_SCHEMA = CHANGES_SCHEMA = PROPOSAL_SCHEMA = 2
+CATALOG_SCHEMA = SNAPSHOT_SCHEMA = PROPOSAL_SCHEMA = 2
+# Version 3 compares documents by block. A change record is always recomputed, so older ones are refused.
+CHANGES_SCHEMA = 3
 UNKNOWN, NOT_APPLICABLE = "unknown", "not_applicable"
 MAX_JSON_BYTES = 16 * 1024 * 1024
 SOURCE_KINDS = frozenset({"code", "test", "configuration", "document"})
@@ -37,6 +39,7 @@ _DIGEST = re.compile(r"[0-9a-f]{64}", re.ASCII)
 _REVISION = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}", re.ASCII)
 _PUBLIC_EVIDENCE = re.compile(r"e[0-9]{2,6}", re.ASCII)
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", re.ASCII)
+_BLOCK = re.compile(r"H\d{1,5}P\d{1,5}", re.ASCII)
 _LOCATOR = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,63})#(?:L([1-9]\d{0,6})-L([1-9]\d{0,6})|H(\d{1,5})P(\d{1,5}))",
                       re.ASCII)
 
@@ -535,10 +538,25 @@ def _status(document: dict) -> dict:
     return document
 
 
+def _document_blocks(value: object) -> None:
+    """Check the ordered block identities of each document."""
+    if not isinstance(value, dict):
+        raise ValueError("Invalid document blocks")
+    for name, entries in value.items():
+        identifier(name, "source ID")
+        for entry in items(entries, "document blocks"):
+            if (not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], str)
+                    or not _BLOCK.fullmatch(entry[0])):
+                raise ValueError("Invalid document block")
+            digest(entry[1], "block digest")
+        if len({label for label, _ in entries}) != len(entries):
+            raise ValueError("Duplicate document block")
+
+
 def _dependencies(document: dict) -> dict:
     """Map each claim to the source IDs whose change makes it stale."""
     fields(document, {"schema", "capability_id", "source_manifest_digest", "draft_digest", "claims",
-                      "claim_digests"}, "dependencies")
+                      "claim_digests"}, "dependencies", {"locators", "blocks"})
     require_schema(document)
     identifier(document["capability_id"], "capability ID")
     digest(document["source_manifest_digest"], "source manifest digest")
@@ -552,6 +570,17 @@ def _dependencies(document: dict) -> dict:
     _claim_digests(document["claim_digests"])
     if document["claim_digests"].keys() != document["claims"].keys():
         raise ValueError("Every claim needs one digest and its source dependencies")
+    # A record from before block comparison has neither field and keeps the whole-document rule.
+    if ("locators" in document) != ("blocks" in document):
+        raise ValueError("Block identities and claim locators belong together")
+    if "blocks" in document:
+        _document_blocks(document["blocks"])
+        if not isinstance(document["locators"], dict) or document["locators"].keys() != document["claims"].keys():
+            raise ValueError("Every claim needs its evidence locators")
+        for name, references in document["locators"].items():
+            if {parse_locator(entry)[0] for entry in items(references, "evidence locators")} != set(
+                    document["claims"][name]):
+                raise ValueError("Claim dependencies and locators must name the same sources")
     return document
 
 
@@ -572,10 +601,13 @@ def _changes(document: dict) -> dict:
     fields(document, {"schema", "status", "synthesis_required", "capability_id", "previous_manifest_digest",
                       "current_manifest_digest", "draft_digest", "context_changed", "changed", "removed", "renamed",
                       "added", "reclassified", "possible_renames", "affected_claim_ids", "affected_pages",
-                      "claim_digests", "inputs"}, "changes")
+                      "document_blocks", "relocated", "nearby_claim_ids", "claim_digests", "inputs"}, "changes")
     require_schema(document, CHANGES_SCHEMA)
     # The compared records travel with the result, so a later step can repeat the comparison.
-    inputs = fields(document["inputs"], {"previous", "current", "dependencies"}, "change inputs")
+    inputs = fields(document["inputs"], {"previous", "current", "dependencies", "current_blocks", "recheck"},
+                    "change inputs")
+    _document_blocks(inputs["current_blocks"])
+    identifiers(inputs["recheck"], "recheck")
     _catalog(inputs["previous"])
     _catalog(inputs["current"])
     _dependencies(inputs["dependencies"])
@@ -583,10 +615,20 @@ def _changes(document: dict) -> dict:
     identifier(document["capability_id"], "capability ID")
     for label in ("previous_manifest_digest", "current_manifest_digest", "draft_digest"):
         digest(document[label], label)
-    for label in ("changed", "removed", "renamed", "added", "reclassified", "affected_claim_ids", "affected_pages"):
+    for label in ("changed", "removed", "renamed", "added", "reclassified", "affected_claim_ids", "affected_pages",
+                  "nearby_claim_ids"):
         identifiers(document[label], label)
     if document["synthesis_required"] is not bool(document["affected_claim_ids"]):
         raise ValueError("The synthesis marker does not match the affected claims")
+    if not isinstance(document["relocated"], dict) or not isinstance(document["document_blocks"], dict):
+        raise ValueError("Invalid document comparison")
+    for pair in document["relocated"].items():
+        if parse_locator(pair[0])[0] != parse_locator(pair[1])[0]:
+            raise ValueError("A citation can move only inside its document")
+    for name, entry in document["document_blocks"].items():
+        fields(entry, {"added", "removed"}, "document comparison")
+        if any(parse_locator(reference)[0] != name for side in entry.values() for reference in items(side, "blocks")):
+            raise ValueError("A changed block belongs to another document")
     _claim_digests(document["claim_digests"])
     return document
 

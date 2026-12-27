@@ -11,7 +11,8 @@ from .workflow import _trusted_git
 
 
 # These commands never inspect a repository, so a reader does not need Git.
-_WITHOUT_GIT = frozenset({"activate", "convert-pdf", "inspect", "propose-update", "start-catalog", "unpack-builder"})
+_WITHOUT_GIT = frozenset({"activate", "carry-draft", "convert-pdf", "inspect", "propose-update", "start-catalog",
+                          "unpack-builder"})
 
 
 def _engine(plugin: Path) -> Path:
