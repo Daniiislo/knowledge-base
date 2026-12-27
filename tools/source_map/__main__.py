@@ -8,6 +8,7 @@ from subprocess import CalledProcessError
 from tools.source_map.adapters.catalog import PROFILES, load_batch_profiles
 from tools.source_map.navigation import find_nodes, walk
 from tools.source_map.pipeline.build import build_graph
+from tools.source_map.view import LABELS, create_view
 
 
 def _json(value: dict) -> str:
@@ -87,6 +88,14 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
     follow.add_argument("--max-nodes", type=int, default=100)
     follow.add_argument("--max-edges", type=int, default=200)
 
+    view = commands.add_parser("view", help="write one private page that draws the graph and shows each call in its source")
+    view.add_argument("--graph", type=Path, required=True)
+    view.add_argument("--repo", type=Path, required=True, help="repository that the graph describes")
+    view.add_argument("--output", type=Path, required=True, help="new HTML file; it contains private source text")
+    view.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
+                      help="leave out matching paths, for example *_test.go; repeat as needed")
+    view.add_argument("--language", choices=sorted(LABELS), default="en", help="language of the page labels")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
@@ -105,6 +114,8 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
             elif args.command == "walk":
                 result = walk(graph, args.seed, args.direction, args.relation, args.depth,
                               args.max_nodes, args.max_edges)
+            elif args.command == "view":
+                result = create_view(graph, args.repo, args.output, exclude=args.exclude, language=args.language)
             else:
                 result = _query(graph, args.symbol, args.direction, args.relation)
             print(_json(result), end="")

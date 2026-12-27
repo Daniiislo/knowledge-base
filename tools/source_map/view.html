@@ -1,0 +1,930 @@
+<!doctype html>
+<html lang="{{language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Source map</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: #f5f6f8; --panel: #fff; --ink: #1c2230; --soft: #5b6476; --line: #d5dae3;
+  --out: #5b54c9; --in: #b8430f; --behind: #0f7a5c; --mark: #eceafb; --hit: #fff0c2;
+  --comment: #6a7282; --string: #0f6b4f; --keyword: #a03468;
+  --group-0: #257de0; --group-1: #f47230; --group-2: #00b894; --group-3: #f2a600; --group-4: #ee7fac; --group-5: #8a93a3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #14171d; --panel: #1d2129; --ink: #e8ebf1; --soft: #a2abbb; --line: #363d4a;
+    --out: #a49ef5; --in: #ff9d68; --behind: #5fd0a9; --mark: #2a2850; --hit: #4a3d12;
+    --comment: #98a1b2; --string: #8fd6b4; --keyword: #f0a3c4;
+    --group-0: #338ced; --group-1: #e76624; --group-2: #00a888; --group-3: #d28e05; --group-4: #e24d8b; --group-5: #8a93a3;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+button, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+button { padding: 6px 10px; cursor: pointer; text-align: left; min-width: 0; }
+button:hover { border-color: var(--out); }
+:focus-visible { outline: 2px solid var(--out); outline-offset: 1px; }
+
+header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 16px 0; }
+.choice { display: flex; align-items: center; }
+.choice span { margin-right: 6px; color: var(--soft); }
+.choice button { border-radius: 0; margin-left: -1px; }
+.choice button:first-of-type { border-radius: 8px 0 0 8px; }
+.choice button:last-of-type { border-radius: 0 8px 8px 0; }
+[aria-pressed="true"] { background: var(--mark); border-color: var(--out); font-weight: 600; position: relative; z-index: 1; }
+.find { position: relative; flex: 1 1 220px; max-width: 420px; }
+.find input { width: 100%; padding: 7px 10px; }
+.found { position: absolute; z-index: 5; inset: 100% 0 auto; margin: 4px 0 0; padding: 6px; max-height: 340px; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.found button { border: 0; width: 100%; }
+.found p { margin: 2px 6px; color: var(--soft); }
+.note { margin: 0; padding: 6px 16px 8px; color: var(--soft); }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); border-top: 1px solid var(--line); }
+main.wide { grid-template-columns: minmax(0, 1fr); }
+main.wide aside { display: none; }
+.stage { position: relative; overflow: hidden; min-height: 0; }
+.stage > canvas, .stage > svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.stage > canvas.over { cursor: pointer; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.legend { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.legend button { display: flex; gap: 7px; align-items: center; padding: 3px 9px; font-size: 12.5px; }
+.legend i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.legend small { color: var(--soft); }
+.tip { position: absolute; z-index: 4; pointer-events: none; max-width: 300px; padding: 6px 10px; font-size: 13px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+
+.box { cursor: pointer; }
+.box rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+.box text { fill: var(--ink); font-size: 12.5px; font-weight: 600; }
+.box .place { fill: var(--soft); font-size: 11.5px; font-weight: 400; }
+.box.interface rect { stroke: var(--behind); stroke-dasharray: 5 4; }
+.box.root rect { fill: var(--mark); stroke: var(--out); }
+.box.on rect { stroke: var(--out); stroke-width: 2.6; stroke-dasharray: none; }
+.box:focus { outline: none; }
+.box:focus-visible rect { stroke: var(--out); stroke-width: 3; }
+.box.dim { opacity: .38; }
+.more { cursor: pointer; }
+.more circle { fill: var(--panel); stroke: var(--out); }
+.more text { fill: var(--out); font-size: 11px; font-weight: 600; text-anchor: middle; }
+.wire { fill: none; stroke: var(--out); stroke-width: 1.4; opacity: .45; }
+.wire.behind { stroke: var(--behind); stroke-dasharray: 5 4; }
+.wire.on { opacity: 1; stroke-width: 2.6; }
+.wire.dim { opacity: .12; }
+.reach { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.at { fill: var(--out); stroke: var(--ground); stroke-width: 5px; stroke-linejoin: round; paint-order: stroke;
+  font-size: 11.5px; text-anchor: end; pointer-events: none; }
+
+.list { height: 100%; overflow: auto; padding: 14px 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px;
+  align-items: start; align-content: start; }
+.list section { display: grid; gap: 8px; }
+h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--soft); }
+.name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.where { display: block; font-size: 12.5px; color: var(--soft); overflow-wrap: anywhere; }
+.card { width: 100%; }
+.card.interface { border-style: dashed; border-color: var(--behind); }
+.jump { justify-self: start; border: 0; background: none; color: var(--out); padding: 2px 10px; text-decoration: underline; text-underline-offset: 3px; }
+.here { border: 2px solid var(--out); border-radius: 10px; padding: 12px; background: var(--panel); }
+.nested { border-left: 2px dashed var(--behind); margin-left: 10px; padding-left: 10px; display: grid; gap: 6px; }
+.nested > span { font-size: 12.5px; color: var(--behind); }
+.quiet { margin: 0; color: var(--soft); }
+
+aside { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+.about { display: grid; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.about .name { font-size: 15px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.row.links { font-size: 13px; color: var(--behind); }
+.row.links button { padding: 2px 8px; border-color: var(--behind); }
+.source { flex: 1; overflow: auto; padding: 8px 0 24px; tab-size: 4; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.source div { display: flex; min-width: max-content; padding-right: 16px; }
+.source b { position: sticky; left: 0; flex: none; width: 56px; padding-right: 12px; text-align: right; font-weight: 400;
+  color: var(--comment); background: var(--panel); user-select: none; }
+.source code { white-space: pre; font: inherit; }
+.source .start, .source .start b { background: var(--mark); }
+.source .hit, .source .hit b { background: var(--hit); }
+.source a { color: var(--out); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.source p { font-family: system-ui, sans-serif; font-size: 14px; padding: 8px 14px; }
+.comment { color: var(--comment); } .string { color: var(--string); } .keyword { color: var(--keyword); }
+
+@media (max-width: 1040px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  main.wide { grid-template-rows: minmax(0, 1fr); }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 760px) {
+  header { padding: 8px 10px 0; gap: 6px 8px; }
+  .choice span, .legend small, main:not(.wide) .legend { display: none; }
+  .choice button { padding: 5px 9px; font-size: 13px; }
+  .note { padding: 5px 10px 6px; font-size: 12.5px; }
+  .legend { flex-flow: row wrap; inset: 8px 8px auto; }
+  .legend button { padding: 2px 7px; font-size: 11.5px; }
+  .about { padding: 8px 10px; }
+  .list { grid-template-columns: minmax(0, 1fr); }
+  .list .now { order: -1; }
+}
+@media (max-height: 520px) {
+  body { height: auto; }
+  main { grid-template-rows: none; }
+  .stage, aside { height: 420px; }
+}
+</style>
+</head>
+<body>
+<script type="application/json" id="data">{{data}}</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const FUNCTIONS = DATA.functions;
+const FILES = DATA.files;
+const say = (key, values = {}) => DATA.labels[key].replace(/\{(\w+)\}/g, (_, name) =>
+  typeof values[name] === "number" ? values[name].toLocaleString(document.documentElement.lang) : values[name]);
+
+// Children are appended as text or nodes. Source text can therefore never become markup.
+const SHAPES = new Set(["svg", "g", "path", "rect", "circle", "text", "title"]);
+const el = (tag, attributes = {}, ...children) => {
+  const node = SHAPES.has(tag) ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name === "onclick") {
+      node.addEventListener("click", value);
+      // A drawn button must react to the keyboard like a real one.
+      if (tag !== "button") node.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); value(event); }
+      });
+    } else if (value !== false && value !== undefined) node.setAttribute(name, value);
+  }
+  node.append(...children.flat().filter(child => child !== undefined && child !== false && child !== ""));
+  return node;
+};
+const unique = values => [...new Set(values)];
+
+// Connect the records once, so every view reads the same relations.
+for (const entry of FUNCTIONS) {
+  Object.assign(entry, { calls: [], callers: [], behind: [], interfaces: [] });
+  const path = FILES[entry.file].path;
+  entry.folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : say("folder_root");
+  entry.place = `${path}, ${say("line", { line: String(entry.line) })}`;
+}
+for (const file of FILES) file.calls = [];
+for (const [source, target, line, column, length] of DATA.calls) {
+  const call = { source, target, line, column, length };
+  FUNCTIONS[source].calls.push(call);
+  FUNCTIONS[target].callers.push(call);
+  FILES[FUNCTIONS[source].file].calls.push(call);
+}
+for (const [source, target] of DATA.implements) {
+  FUNCTIONS[source].interfaces.push(target);
+  FUNCTIONS[target].behind.push(source);
+}
+for (const entry of FUNCTIONS) {
+  entry.calls.sort((a, b) => a.line - b.line || a.column - b.column);
+  // A function that calls itself stays in both lists.
+  entry.targets = unique(entry.calls.map(call => call.target));
+  entry.sources = unique(entry.callers.map(call => call.source));
+}
+// A function that calls many others shows how a feature works. The most called ones are usually small helpers.
+const starting = FUNCTIONS.map((_, number) => number).sort((a, b) => FUNCTIONS[b].targets.length - FUNCTIONS[a].targets.length || a - b);
+
+// Use the first folder level that does not put most functions into one group. Small groups share the last color.
+const groups = [];
+for (let depth = 1, best = Infinity; depth <= 6; depth++) {
+  const sizes = new Map();
+  for (const entry of FUNCTIONS) {
+    const name = entry.folder.split("/").slice(0, depth).join("/");
+    sizes.set(name, (sizes.get(name) ?? 0) + 1);
+  }
+  const largest = Math.max(...sizes.values());
+  if (largest >= best) continue;
+  best = largest;
+  const ordered = [...sizes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  const named = ordered.length > 6 ? ordered.slice(0, 5) : ordered;
+  groups.splice(0, groups.length, ...named.map(([name, count]) => ({ name, count, depth })));
+  if (ordered.length > 6) {
+    groups.push({ name: say("group_other"), count: ordered.slice(5).reduce((sum, [, count]) => sum + count, 0), other: true });
+  }
+  if (largest <= FUNCTIONS.length * .6) break;
+}
+for (const entry of FUNCTIONS) {
+  const own = groups.findIndex(group => entry.folder.split("/").slice(0, group.depth).join("/") === group.name && !group.other);
+  entry.group = own < 0 ? groups.length - 1 : own;
+}
+
+// The address holds the whole state, so the back button works and a place can be reopened later.
+const state = {};
+const go = changes => {
+  const next = { ...state, target: null, ...changes };
+  const address = "#/" + [next.view, next.root, next.direction, next.depth, next.selected ?? "", next.target ?? ""].join("/");
+  if (address === location.hash) return;
+  const step = (history.state?.step ?? 0) + 1;
+  location.hash = address;
+  // Remember that this page has an earlier entry. Otherwise the Back button could leave the page.
+  history.replaceState({ step }, "");
+};
+const select = number => go(state.view === "list" ? { root: number, selected: number } : { selected: number });
+
+const found = el("div", { class: "found", hidden: "" });
+const search = el("input", { type: "search", autocomplete: "off", placeholder: say("search"), "aria-label": say("search") });
+const views = el("div", { class: "choice" }, [["all", say("view_all")], ["network", say("view_network")], ["list", say("view_list")]]
+  .map(([view, label]) => el("button", { "data-value": view, onclick: () => {
+    const root = state.selected ?? state.root;
+    go({ view, root, selected: view === "all" ? null : root });
+  } }, label)));
+const directions = el("div", { class: "choice" }, [["out", say("direction_out")], ["in", say("direction_in")]]
+  .map(([direction, label]) => el("button", { "data-value": direction, onclick: () => go({ direction, selected: state.root }) }, label)));
+const depths = el("div", { class: "choice" }, el("span", {}, say("depth")), [1, 2, 3]
+  .map(depth => el("button", { "data-value": depth, onclick: () => go({ depth, selected: state.root }) }, String(depth))));
+const note = el("p", { class: "note", "aria-live": "polite" });
+const canvas = el("canvas", { role: "img", "aria-label": say("canvas", { functions: FUNCTIONS.length }) });
+const drawing = el("svg", { "aria-label": say("view_network") });
+const world = el("g");
+const list = el("div", { class: "list" });
+const tip = el("div", { class: "tip", hidden: "" });
+const legend = el("div", { class: "legend" });
+const zoomButtons = el("div", { class: "zoom" },
+  el("button", { "aria-label": say("zoom_out"), onclick: () => zoomBy(1 / 1.35) }, "−"),
+  el("button", { "aria-label": say("zoom_in"), onclick: () => zoomBy(1.35) }, "+"),
+  el("button", { onclick: () => fit(state.view === "all" ? picture.bounds : network.bounds) }, say("fit")));
+const stage = el("div", { class: "stage" }, canvas, drawing, list, legend, tip, zoomButtons);
+const about = el("div", { class: "about" });
+const source = el("div", { class: "source", tabindex: 0 });
+const panel = el("main", {}, stage, el("aside", { "aria-label": say("code") }, about, source));
+drawing.append(world);
+document.title = say("title");
+document.body.append(el("header", {}, el("div", { class: "find" }, search, found), views, directions, depths), note, panel);
+
+// The whole map and the network share one way to move: a camera with a position and a scale.
+const cameras = { all: { x: 0, y: 0, scale: 0 }, network: { x: 0, y: 0, scale: 0 } };
+let waiting = false;
+const move = () => {
+  if (state.view === "network") {
+    const { x, y, scale } = cameras.network;
+    world.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
+  } else if (!waiting) {
+    waiting = true;
+    requestAnimationFrame(drawMap);
+  }
+};
+const zoomBy = (factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) => {
+  const camera = cameras[state.view];
+  const scale = Math.max(.05, Math.min(9, camera.scale * factor));
+  camera.x = x - (x - camera.x) * scale / camera.scale;
+  camera.y = y - (y - camera.y) * scale / camera.scale;
+  camera.scale = scale;
+  tip.hidden = true;
+  move();
+};
+const fit = ([left, top, right, bottom], most = 5) => {
+  const width = stage.clientWidth, height = stage.clientHeight;
+  // On a narrow screen the legend covers the top of the whole map.
+  const above = state.view === "all" && state.selected === null && width < 760 ? 64 : 12;
+  const scale = Math.min((width - 24) / (right - left), (height - above - 12) / (bottom - top), most);
+  Object.assign(cameras[state.view], { scale, x: width / 2 - (left + right) / 2 * scale,
+    y: above + (height - above - 12) / 2 - (top + bottom) / 2 * scale });
+  move();
+};
+let held = null, dragged = false;
+stage.addEventListener("pointerdown", event => {
+  dragged = false;
+  if (state.view !== "list" && event.target.closest("canvas, svg")) held = [event.clientX, event.clientY, cameras[state.view].x, cameras[state.view].y];
+});
+addEventListener("pointermove", event => {
+  if (!held) return;
+  const x = event.clientX - held[0], y = event.clientY - held[1];
+  // A small shake during a click is not a drag.
+  if (Math.abs(x) + Math.abs(y) > 5) dragged = true;
+  if (!dragged) return;
+  Object.assign(cameras[state.view], { x: held[2] + x, y: held[3] + y });
+  tip.hidden = true;
+  move();
+});
+for (const name of ["pointerup", "pointercancel"]) addEventListener(name, () => { held = null; });
+stage.addEventListener("wheel", event => {
+  if (state.view === "list") return;
+  event.preventDefault();
+  const box = stage.getBoundingClientRect();
+  zoomBy(Math.exp(-event.deltaY * .0017), event.clientX - box.left, event.clientY - box.top);
+}, { passive: false });
+
+// Whole map. The picture is made once: dots inside a file, files inside a folder, and folders near those they call.
+const DOT = 3.7;
+let picture = null, hovered = null, onlyGroup = null, paper = {};
+const readColors = () => {
+  const style = getComputedStyle(document.documentElement);
+  for (const name of ["ground", "panel", "ink", "soft", "line", "out", "in", "behind", ...groups.map((_, number) => "group-" + number)]) {
+    paper[name] = style.getPropertyValue("--" + name).trim();
+  }
+  paper.groups = groups.map((group, number) => paper[group.other ? "soft" : "group-" + number]);
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); move(); });
+
+function drawMap() {
+  waiting = false;
+  if (state.view !== "all") return;
+  const pen = canvas.getContext("2d"), density = devicePixelRatio || 1;
+  const width = canvas.clientWidth, height = canvas.clientHeight, { x: left, y: top, scale } = cameras.all;
+  if (canvas.width !== Math.round(width * density) || canvas.height !== Math.round(height * density)) {
+    canvas.width = Math.round(width * density);
+    canvas.height = Math.round(height * density);
+  }
+  const chosen = state.selected;
+  const visible = circle => {
+    const x = circle.x * scale + left, y = circle.y * scale + top, reach = circle.r * scale;
+    return x + reach > 0 && x - reach < width && y + reach > 0 && y - reach < height;
+  };
+  const ring = (circle, radius) => { pen.moveTo(circle.x + radius, circle.y); pen.arc(circle.x, circle.y, radius, 0, Math.PI * 2); };
+
+  pen.setTransform(density, 0, 0, density, 0, 0);
+  pen.fillStyle = paper.ground;
+  pen.fillRect(0, 0, width, height);
+  pen.setTransform(scale * density, 0, 0, scale * density, left * density, top * density);
+  pen.lineWidth = 1 / scale;
+  for (const folder of picture.folders.filter(visible)) {
+    pen.beginPath();
+    ring(folder, folder.r);
+    pen.fillStyle = paper.panel;
+    pen.fill();
+    pen.globalAlpha = .55;
+    pen.strokeStyle = paper.groups[folder.group];
+    pen.stroke();
+    pen.globalAlpha = 1;
+  }
+  if (scale > .4) {
+    pen.beginPath();
+    for (const file of picture.files.filter(visible)) ring(file, file.r);
+    pen.strokeStyle = paper.line;
+    pen.stroke();
+  }
+  pen.lineWidth = .8 / scale;
+  pen.globalAlpha = chosen === null ? .2 : .05;
+  groups.forEach((_, number) => {
+    if (chosen === null && onlyGroup !== null && onlyGroup !== number) return;
+    pen.strokeStyle = paper.groups[number];
+    pen.stroke(onlyGroup === number && chosen === null ? picture.touching[number] : picture.leaving[number]);
+  });
+  groups.forEach((_, number) => {
+    pen.globalAlpha = chosen !== null ? .28 : onlyGroup !== null && onlyGroup !== number ? .14 : .95;
+    pen.fillStyle = paper.groups[number];
+    pen.fill(picture.dots[number]);
+  });
+  pen.globalAlpha = 1;
+
+  // The selected function is drawn above the dimmed map, with every direct relation.
+  let near = [];
+  if (chosen !== null) {
+    const entry = FUNCTIONS[chosen];
+    for (const [numbers, color, dash] of [[entry.sources, paper.in, []], [entry.targets, paper.out, []],
+      [[...entry.behind, ...entry.interfaces], paper.behind, [6 / scale, 4 / scale]]]) {
+      pen.beginPath();
+      for (const number of numbers) { pen.moveTo(entry.x, entry.y); pen.lineTo(FUNCTIONS[number].x, FUNCTIONS[number].y); }
+      pen.strokeStyle = color;
+      pen.lineWidth = 1.6 / scale;
+      pen.setLineDash(dash);
+      pen.stroke();
+      pen.setLineDash([]);
+      near = unique([...numbers, ...near]);
+    }
+    for (const number of [...near, chosen]) {
+      pen.beginPath();
+      ring(FUNCTIONS[number], number === chosen ? Math.max(DOT * 1.5, 6 / scale) : Math.max(DOT, 3.4 / scale));
+      pen.fillStyle = number === chosen ? paper.out : paper.groups[FUNCTIONS[number].group];
+      pen.fill();
+      pen.strokeStyle = paper.ink;
+      pen.lineWidth = 1 / scale;
+      pen.stroke();
+    }
+  }
+  if (hovered !== null) {
+    pen.beginPath();
+    ring(FUNCTIONS[hovered], Math.max(DOT, 3 / scale) + 3 / scale);
+    pen.strokeStyle = paper.ink;
+    pen.lineWidth = 2 / scale;
+    pen.stroke();
+  }
+
+  // Names keep one size on screen. A name that would cover an earlier one is left out until the reader zooms in.
+  pen.setTransform(density, 0, 0, density, 0, 0);
+  const taken = [];
+  const write = (text, x, y, size, bold, color, centered) => {
+    pen.font = `${bold ? "600 " : ""}${size}px system-ui, sans-serif`;
+    const length = pen.measureText(text).width, start = centered ? x - length / 2 : x;
+    if (start > width || start + length < 0 || y < 0 || y - size > height) return;
+    if (taken.some(([a, b, c, d]) => start - 3 < c && start + length + 3 > a && y - size < d && y + 5 > b)) return;
+    taken.push([start - 3, y - size, start + length + 3, y + 5]);
+    pen.lineJoin = "round";
+    pen.lineWidth = 4;
+    pen.strokeStyle = paper.ground;
+    pen.strokeText(text, start, y);
+    pen.fillStyle = color;
+    pen.fillText(text, start, y);
+  };
+  if (chosen !== null) {
+    for (const number of [chosen, ...near.slice(0, 60)]) {
+      const entry = FUNCTIONS[number], main = number === chosen;
+      write(entry.name, entry.x * scale + left + (main ? 11 : 8), entry.y * scale + top + 4, main ? 14 : 12, main, paper.ink);
+    }
+  }
+  for (const folder of picture.folders) {
+    const reach = folder.r * scale, y = folder.y * scale + top;
+    if (reach < 15 || chosen === null && onlyGroup !== null && folder.group !== onlyGroup) continue;
+    const name = folder.name.length > 30 ? "…" + folder.name.slice(folder.name.indexOf("/", folder.name.length - 29)) : folder.name;
+    write(name, folder.x * scale + left, reach > 150 ? Math.max(y - reach - 6, Math.min(20, y + reach - 20)) : y + 4,
+      reach > 60 ? 14 : 12, true, chosen === null ? paper.ink : paper.soft, true);
+  }
+  if (scale > .6 && (chosen === null || scale > 1.6)) {
+    for (const file of picture.files.filter(visible)) {
+      const reach = file.r * scale;
+      if (reach >= 30) write(file.name, file.x * scale + left, file.y * scale + top - reach + (reach > 70 ? 16 : -3), 12, false, paper.soft, true);
+    }
+  }
+  if (scale > 1.9 && chosen === null) {
+    for (const entry of FUNCTIONS) {
+      const x = entry.x * scale + left, y = entry.y * scale + top;
+      if (x > -100 && x < width && y > 0 && y < height && taken.length < 320) {
+        write(entry.name.slice(entry.name.lastIndexOf(".") + 1), x + DOT * scale + 3, y + 4, 11.5, false, paper.ink);
+      }
+    }
+  }
+}
+
+// Find what lies under the pointer. A dot wins over the folder behind it, but only when dots are large enough to hit.
+const under = event => {
+  const box = stage.getBoundingClientRect(), { x: left, y: top, scale } = cameras.all;
+  const x = (event.clientX - box.left - left) / scale, y = (event.clientY - box.top - top) / scale;
+  let dot = null, nearest = Math.max(DOT + 1, 9 / scale);
+  if (scale > .22) {
+    FUNCTIONS.forEach((entry, number) => {
+      const distance = Math.hypot(entry.x - x, entry.y - y);
+      if (distance < nearest) { nearest = distance; dot = number; }
+    });
+  }
+  return { dot, folder: dot === null ? picture.folders.find(folder => Math.hypot(folder.x - x, folder.y - y) < folder.r) : undefined };
+};
+canvas.addEventListener("pointermove", event => {
+  if (held) return;
+  const { dot, folder } = under(event), box = stage.getBoundingClientRect();
+  if (dot !== hovered) { hovered = dot; move(); }
+  canvas.classList.toggle("over", dot !== null || folder !== undefined);
+  tip.hidden = dot === null && folder === undefined;
+  if (tip.hidden) return;
+  tip.replaceChildren(...(dot !== null
+    ? [el("span", { class: "name" }, FUNCTIONS[dot].name), el("span", { class: "where" }, FUNCTIONS[dot].place)]
+    : [el("span", { class: "name" }, folder.name), el("span", { class: "where" }, say("count_functions", { count: folder.count }))]));
+  const x = event.clientX - box.left, y = event.clientY - box.top;
+  tip.style.left = Math.max(4, Math.min(x + 14, box.width - tip.offsetWidth - 8)) + "px";
+  tip.style.top = (y + 18 + tip.offsetHeight > box.height ? y - tip.offsetHeight - 10 : y + 18) + "px";
+});
+canvas.addEventListener("pointerleave", () => { hovered = null; tip.hidden = true; move(); });
+canvas.addEventListener("click", event => {
+  if (dragged) return;
+  const { dot, folder } = under(event);
+  tip.hidden = true;
+  if (dot !== null) select(dot);
+  else if (state.selected !== null) go({ selected: null });
+  else if (folder) fit([folder.x - folder.r, folder.y - folder.r - 12, folder.x + folder.r, folder.y + folder.r]);
+});
+
+// Network. Follow calls level by level from one function. Code behind an interface does not use up a level.
+const BOX = { width: 248, height: 46, across: 84, down: 16 }, MOST = 160;
+let network = null;
+const opened = new Set();
+
+function buildNetwork() {
+  const forward = state.direction === "out";
+  const level = new Map([[state.root, 0]]), column = new Map([[state.root, 0]]), parent = new Map(), hidden = new Map();
+  const levels = [[state.root]], wires = [];
+  let cut = false;
+  const behindOf = number => forward ? FUNCTIONS[number].behind : FUNCTIONS[number].interfaces;
+  const nextOf = number => forward ? FUNCTIONS[number].targets : FUNCTIONS[number].sources;
+  const reach = (from, numbers, depth) => {
+    for (const number of numbers) {
+      if (level.has(number)) continue;
+      if (level.size >= MOST) { cut = true; return; }
+      level.set(number, depth);
+      column.set(number, column.get(from) + 1);
+      parent.set(number, from);
+      (levels[depth] ??= []).push(number);
+    }
+  };
+  // Finish the code behind every interface of a level before the next level. Each function then gets its lowest level.
+  // Both lists grow while they are read.
+  for (const numbers of levels) {
+    for (const from of numbers) {
+      const behind = behindOf(from);
+      // Many types can stand behind one interface. Show a few until the reader asks for the rest.
+      reach(from, opened.has(from) || behind.length <= 4 ? behind : behind.slice(0, 3), level.get(from));
+    }
+    for (const from of numbers) {
+      if (opened.has(from) || level.get(from) < state.depth) reach(from, nextOf(from), level.get(from) + 1);
+    }
+  }
+  // Connect the functions only when all of them are known, so no line is missing and +N counts only undrawn ones.
+  for (const from of level.keys()) {
+    for (const [numbers, isBehind] of [[behindOf(from), true], [nextOf(from), false]]) {
+      for (const number of numbers) {
+        if (level.has(number)) wires.push({ source: forward ? from : number, target: forward ? number : from, isBehind });
+      }
+    }
+    const left = unique([...behindOf(from), ...nextOf(from)]).filter(number => !level.has(number)).length;
+    if (left > 0) hidden.set(from, left);
+  }
+
+  // Put each function near its neighbors, then push boxes of one column apart until none overlap.
+  const columns = [];
+  for (const [number, index] of column) (columns[index] ??= []).push(number);
+  const pitch = BOX.height + BOX.down, y = new Map();
+  columns.forEach((numbers, index) => {
+    if (index > 0) numbers.sort((a, b) => y.get(parent.get(a)) - y.get(parent.get(b)));
+    numbers.forEach((number, position) => y.set(number, (position - (numbers.length - 1) / 2) * pitch));
+  });
+  const neighbors = new Map([...level.keys()].map(number => [number, []]));
+  for (const { source: from, target: to } of wires) {
+    if (column.get(from) === column.get(to)) continue;
+    neighbors.get(from).push(to);
+    neighbors.get(to).push(from);
+  }
+  for (let round = 0; round < 14; round++) {
+    for (const numbers of round % 2 ? columns : columns.toReversed()) {
+      let previous = -Infinity, shift = 0;
+      for (const number of numbers) {
+        const around = neighbors.get(number).map(other => y.get(other));
+        const wanted = around.length > 0 ? around.reduce((sum, value) => sum + value, 0) / around.length : y.get(number);
+        const placed = Math.max(wanted, previous + pitch);
+        shift += (placed - wanted) / numbers.length;
+        y.set(number, placed);
+        previous = placed;
+      }
+      for (const number of numbers) y.set(number, y.get(number) - shift);
+    }
+  }
+  const x = number => (forward ? 1 : -1) * column.get(number) * (BOX.width + BOX.across);
+  const rows = [...y.values()], places = [...level.keys()].map(x);
+  network = { key: [state.root, state.direction, state.depth].join(), wires, cut, boxes: new Map(), x, y,
+    bounds: [Math.min(...places) - 16, Math.min(...rows) - 12, Math.max(...places) + BOX.width + 28, Math.max(...rows) + BOX.height + 12] };
+
+  const lines = el("g"), boxes = el("g");
+  network.tags = el("g");
+  world.replaceChildren(lines, boxes, network.tags);
+  for (const wire of wires) {
+    const fromX = x(wire.source) + BOX.width, fromY = y.get(wire.source) + BOX.height / 2;
+    const toX = x(wire.target), toY = y.get(wire.target) + BOX.height / 2;
+    const bend = toX > fromX ? (toX - fromX) / 2 : 70;
+    // A call to itself runs over the top of its own box, inside the gap to the box above.
+    const d = wire.source === wire.target ? `M${fromX} ${fromY}C${fromX + 40} ${fromY - 46} ${toX - 40} ${toY - 46} ${toX} ${toY}`
+      : `M${fromX} ${fromY}C${fromX + bend} ${fromY} ${toX - bend} ${toY} ${toX} ${toY}`;
+    const call = FUNCTIONS[wire.source].calls.find(entry => entry.target === wire.target);
+    wire.path = el("path", { class: "wire", d });
+    wire.end = [toX, toY];
+    wire.line = wire.isBehind ? null : call.line;
+    lines.append(wire.path, el("path", { class: "reach", d, onclick: () => {
+      if (!dragged) go(wire.isBehind ? { selected: wire.target } : { selected: wire.source, target: wire.target });
+    } }, el("title", {}, `${FUNCTIONS[wire.source].name} → ${FUNCTIONS[wire.target].name}`)));
+  }
+  const clip = (text, length, fromEnd) => text.length <= length ? text : fromEnd ? "…" + text.slice(1 - length) : text.slice(0, length - 1) + "…";
+  for (const number of level.keys()) {
+    const entry = FUNCTIONS[number];
+    const box = el("g", { transform: `translate(${x(number)} ${y.get(number)})`, role: "button", tabindex: 0,
+      "aria-label": `${entry.name}, ${entry.folder}`, onclick: () => { if (!dragged) select(number); } },
+    el("title", {}, `${entry.name}\n${entry.place}`), el("rect", { width: BOX.width, height: BOX.height, rx: 8 }),
+    el("text", { x: 12, y: 19 }, clip(entry.name, 32)),
+    el("text", { x: 12, y: 36, class: "place" }, entry.interface ? `${say("interface")}, ${clip(entry.folder, 25, true)}` : clip(entry.folder, 36, true)));
+    boxes.append(box);
+    network.boxes.set(number, box);
+    if (hidden.has(number) && !cut) {
+      const label = say("open_more", { count: hidden.get(number), name: entry.name });
+      boxes.append(el("g", { class: "more", role: "button", tabindex: 0, "aria-label": label,
+        transform: `translate(${x(number) + (forward ? BOX.width + 2 : -2)} ${y.get(number) + BOX.height / 2})`,
+        onclick: () => { if (!dragged) { opened.add(number); buildNetwork(); paintNetwork(); } } },
+      el("title", {}, label), el("circle", { r: 12 }), el("text", { y: 4 }, "+" + hidden.get(number))));
+    }
+  }
+}
+
+function paintNetwork() {
+  const { selected, target, root } = state, known = network.boxes.has(selected);
+  // The first look shows everything. Other functions fade only after the reader selects something.
+  const fades = known && (selected !== root || target !== null), near = new Set([selected]);
+  network.tags.replaceChildren();
+  for (const wire of network.wires) {
+    const on = target !== null ? wire.source === selected && wire.target === target && !wire.isBehind
+      : wire.source === selected || wire.target === selected;
+    wire.path.setAttribute("class", `wire${wire.isBehind ? " behind" : ""}${on ? " on" : fades ? " dim" : ""}`);
+    if (!on) continue;
+    near.add(wire.source).add(wire.target);
+    if (wire.source === selected && wire.line !== null) {
+      network.tags.append(el("text", { class: "at", x: wire.end[0] - 8, y: wire.end[1] - 6 }, say("line", { line: String(wire.line) })));
+    }
+  }
+  for (const [number, box] of network.boxes) {
+    box.setAttribute("class", ["box", FUNCTIONS[number].interface && "interface", number === root && "root", number === selected && "on",
+      fades && !near.has(number) && "dim"].filter(Boolean).join(" "));
+  }
+  note.textContent = network.cut ? say("network_cut", { count: network.boxes.size })
+    : network.wires.length > 0 ? say("help_network", { count: network.boxes.size })
+      : state.direction === "out" ? say("alone_out") : say("alone_in");
+}
+
+const KEYWORDS = {
+  go: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false",
+  cs: "abstract as async await base bool break byte case catch char class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach get global goto if implicit in init int interface internal is lock long nameof namespace new null object operator out override params partial private protected public readonly record ref required return sealed set short sizeof static string struct switch this throw true try typeof uint ulong using var virtual void volatile when where while yield",
+  js: "abstract as async await break case catch class const constructor continue declare default delete do else enum export extends false finally for from function get if implements import in instanceof interface keyof let new null of private protected public readonly return satisfies set static super switch this throw true try type typeof undefined var void while yield",
+  sh: "begin case do done elif else end esac fi for foreach function if in local param process return switch then until while",
+};
+const FAMILY = { go: "go", cs: "cs", razor: "cs", cshtml: "cs", sh: "sh", bash: "sh", ps1: "sh" };
+
+function render() {
+  const [view, root, direction, depth, selected, target] = location.hash.slice(2).split("/");
+  const number = text => /^\d+$/.test(text ?? "") && Number(text) < FUNCTIONS.length ? Number(text) : null;
+  state.view = ["all", "network", "list"].includes(view) ? view : "all";
+  state.root = number(root) ?? starting[0];
+  state.direction = direction === "in" ? "in" : "out";
+  state.depth = ["1", "3"].includes(depth) ? Number(depth) : 2;
+  state.selected = number(selected) ?? (state.view === "all" ? null : state.root);
+  state.target = state.selected === null ? null : number(target);
+
+  const wasWide = panel.classList.contains("wide");
+  panel.classList.toggle("wide", state.selected === null);
+  canvas.toggleAttribute("hidden", state.view !== "all");
+  legend.hidden = state.view !== "all";
+  drawing.toggleAttribute("hidden", state.view !== "network");
+  directions.hidden = depths.hidden = state.view !== "network";
+  list.hidden = state.view !== "list";
+  zoomButtons.hidden = state.view === "list";
+  tip.hidden = true;
+  for (const [choice, value] of [[views, state.view], [directions, state.direction], [depths, String(state.depth)]]) {
+    for (const button of choice.querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.value === value);
+  }
+
+  if (state.selected !== null) {
+    const entry = FUNCTIONS[state.selected], file = FILES[entry.file], called = FUNCTIONS[state.target];
+    const hits = new Set(called ? entry.calls.filter(call => call.target === state.target).map(call => call.line) : []);
+    const link = (label, numbers) => numbers.length > 0 && el("div", { class: "row links" }, label + ":",
+      numbers.map(other => el("button", { onclick: () => select(other) }, FUNCTIONS[other].name)));
+    about.replaceChildren(el("span", { class: "name" }, entry.name), el("span", { class: "where" }, entry.place),
+      ...[hits.size > 0 && el("span", {}, say("call_at", { name: called.name, lines: [...hits].join(", ") })),
+        link(say("implementation"), entry.behind), link(say("implements"), entry.interfaces),
+        entry.unresolved > 0 && el("span", { class: "where" }, say("unresolved", { count: entry.unresolved })),
+        el("div", { class: "row" }, history.state?.step > 0 && el("button", { onclick: () => history.back() }, say("back")),
+          (state.view !== "network" || state.selected !== state.root) &&
+            el("button", { onclick: () => go({ view: "network", root: state.selected, selected: state.selected }) }, say("start_here")),
+          called && el("button", { onclick: () => select(state.target) }, say("open_target", { name: called.name })))].filter(Boolean));
+
+    source.replaceChildren();
+    if (file.text === null) source.append(el("p", { class: "quiet" }, say("changed")));
+    else {
+      // Color the whole file at once, because a comment or a string can span lines.
+      const ending = file.path.slice(file.path.lastIndexOf(".") + 1).toLowerCase(), family = FAMILY[ending] ?? "js";
+      const comment = family === "sh" ? "#[^\\n]*" : "//[^\\n]*|/\\*[\\s\\S]*?\\*/";
+      const tokens = new RegExp(`(${comment})|(\`[^\`]*\`|"(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*')|\\b(?:${KEYWORDS[family].replaceAll(" ", "|")})\\b`, "g");
+      const colors = new Uint8Array(file.text.length);
+      for (const token of file.text.matchAll(tokens)) colors.fill(token[1] ? 1 : token[2] ? 2 : 3, token.index, token.index + token[0].length);
+      const byLine = new Map();
+      for (const call of file.calls) if (call.length > 0) byLine.set(call.line, [...byLine.get(call.line) ?? [], call]);
+      let offset = 0;
+      const rows = file.text.split("\n").map((line, index) => {
+        const code = el("code");
+        let at = 0;
+        const plain = end => {
+          while (at < end) {
+            let stop = at + 1;
+            while (stop < end && colors[offset + stop] === colors[offset + at]) stop++;
+            const text = line.slice(at, stop).replace("\r", ""), kind = ["", "comment", "string", "keyword"][colors[offset + at]];
+            code.append(kind ? el("span", { class: kind }, text) : text);
+            at = stop;
+          }
+        };
+        for (const call of (byLine.get(index + 1) ?? []).sort((a, b) => a.column - b.column)) {
+          if (call.column < at) continue;
+          plain(call.column);
+          at = call.column + call.length;
+          code.append(el("a", { role: "button", tabindex: 0, title: `${FUNCTIONS[call.target].name}\n${FUNCTIONS[call.target].place}`,
+            onclick: () => select(call.target) }, line.slice(call.column, at)));
+        }
+        plain(line.length);
+        offset += line.length + 1;
+        return el("div", { class: hits.has(index + 1) ? "hit" : index + 1 === entry.line ? "start" : false }, el("b", {}, String(index + 1)), code);
+      });
+      source.append(...rows);
+      const first = rows[Math.min(...(hits.size > 0 ? hits : [entry.line]), rows.length) - 1];
+      source.scrollTo(0, first.offsetTop - source.offsetTop - (hits.size > 0 ? source.clientHeight / 3 : 3 * first.offsetHeight));
+    }
+  }
+
+  if (state.view === "all") {
+    if (picture === null) {
+      const TURN = Math.PI * (3 - Math.sqrt(5));
+      const folders = new Map(), files = [];
+      FUNCTIONS.forEach((entry, position) => {
+        const folder = folders.get(entry.folder) ?? { name: entry.folder, group: entry.group, count: 0, files: new Map() };
+        folders.set(entry.folder, folder);
+        folder.count++;
+        folder.files.set(entry.file, [...folder.files.get(entry.file) ?? [], position]);
+      });
+      for (const folder of folders.values()) {
+        // The best connected function sits in the middle of its file.
+        const circles = [...folder.files].map(([index, members]) => {
+          members.sort((a, b) => FUNCTIONS[b].targets.length + FUNCTIONS[b].sources.length - FUNCTIONS[a].targets.length - FUNCTIONS[a].sources.length || a - b);
+          return { name: FILES[index].path.slice(FILES[index].path.lastIndexOf("/") + 1), members, r: 7.75 * Math.sqrt(members.length - 1) + 8 };
+        }).sort((a, b) => b.r - a.r);
+        // Put each file at the free place closest to the middle, touching a file that is already there.
+        circles.forEach((circle, index) => {
+          let best = index === 0 ? [0, 0, 0] : [Infinity];
+          for (const other of circles.slice(0, index)) {
+            for (let step = 0; step < 40; step++) {
+              const reach = other.r + circle.r + 3, x = other.x + reach * Math.cos(step * Math.PI / 20), y = other.y + reach * Math.sin(step * Math.PI / 20);
+              if (x * x + y * y < best[0] && circles.slice(0, index).every(placed =>
+                Math.hypot(placed.x - x, placed.y - y) >= placed.r + circle.r + 3 - 1e-6)) best = [x * x + y * y, x, y];
+            }
+          }
+          [, circle.x, circle.y] = best;
+        });
+        folder.circles = circles;
+        folder.r = Math.max(...circles.map(circle => Math.hypot(circle.x, circle.y) + circle.r)) + 8;
+      }
+
+      // Pull folders that call each other together and push overlapping ones apart. Nothing is random.
+      const placed = [...folders.values()].sort((a, b) => b.r - a.r || (a.name < b.name ? -1 : 1));
+      placed.forEach((folder, index) => {
+        folder.x = Math.cos(index * TURN) * 90 * Math.sqrt(index);
+        folder.y = Math.sin(index * TURN) * 90 * Math.sqrt(index);
+      });
+      const pulls = new Map();
+      for (const [from, to] of DATA.calls) {
+        const pair = [folders.get(FUNCTIONS[from].folder), folders.get(FUNCTIONS[to].folder)].sort((a, b) => placed.indexOf(a) - placed.indexOf(b));
+        if (pair[0] === pair[1]) continue;
+        const key = placed.indexOf(pair[0]) * placed.length + placed.indexOf(pair[1]);
+        pulls.set(key, { pair, count: (pulls.get(key)?.count ?? 0) + 1 });
+      }
+      const separate = () => {
+        let clear = true;
+        placed.forEach((a, index) => {
+          for (let other = index + 1; other < placed.length; other++) {
+            const b = placed[other], x = b.x - a.x, y = b.y - a.y, distance = Math.hypot(x, y) || .01, overlap = a.r + b.r + 14 - distance;
+            if (overlap <= .5) continue;
+            clear = false;
+            // The larger folder moves less.
+            const share = b.r * b.r / (a.r * a.r + b.r * b.r);
+            a.x -= x / distance * overlap * share; a.y -= y / distance * overlap * share;
+            b.x += x / distance * overlap * (1 - share); b.y += y / distance * overlap * (1 - share);
+          }
+        });
+        return clear;
+      };
+      const rounds = Math.round(Math.max(120, Math.min(900, 6e6 / placed.length ** 2)));
+      for (let round = 0; round < rounds; round++) {
+        const heat = 1 - round / rounds;
+        for (const { pair: [a, b], count } of pulls.values()) {
+          const x = b.x - a.x, y = b.y - a.y, distance = Math.hypot(x, y) || 1;
+          const pull = (distance - a.r - b.r - 14) * Math.min(.5, .03 * Math.sqrt(count)) * heat * .35, share = b.r * b.r / (a.r * a.r + b.r * b.r);
+          a.x += x / distance * pull * share; a.y += y / distance * pull * share;
+          b.x -= x / distance * pull * (1 - share); b.y -= y / distance * pull * (1 - share);
+        }
+        for (const folder of placed) {
+          const angle = folder.group * Math.PI * 2 / groups.length;
+          folder.x += (Math.cos(angle) * 260 - folder.x) * .012 * heat - folder.x * .012;
+          folder.y += (Math.sin(angle) * 260 - folder.y) * .012 * heat - folder.y * .012;
+        }
+        separate();
+      }
+      for (let round = 0; round < 400 && !separate(); round++);
+
+      const trace = calls => {
+        const path = new Path2D();
+        for (const { source: from, target: to } of calls) { path.moveTo(FUNCTIONS[from].x, FUNCTIONS[from].y); path.lineTo(FUNCTIONS[to].x, FUNCTIONS[to].y); }
+        return path;
+      };
+      for (const folder of placed) {
+        for (const circle of folder.circles) {
+          files.push({ name: circle.name, r: circle.r, x: folder.x + circle.x, y: folder.y + circle.y });
+          circle.members.forEach((member, index) => Object.assign(FUNCTIONS[member], {
+            x: folder.x + circle.x + 7.75 * Math.sqrt(index) * Math.cos(index * TURN),
+            y: folder.y + circle.y + 7.75 * Math.sqrt(index) * Math.sin(index * TURN) }));
+        }
+      }
+      const wires = FUNCTIONS.flatMap((entry, from) => entry.targets.map(to => ({ source: from, target: to })));
+      picture = {
+        folders: placed, files,
+        bounds: [Math.min(...placed.map(folder => folder.x - folder.r)), Math.min(...placed.map(folder => folder.y - folder.r)),
+          Math.max(...placed.map(folder => folder.x + folder.r)), Math.max(...placed.map(folder => folder.y + folder.r))],
+        leaving: groups.map((_, group) => trace(wires.filter(wire => FUNCTIONS[wire.source].group === group))),
+        touching: groups.map((_, group) => trace(wires.filter(wire => FUNCTIONS[wire.source].group === group || FUNCTIONS[wire.target].group === group))),
+        dots: groups.map((_, group) => {
+          const path = new Path2D();
+          for (const entry of FUNCTIONS) if (entry.group === group) { path.moveTo(entry.x + DOT, entry.y); path.arc(entry.x, entry.y, DOT, 0, Math.PI * 2); }
+          return path;
+        }),
+      };
+      readColors();
+      legend.append(...groups.map((group, index) => el("button", { "aria-pressed": "false", onclick: event => {
+        onlyGroup = onlyGroup === index ? null : index;
+        [...legend.children].forEach((button, position) => button.setAttribute("aria-pressed", position === onlyGroup));
+        go({ selected: null });
+        move();
+      } }, el("i", { style: `background: var(--group-${group.other ? 5 : index})` }), group.name, el("small", {}, group.count.toLocaleString(document.documentElement.lang)))));
+      fit(picture.bounds);
+    }
+    const entry = FUNCTIONS[state.selected];
+    note.textContent = entry ? say("help_selected", { name: entry.name, out: entry.targets.length, into: entry.sources.length })
+      : `${say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length })} ${say("help_all")}`;
+    if (entry) {
+      // Opening the code panel makes the map smaller, so bring the function back into view.
+      const camera = cameras.all, x = entry.x * camera.scale + camera.x, y = entry.y * camera.scale + camera.y;
+      if (wasWide || x < 30 || y < 30 || x > stage.clientWidth - 30 || y > stage.clientHeight - 30) {
+        camera.scale = Math.max(camera.scale, 1.1);
+        camera.x = stage.clientWidth / 2 - entry.x * camera.scale;
+        camera.y = stage.clientHeight / 2 - entry.y * camera.scale;
+      }
+    }
+    move();
+  }
+
+  if (state.view === "network") {
+    if (network?.key !== [state.root, state.direction, state.depth].join()) {
+      opened.clear();
+      buildNetwork();
+      fit(network.bounds, 1.1);
+      const camera = cameras.network;
+      if (camera.scale < .82) {
+        // A large network starts at a readable size, with the first function at the edge.
+        camera.scale = .82;
+        camera.x = state.direction === "out" ? 16 : stage.clientWidth - 16 - BOX.width * camera.scale;
+        camera.y = stage.clientHeight / 2 - (network.y.get(state.root) + BOX.height / 2) * camera.scale;
+      }
+    }
+    if (network.boxes.has(state.selected)) {
+      const camera = cameras.network, x = network.x(state.selected) * camera.scale + camera.x, y = network.y.get(state.selected) * camera.scale + camera.y;
+      if (x < 8 || y < 8 || x + BOX.width * camera.scale > stage.clientWidth - 8 || y + BOX.height * camera.scale > stage.clientHeight - 8) {
+        camera.x += stage.clientWidth / 2 - x - BOX.width * camera.scale / 2;
+        camera.y += stage.clientHeight / 2 - y - BOX.height * camera.scale / 2;
+      }
+    }
+    move();
+    paintNetwork();
+  }
+
+  if (state.view === "list") {
+    const entry = FUNCTIONS[state.root];
+    const card = (other, call) => [el("button", { class: FUNCTIONS[other].interface ? "card interface" : "card", onclick: () => select(other) },
+      el("span", { class: "name" }, FUNCTIONS[other].name),
+      el("span", { class: "where" }, FUNCTIONS[other].interface ? `${say("interface")}, ${FUNCTIONS[other].folder}` : FUNCTIONS[other].folder)),
+    call && el("button", { class: "jump", onclick: () => go({ selected: call.source, target: call.target }) }, say("see_line", { line: String(call.line) }))];
+    const nested = (label, cards) => cards.length > 0 && el("div", { class: "nested" }, el("span", {}, label), cards);
+    const from = (number, called) => card(number, FUNCTIONS[number].calls.find(call => call.target === called));
+    const callers = [entry.sources.map(number => from(number, state.root)),
+      entry.interfaces.map(number => nested(say("through", { name: FUNCTIONS[number].name }), FUNCTIONS[number].sources.flatMap(other => from(other, number))))]
+      .flat(2).filter(Boolean);
+    const callees = [nested(say("behind"), entry.behind.flatMap(number => card(number))),
+      entry.targets.map(number => [card(number, entry.calls.find(call => call.target === number)),
+        nested(say("implementation"), FUNCTIONS[number].behind.flatMap(other => card(other)))])].flat(3).filter(Boolean);
+    list.replaceChildren(
+      el("section", {}, el("h2", {}, say("callers")), callers.length > 0 ? callers : el("p", { class: "quiet" }, say("alone_in"))),
+      el("section", { class: "now" }, el("h2", {}, say("current")),
+        el("div", { class: "here" }, el("span", { class: "name" }, entry.name), el("span", { class: "where" }, entry.place))),
+      el("section", {}, el("h2", {}, say("callees")), callees.length > 0 ? callees : el("p", { class: "quiet" }, say("alone_out"))));
+    note.textContent = say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length });
+  }
+}
+
+const suggest = () => {
+  const words = search.value.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const matches = words.length === 0 ? starting.slice(0, 8)
+    : FUNCTIONS.map((entry, number) => ({ number, name: entry.name.toLocaleLowerCase(), all: `${entry.folder}.${entry.name}`.toLocaleLowerCase() }))
+      .filter(entry => words.every(word => entry.all.includes(word)))
+      // A match in the name comes before one in the folder, and a shorter name is closer to the search.
+      .sort((a, b) => !a.name.includes(words[0]) - !b.name.includes(words[0]) || a.name.length - b.name.length || a.number - b.number)
+      .slice(0, 30).map(entry => entry.number);
+  found.hidden = false;
+  found.replaceChildren(...[words.length === 0 && el("p", {}, say("search_top")), ...matches.map(number =>
+    el("button", { onclick: () => {
+      found.hidden = true;
+      search.value = "";
+      go({ root: number, selected: number });
+    } }, el("span", { class: "name" }, FUNCTIONS[number].name), el("span", { class: "where" }, FUNCTIONS[number].folder))),
+  matches.length === 0 && el("p", {}, say("search_none"))].filter(Boolean));
+};
+search.addEventListener("input", suggest);
+search.addEventListener("focus", suggest);
+search.addEventListener("keydown", event => {
+  if (event.key === "Escape") found.hidden = true;
+  if (event.key === "Enter") found.querySelector("button")?.click();
+});
+addEventListener("pointerdown", event => { if (!event.target.closest(".find")) found.hidden = true; });
+
+let size = "";
+new ResizeObserver(() => {
+  const now = [stage.clientWidth, stage.clientHeight].join();
+  if (now === size) return;
+  const first = size === "";
+  size = now;
+  if (first) return;
+  if (state.view === "all" && state.selected === null) fit(picture.bounds);
+  else move();
+}).observe(stage);
+addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>
