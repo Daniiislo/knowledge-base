@@ -80,6 +80,8 @@ The first draft usually states rules correctly but leaves some out. Do this once
 
 Give the review to another fresh agent or to a person, not to the author. Include the list from the previous step.
 
+For a person, run `dashboard --rules "<catalog>" "<draft>" --language <en or vi> --output "<private work folder>/<new page>.html"`. The page opens in a browser without a server. It shows each rule beside the exact document passage and code that it cites, the links between them, and the paragraphs in cited sections that no rule uses. Repeat `--rules` to show several capabilities. The page contains private source text, so keep it in the work folder. Its checks cover locations and structure only; never report them as proof that a rule is correct.
+
 `awaiting_review` with `investigation_checked: true` means structure, locators, and investigation bindings are valid. It is evidence of investigation, **not** proof of semantic truth or completeness. Do not hand off a new build with `investigation_checked: false`. Give the reviewer the draft, the investigation ledger, the validation result (including `investigation_summary`), and the cited sources. The reviewer checks every substantive claim and open gap against its evidence and approves or rejects it. For each claim about a result, the reviewer asks: "What else must be true for this to happen, and do the cited sources show it?" If they do not, the reviewer rejects the claim, even when it is probably right; the author then narrows it and records a gap. The reviewer also confirms that every `missing`, `too_broad`, and `unknown` result was handled or has a sound reason for rejection. Do not approve your own draft or describe it as reviewed.
 
 ## Export after review
