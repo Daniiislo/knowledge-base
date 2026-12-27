@@ -8,6 +8,7 @@ from tree_sitter import Node
 
 from tools.source_map.adapters.tree_sitter import Grammar
 from tools.source_map.adapters.dotnet.csharp import profile as csharp
+from tools.source_map.adapters.golang import adapter as golang
 from tools.source_map.adapters.javascript.compiler import adapter as jsx_compiler
 from tools.source_map.pipeline.batch import BatchAdapter
 from tools.source_map.adapters.javascript import extract as typescript
@@ -135,6 +136,10 @@ PROFILES = {
         jsx_compiler.SUFFIXES, jsx_compiler.explicit_adapter,
         missing_error="JSX/TSX files require the JS/TS compiler bundle or --adapter jsx-tsx-compiler",
         external_path_options=("node", "compiler"), required_suffixes=frozenset({".jsx", ".tsx"}),
+    ),
+    # Go stays opt-in: without this profile, Go files keep the unsupported_language result.
+    "go-types": CompilerProfile(
+        golang.SUFFIXES, golang.explicit_adapter, external_path_options=("helper", "goroot"),
     ),
 }
 
