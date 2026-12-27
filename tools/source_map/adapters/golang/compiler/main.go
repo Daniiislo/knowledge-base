@@ -223,6 +223,7 @@ func main() {
 		index int
 	}
 	declarations := map[token.Pos]declaration{}
+	damaged := map[token.Pos]bool{} // Types and method signatures that contain a syntax error.
 	for _, name := range names {
 		if !strings.HasSuffix(strings.ToLower(name), ".go") {
 			continue
@@ -232,6 +233,7 @@ func main() {
 		folder = strings.TrimSuffix(folder, "/")
 		// Without AllErrors, the parser drops the whole file after ten errors.
 		syntax, err := parser.ParseFile(fset, name, approved.Files[name], parser.SkipObjectResolution|parser.AllErrors)
+		broken := []int{} // Byte offset of each syntax error.
 		if err != nil {
 			line, column := 1, 1
 			if list, ok := err.(scanner.ErrorList); ok && len(list) > 0 {
@@ -240,6 +242,9 @@ func main() {
 				// Count in the text: at the end of a file, the parser's own position can lie past the last line.
 				before := approved.Files[name][:first.Pos.Offset]
 				line, column = 1+strings.Count(before, "\n"), len(before)-strings.LastIndex(before, "\n")
+				for _, entry := range list {
+					broken = append(broken, entry.Pos.Offset)
+				}
 			}
 			facts.Diagnostics = append(facts.Diagnostics, []any{"syntax_error", line, column})
 		}
@@ -326,6 +331,13 @@ func main() {
 			}
 			return true
 		}
+		// The parser leaves out what it cannot read, so a declaration around an error can look complete when it is not.
+		// It ends an unfinished list at the error itself, so the end position counts as inside.
+		noteDamage := func(ident *ast.Ident, from, to token.Pos) {
+			text := fset.File(from)
+			first, last := text.Offset(from), text.Offset(to)
+			damaged[ident.Pos()] = slices.ContainsFunc(broken, func(at int) bool { return first <= at && at <= last })
+		}
 		top := []int{}
 		owners := map[string]int{}
 		methods := [][2]any{}
@@ -339,6 +351,7 @@ func main() {
 					continue
 				}
 				ast.Inspect(item.Type, keepNames)
+				noteDamage(item.Name, item.Pos(), item.Type.End()) // An error in the body does not change the signature.
 				// Reduce *Box[T] to Box, the name of the declared type.
 				receiver := ast.Unparen(item.Recv.List[0].Type)
 				if star, ok := receiver.(*ast.StarExpr); ok {
@@ -371,6 +384,7 @@ func main() {
 							continue
 						}
 						ast.Inspect(spec.Type, keepNames)
+						noteDamage(spec.Name, spec.Pos(), spec.End())
 						kind, relation := "type", ""
 						var members *ast.FieldList
 						switch body := spec.Type.(type) {
@@ -562,7 +576,7 @@ func main() {
 						}
 					}
 
-					// Follow embedded types to the end: one without source could add or hide any method.
+					// Follow embedded types to the end: one that is missing or damaged could add or hide any method.
 					type embedded struct {
 						part  types.Type
 						above []*types.Named // The types that lead to this one.
@@ -570,6 +584,9 @@ func main() {
 					unloaded := false
 					seen := map[types.Type]bool{}
 					for pending := []embedded{{part: named}}; len(pending) > 0; {
+						for alias, ok := pending[0].part.(*types.Alias); ok; alias, ok = alias.Rhs().(*types.Alias) {
+							unloaded = unloaded || damaged[alias.Obj().Pos()]
+						}
 						part, above := types.Unalias(pending[0].part), pending[0].above
 						pending = pending[1:]
 						if pointer, ok := part.(*types.Pointer); ok {
@@ -580,6 +597,7 @@ func main() {
 						}
 						seen[part] = true
 						if part, ok := part.(*types.Named); ok {
+							unloaded = unloaded || damaged[part.Obj().Pos()]
 							if owner := part.Obj().Pkg(); owner != nil && u.module.empty[owner.Path()] == owner {
 								unloaded = true
 							}
@@ -622,6 +640,8 @@ func main() {
 					pending := []types.Type{}
 					for method := range methods.Methods() {
 						pending = append(pending, method.Type())
+						// The part that remains of a damaged signature can match by accident.
+						unloaded = unloaded || damaged[method.Obj().Pos()]
 					}
 					for len(pending) > 0 {
 						part := types.Unalias(pending[0])

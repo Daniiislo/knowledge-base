@@ -389,6 +389,44 @@ class GoInterfaceTest(unittest.TestCase):
         self.assertEqual([target for caller, _, target in calls(graph) if caller == "m/a.T.Find"],
                          ["m/a.T.Stop"] + ["m/a.one"] * 3 + ["m/a.two"] * 3)
 
+    def test_damaged_interface_or_method_is_not_matched_on_its_valid_part(self):
+        # Every intended interface also needs Load, or every intended method takes an argument, so T fits none of them.
+        store = "package a\n\ntype Store interface {\n\tSave() error\n"
+        saves = "package a\n\ntype T struct{}\n\nfunc (T) Save() error { return nil }\n"
+        whole = {"a/store.go": store + "}\n", "a/t.go": saves}
+        damaged = {
+            "unfinished parameters": {"a/store.go": store + "\tLoad(\n}\n"},
+            "unfinished name": {"a/store.go": store + "\tLo"},
+            "end of file": {"a/store.go": store},
+            "missing brace": {"a/store.go": store + "\nfunc other() {}\n"},
+            "stray text": {"a/store.go": store + "\tLoad() = 3\n\tDrop() error\n}\n"},
+            "missing name": {"a/store.go": store + "\t() error\n}\n"},
+            "merge markers": {"a/store.go": store + "<<<<<<< HEAD\n\tLoad() error\n=======\n\tDrop() error\n>>>>>>> x\n}\n"},
+            "many earlier errors": {"a/store.go": store.replace("\n", "\n" + "var = 1\n" * 20, 1) + "\tLoad(\n}\n"},
+            "method parameters": {"a/t.go": saves.replace("Save()", "Save(x")},
+            "method parameter type": {"a/t.go": saves.replace("Save()", "Save(x *)")},
+            "method result": {"a/t.go": saves.replace("Save() error", "Save() (error,")},
+            "embedded": {"a/store.go": store, "a/more.go": "package a\n\ntype More interface{ Store }\n"},
+            "embedded alias": {"a/store.go": store.replace("Store interface", "Store = interface"),
+                               "a/more.go": "package a\n\ntype More interface{ Store }\n"},
+            "promoted method": {"a/t.go": saves.replace("struct{}", "struct{ Base }").replace("(T)", "(Base)").replace(
+                "Save() error", "Save() (error,"), "a/base.go": "package a\n\ntype Base struct{}\n"},
+            "struct": {"a/t.go": saves.replace("struct{}", "struct {\n\tSave(\n}")},
+        }
+        for label, files in damaged.items():
+            with self.subTest(label):
+                graph = scan({"go.mod": "module m\n", **whole, **files})
+                self.assertEqual(related(graph, "implements"), [])
+                self.assertLessEqual({"syntax_error", "implementation_context_missing"},
+                                     {reason for _, reason in diagnostics(graph)})
+        # An error in another declaration, or in the body of the method, says nothing about a complete signature.
+        for path, body in (("a/store.go", store + "}\n\nfunc broken( {\n"),
+                           ("a/t.go", saves.replace("return nil }\n", "\n\tif x := (\n"))):
+            with self.subTest(path):
+                graph = scan({"go.mod": "module m\n", **whole, path: body})
+                self.assertEqual((related(graph, "implements"), diagnostics(graph)),
+                                 ([("m/a.T", "m/a.Store"), ("m/a.T.Save", "m/a.Store.Save")], [(path, "syntax_error")]))
+
     def test_unknown_signature_is_reported_instead_of_matched(self):
         # A generic type of a missing package stays unknown, directly or behind a local alias.
         graph = scan({"go.mod": "module m\n", "a/a.go": (

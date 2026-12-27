@@ -76,10 +76,11 @@ This shows that omitting third-party packages costs almost nothing on these two 
 - A missing package's type matches only the same import path and name. If a signature still contains an unknown type, emit no edge.
 - Report `implementation_context_missing` for an embedded type or a signature that was not loaded, and `generic_implementation_unsupported` for a generic type or interface. Compare a type or interface that embeds one instance, such as `Repo[int]`, normally.
 - Link a method to its type with `method` even when they are in different files.
+- Do not compare a type, an interface or a method signature that contains a syntax error, or a type that takes methods from one. Report `implementation_context_missing`. An error inside a function body does not matter.
 
 ### Refinements from slice 2
 
-The first three bullets above were accepted before the implementation. Slice 2 kept them and added the last four. Details:
+The first three bullets above were accepted before the implementation. Slice 2 kept them and added the last five. Details:
 
 - **Names of missing types.** The type checker treats every unknown type as the same type. With empty packages, `Save(a.X)` therefore matched `Save(b.Y)`. The table shows the effect on the two private servers. The baseline loads all third-party packages.
 
