@@ -1,0 +1,177 @@
+"""Write one private page that draws a saved source map and shows the source line of every call."""
+
+from collections import Counter, defaultdict
+from fnmatch import fnmatch
+import hashlib
+import json
+from pathlib import Path
+
+
+# Other declarations, such as a property or a callable variable, are drawn only when a call uses them.
+_FUNCTIONS = frozenset({"function", "method", "constructor", "local_function"})
+_OWNERSHIP = frozenset({"method", "defines", "declares_local", "property", "field"})
+
+LABELS = {
+    "en": {
+        "title": "Source map", "view_all": "Whole map", "view_network": "Network", "view_list": "List",
+        "search": "Find a function", "search_none": "No function matches. Try a shorter name.",
+        "search_top": "Good places to start",
+        "direction_out": "What it calls", "direction_in": "Who calls it", "depth": "Levels",
+        "fit": "Fit", "zoom_in": "Zoom in", "zoom_out": "Zoom out",
+        "total": "{functions} functions in {files} files, {calls} calls.",
+        "help_all": "A dot is a function, a small circle is a file and a large circle is a folder. "
+                    "Scroll to zoom. Select a dot to read its code.",
+        "help_selected": "{name} calls {out} functions (violet) and is called by {into} (orange). "
+                         "Select an empty area to see everything again.",
+        "help_network": "{count} functions. Select a box to read its code, a line to see the call, or +N to open more.",
+        "network_cut": "Only the first {count} functions are drawn. Choose fewer levels, or start from a closer function.",
+        "alone_out": "This function calls no other mapped function.",
+        "alone_in": "The map has no caller. A framework, a route or reflection can still call this function.",
+        "canvas": "All {functions} functions, grouped by folder. Use the search or the list view with a keyboard.",
+        "group_other": "Other folders", "folder_root": "(root)", "count_functions": "{count} functions",
+        "current": "Selected function", "callers": "Called by", "callees": "Calls, in source order",
+        "behind": "Code behind this interface",
+        "implementation": "Implemented by", "implements": "Implements", "through": "Called through {name}",
+        "interface": "interface", "line": "line {line}", "see_line": "Show line {line}",
+        "unresolved": "{count} more calls have no target in the map",
+        "call_at": "Calls {name} at line {lines}",
+        "back": "Back", "start_here": "Start the network here", "open_target": "Open {name}",
+        "open_more": "Open {count} more functions of {name}",
+        "changed": "This file changed after the map was built, or it cannot be read. Build the map again to see its code.",
+        "code": "Code",
+    },
+    "vi": {
+        "title": "Source map", "view_all": "Toàn bộ", "view_network": "Mạng", "view_list": "Danh sách",
+        "search": "Tìm hàm", "search_none": "Không có hàm nào khớp. Thử tên ngắn hơn.",
+        "search_top": "Nên bắt đầu từ",
+        "direction_out": "Nó gọi tới đâu", "direction_in": "Ai gọi tới nó", "depth": "Số tầng",
+        "fit": "Vừa khung", "zoom_in": "Phóng to", "zoom_out": "Thu nhỏ",
+        "total": "{functions} hàm trong {files} file, {calls} lời gọi.",
+        "help_all": "Mỗi chấm là một hàm, vòng nhỏ là file, vòng lớn là thư mục. "
+                    "Cuộn để phóng to. Bấm một chấm để đọc code.",
+        "help_selected": "{name} gọi tới {out} hàm (đường tím) và được {into} hàm gọi (đường cam). "
+                         "Bấm chỗ trống để xem lại toàn bộ.",
+        "help_network": "{count} hàm. Bấm ô để đọc code, bấm đường nối để xem dòng gọi, bấm +N để mở thêm.",
+        "network_cut": "Chỉ vẽ {count} hàm đầu tiên. Hãy giảm số tầng, hoặc bắt đầu từ một hàm gần hơn.",
+        "alone_out": "Hàm này không gọi hàm nào khác có trong map.",
+        "alone_in": "Map chưa thấy ai gọi hàm này. Framework, route hoặc reflection vẫn có thể gọi nó.",
+        "canvas": "Toàn bộ {functions} hàm, gom theo thư mục. Hãy dùng ô tìm hoặc kiểu danh sách nếu dùng bàn phím.",
+        "group_other": "Thư mục khác", "folder_root": "(gốc)", "count_functions": "{count} hàm",
+        "current": "Hàm đang xem", "callers": "Ai gọi tới", "callees": "Nó gọi tới, theo thứ tự trong mã",
+        "behind": "Code đứng sau interface này",
+        "implementation": "Code hiện thực", "implements": "Hiện thực", "through": "Gọi qua {name}",
+        "interface": "interface", "line": "dòng {line}", "see_line": "Xem dòng {line}",
+        "unresolved": "Còn {count} lời gọi không có đích trong map",
+        "call_at": "Gọi {name} ở dòng {lines}",
+        "back": "Quay lại", "start_here": "Xem mạng từ hàm này", "open_target": "Mở {name}",
+        "open_more": "Mở thêm {count} hàm của {name}",
+        "changed": "File này đã đổi sau khi tạo map, hoặc không đọc được. Hãy tạo lại map để xem code.",
+        "code": "Code",
+    },
+}
+
+
+def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], language: str) -> dict:
+    """Turn the language-neutral map into page data. Nothing here depends on one language or adapter."""
+    root = repo.resolve(strict=True)
+    if output.parent.resolve(strict=True).is_relative_to(root):
+        raise ValueError("Write the page outside the repository, because it contains private source text")
+
+    nodes = {node["id"]: node for node in graph["nodes"]
+             if "path" in node and not any(fnmatch(node["path"], pattern) for pattern in exclude)}
+    calls = [edge for edge in graph["edges"] if edge["relation"] == "calls"
+             and edge["source"] in nodes and edge["target"] in nodes]
+    sites = graph.get("call_sites", [])
+    unresolved = [site["caller"] for site in sites if site.get("resolution") == "unresolved" and site["caller"] in nodes]
+    named = {name for name, node in nodes.items() if node["kind"] in _FUNCTIONS and not node["name"].startswith("<")}
+    if not named:
+        raise ValueError("This map has no functions to draw")
+
+    # Positions belong to the mapped bytes, so a file that differs is drawn without its text.
+    recorded = (graph.get("provenance") or {}).get("sources", {})
+    contents: dict[str, bytes | None] = {}
+    for path in dict.fromkeys(node["path"] for node in nodes.values()):
+        source, data = root / path, None
+        try:
+            if source.is_relative_to(root) and source.resolve(strict=True) == source and source.is_file():
+                data = source.read_bytes()
+        except OSError:
+            pass
+        contents[path] = data if data is not None and hashlib.sha256(data).hexdigest() == recorded.get(path) else None
+    lines = {path: (data or b"").split(b"\n") for path, data in contents.items()}
+
+    # The map does not say which function contains an unnamed one, such as a click handler. Walk up from its first
+    # line to the nearest named function whose block is still open there. Without one, the call belongs to the file.
+    whole_file = {node["path"]: name for name, node in nodes.items() if node["kind"] == "file"}
+    starts: dict[str, dict[int, str]] = defaultdict(dict)
+    for name in nodes:
+        if name in named:
+            starts[nodes[name]["path"]].setdefault(nodes[name]["line"], name)
+    shown = {name: name for name in nodes}
+    for name in {*(edge["source"] for edge in calls), *unresolved}:
+        node = nodes[name]
+        if not node["name"].startswith("<"):
+            continue
+        shown[name] = whole_file[node["path"]]
+        limit = None
+        for number in range(node["line"], 0, -1):
+            line = lines[node["path"]][number - 1] if number <= len(lines[node["path"]]) else b""
+            text = line.lstrip(b" \t")
+            depth = len(line) - len(text)
+            if not text.strip() or limit is not None and depth >= limit:
+                continue
+            if number in starts[node["path"]]:
+                shown[name] = starts[node["path"]][number]
+                break
+            # A line such as ") => {" continues a statement that starts above it at the same depth.
+            limit = depth + 1 if text[:1] in b")}]" else depth
+            if limit == 0:
+                break
+
+    used = {shown[edge[end]] for edge in calls for end in ("source", "target")}
+    drawn = [name for name in nodes if name in named or name in used]
+    number_of = {name: number for number, name in enumerate(drawn)}
+    paths = list(dict.fromkeys(nodes[name]["path"] for name in drawn))
+    place = {path: number for number, path in enumerate(paths)}
+    owners = {edge["target"]: nodes[edge["source"]] for edge in graph["edges"]
+              if edge["relation"] in _OWNERSHIP and edge["source"] in nodes}
+    missing = Counter(shown[name] for name in unresolved)
+    functions = []
+    for name in drawn:
+        node, owner = nodes[name], owners.get(name)
+        label = node["name"]
+        if node["kind"] == "constructor":
+            label = "new " + (owner or node)["name"]
+        elif owner:
+            label = f"{owner['name']}.{label}"
+        elif node["kind"] == "method":
+            # A method can be declared in another file than its type. Its qualified name still holds the type.
+            label = ".".join(node.get("qualified_name", label).rsplit(".", 2)[-2:])
+        functions.append({"name": label, "file": place[node["path"]], "line": node.get("line", 1),
+                          "interface": owner is not None and owner["kind"] == "interface", "unresolved": missing[name]})
+
+    # Mark a called name only where the source really holds it. The page counts UTF-16 units, the map counts bytes.
+    called = {(site["path"], site["line"], site["byte_column"]): site["name"] for site in sites}
+    rows = []
+    for edge in calls:
+        start, column, length = edge.get("byte_column", 0) - 1, 0, 0
+        name = called.get((edge["path"], edge["line"], start + 1), "")
+        text = lines[edge["path"]][edge["line"] - 1] if edge["line"] <= len(lines[edge["path"]]) else b""
+        if name and start >= 0 and text[start:].startswith(name.encode("utf-8")):
+            column = len(text[:start].decode("utf-8", "replace").encode("utf-16-le")) // 2
+            length = len(name.encode("utf-16-le")) // 2
+        rows.append([number_of[shown[edge["source"]]], number_of[shown[edge["target"]]], edge["line"], column, length])
+    implements = [[number_of[edge["source"]], number_of[edge["target"]]] for edge in graph["edges"]
+                  if edge["relation"] == "implements" and edge["source"] in named and edge["target"] in named]
+
+    files = [{"path": path, "text": None if contents[path] is None else contents[path].decode("utf-8", "replace")}
+             for path in paths]
+    # An escaped "<" keeps source text from ending the data block. The page then shows it only as text.
+    data = json.dumps({"labels": LABELS[language], "files": files, "functions": functions, "calls": rows,
+                       "implements": implements}, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
+    page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
+    page = page.replace("{{language}}", language).replace("{{data}}", data)
+    with output.open("x", encoding="utf-8", newline="\n") as target:
+        target.write(page)
+    return {"status": "created", "functions": len(functions), "calls": len(rows), "unresolved_calls": len(unresolved),
+            "files": len(files), "changed_files": sum(entry["text"] is None for entry in files)}

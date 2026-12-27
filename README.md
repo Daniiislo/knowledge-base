@@ -57,6 +57,21 @@ See the [runtime setup design](docs/specs/2026-12-21-runtime-setup.md) for
 approval and cache behavior. Claude Code manifests are included; host
 invocation in Claude Code was not verified for this preview.
 
+## Look at a source map
+
+From a clone of this repository, with the packages in
+`tools/source_map/requirements.txt`, turn a map into one local page. It shows
+every mapped function and call, for each language that the map resolves calls
+for, and opens the source at the line of a call.
+
+```text
+python -m tools.source_map view --graph kb-source-map.json --repo <project> --output <private folder>/map.html
+```
+
+The page contains source text, so the command refuses to write it into the
+project. Add `--exclude "*_test.go"` to leave out files, or `--language vi` for
+Vietnamese labels.
+
 ## Try the unreleased knowledge workflow
 
 The repository contains a candidate for building and reading reviewed knowledge.
