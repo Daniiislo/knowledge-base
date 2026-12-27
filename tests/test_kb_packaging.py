@@ -246,6 +246,10 @@ class StagedPluginTest(KnowledgeWorkspace):
                         cwd=self.root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("absolute", result.stderr)
+        result = launch(self.plugin, "build-knowledge", "dashboard", "--rules", self.root / "catalog.json", "draft.json",
+                        "--output", self.root / "page.html", cwd=self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("absolute", result.stderr)
 
     def test_reader_works_in_a_folder_without_git(self):
         catalog = self.catalog()

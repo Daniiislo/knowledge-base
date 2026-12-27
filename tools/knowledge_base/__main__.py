@@ -24,6 +24,7 @@ from tools.knowledge_base.maintain.freshness import (
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, review_page_digest,
 )
+from tools.knowledge_base.read.dashboard import LABELS, create_dashboard
 from tools.knowledge_base.read.retrieval import retrieve_pages
 
 
@@ -374,6 +375,13 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--envelope", type=Path, help="immutable single-response envelope containing draft and investigation")
     check.add_argument("--review", type=Path, help="proposed review; reports the digest it must record")
     check.set_defaults(run=_validate_draft)
+
+    dashboard = commands.add_parser("dashboard", help="write a private page that shows each rule beside its evidence")
+    dashboard.add_argument("--rules", type=Path, nargs=2, action="extend", required=True, metavar=("CATALOG", "DRAFT"),
+                           help="one capability; repeat to show several on one page")
+    dashboard.add_argument("--language", choices=sorted(LABELS), default="en", help="language of the page labels")
+    dashboard.add_argument("--output", type=Path, required=True, help="new HTML file; it contains private source text")
+    dashboard.set_defaults(run=create_dashboard)
 
     snapshot = commands.add_parser("snapshot", help="export approved claims as an immutable snapshot")
     snapshot.add_argument("--catalog", type=Path, required=True)

@@ -33,7 +33,9 @@ def main(plugin: Path, argv: list[str] | None = None) -> int:
         from tools.knowledge_base.__main__ import build_parser, main as knowledge
 
         args = build_parser().parse_args(argv)
-        if any(isinstance(value, Path) and not value.is_absolute() for value in vars(args).values()):
+        # An option that can be repeated holds a list of paths.
+        values = [item for value in vars(args).values() for item in (value if isinstance(value, list) else [value])]
+        if any(isinstance(value, Path) and not value.is_absolute() for value in values):
             raise ValueError("Use absolute paths for every file and folder option")
         # Windows may look for programs in the current folder, which could be the inspected checkout.
         os.chdir(plugin)
