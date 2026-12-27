@@ -14,7 +14,7 @@ from tools.knowledge_base.contracts import (
     read_json, unknown_provenance, validate,
 )
 from tools.knowledge_base.intake.catalog import load_catalog, private_output
-from tools.knowledge_base.intake.ingest import ingest_document, register_source, start_catalog
+from tools.knowledge_base.intake.ingest import document_blocks, ingest_document, register_source, start_catalog
 from tools.knowledge_base.intake.maps import record_map
 from tools.knowledge_base.intake.pdf import convert_pdf
 from tools.knowledge_base.maintain import freshness
@@ -24,6 +24,7 @@ from tools.knowledge_base.maintain.freshness import (
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, review_page_digest,
 )
+from tools.knowledge_base.read.dashboard import LABELS, create_dashboard
 from tools.knowledge_base.read.retrieval import retrieve_pages
 
 
@@ -239,7 +240,8 @@ def _check_changes(args) -> tuple[int, dict]:
     previous = validate(read_json(args.previous_catalog), "catalog")
     current = load_catalog(args.current_catalog)
     verify_current(current)
-    changes = detect_changes(previous, current, read_json(args.dependencies)["dependencies"])
+    changes = detect_changes(previous, current, read_json(args.dependencies)["dependencies"],
+                             document_blocks(current), args.recheck)
     if args.snapshot is not None:
         # A dependency record from another draft could miss an affected claim without any visible sign.
         require_base(_load_snapshot_folder(args.snapshot)["manifest"], changes)
@@ -262,7 +264,24 @@ def _check_changes(args) -> tuple[int, dict]:
         finish(changes)
     return 0, {"status": changes["status"], "synthesis_required": changes["synthesis_required"],
                "affected_claims": len(changes["affected_claim_ids"]), "overlay_updated": args.kb_root is not None,
+               "added_blocks": sum(len(entry["added"]) for entry in changes["document_blocks"].values()),
+               "moved_locators": len(changes["relocated"]), "nearby_claims": len(changes["nearby_claim_ids"]),
                "base_verified": args.kb_root is not None or args.snapshot is not None}
+
+
+def _carry_draft(args) -> tuple[int, dict]:
+    draft, changes = validate(read_json(args.draft), "draft"), validate(read_json(args.changes), "changes")
+    if canonical_digest(draft) != changes["draft_digest"]:
+        raise ValueError("The change record was made for another draft")
+    lost = {reference for entry in changes["document_blocks"].values() for reference in entry["removed"]}
+    update = {claim["id"]: [entry for entry in claim["locator_refs"] if entry in lost] for claim in draft["claims"]
+              if claim["id"] in changes["affected_claim_ids"]}
+    # Move citations only. What an affected claim says now is for the curator to write.
+    carried = {**draft, "source_manifest_digest": changes["current_manifest_digest"], "claims": [
+        {**claim, "locator_refs": [changes["relocated"].get(entry, entry) for entry in claim["locator_refs"]]}
+        for claim in draft["claims"]]}
+    _write_new(private_output(args.output, changes["inputs"]["current"]), carried)
+    return 0, {"status": "carried", "moved_locators": len(changes["relocated"]), "claims_to_update": update}
 
 
 def _propose_update(args) -> tuple[int, dict]:
@@ -357,6 +376,13 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--review", type=Path, help="proposed review; reports the digest it must record")
     check.set_defaults(run=_validate_draft)
 
+    dashboard = commands.add_parser("dashboard", help="write a private page that shows each rule beside its evidence")
+    dashboard.add_argument("--rules", type=Path, nargs=2, action="extend", required=True, metavar=("CATALOG", "DRAFT"),
+                           help="one capability; repeat to show several on one page")
+    dashboard.add_argument("--language", choices=sorted(LABELS), default="en", help="language of the page labels")
+    dashboard.add_argument("--output", type=Path, required=True, help="new HTML file; it contains private source text")
+    dashboard.set_defaults(run=create_dashboard)
+
     snapshot = commands.add_parser("snapshot", help="export approved claims as an immutable snapshot")
     snapshot.add_argument("--catalog", type=Path, required=True)
     snapshot.add_argument("--draft", type=Path, required=True)
@@ -384,11 +410,19 @@ def build_parser() -> argparse.ArgumentParser:
     changes.add_argument("--dependencies", type=Path, required=True, help="validate-draft result for the snapshot")
     changes.add_argument("--output", type=Path, required=True)
     changes.add_argument("--snapshot", type=Path, help="folder of the snapshot that the dependencies must belong to")
+    changes.add_argument("--recheck", action="append", default=[], metavar="CLAIM",
+                         help="also treat this claim as affected; repeat as needed")
     changes.add_argument("--kb-root", type=Path, help="with the next three options, update the freshness overlay")
     changes.add_argument("--snapshot-id")
     changes.add_argument("--expected-status-digest", help="current SHA-256 of status.json, or absent")
     changes.add_argument("--expected-index-digest", help="current SHA-256 of index.md, which must link the snapshot")
     changes.set_defaults(run=_check_changes)
+
+    carry = commands.add_parser("carry-draft", help="copy the reviewed draft to the new sources and move its citations")
+    carry.add_argument("--draft", type=Path, required=True, help="draft behind the active snapshot")
+    carry.add_argument("--changes", type=Path, required=True)
+    carry.add_argument("--output", type=Path, required=True)
+    carry.set_defaults(run=_carry_draft)
 
     propose = commands.add_parser("propose-update", help="describe a bounded correction for review")
     propose.add_argument("--snapshot", type=Path, required=True, help="folder of the active snapshot")

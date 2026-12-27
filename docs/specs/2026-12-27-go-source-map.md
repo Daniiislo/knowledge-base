@@ -65,6 +65,7 @@ This shows that omitting third-party packages costs almost nothing on these two 
 - `go.work`, `vendor` and `replace` are not followed. Affected calls stay unresolved.
 - Check `_test.go` files together with their package. Their calls can reach production code, but production code never points to a test declaration.
 - Evaluate build constraints for one stated platform: `linux/amd64` with cgo off by default, with optional settings for another platform or tags. A file outside that platform keeps its file node and gets the diagnostic `excluded_by_build_constraint`. The map identity records these settings.
+- A damaged or unfinished file gets `syntax_error` at its real position and does not stop the scan. Its valid parts are kept. Without a package name, it keeps only its file node. A module or import path that is empty, unprintable or longer than 1,024 bytes is ignored. An identifier longer than 4,096 characters is still refused.
 
 ### Interface implementations
 

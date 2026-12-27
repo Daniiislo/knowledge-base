@@ -82,5 +82,6 @@ Profile nhận `helper` và `goroot`, cùng các tùy chọn `goos`, `goarch` v�
 - Phần 2 giữ kết quả của phần 1: 12.186/12.190 và 2.300/2.300 lời gọi khớp, hơn trước một lời gọi, vì kiểu của lời gọi thứ năm nay còn giữ tên. Phép chuyển sang một kiểu bị thiếu mà khai báo có nhắc tên không còn bị ghi là lời gọi chưa phân giải. Mọi method nay đều có nơi sở hữu, kể cả khi khác file.
 - Các lần quét lặp lại cho kết quả giống hệt nhau. Đầu ra của fixture Markdown, JavaScript và TypeScript không đổi, trừ mã băm của công cụ.
 - Giới hạn đã biết: hai server báo 66 và 12 kiểu có nhúng một kiểu bị thiếu, phần lớn là model cơ sở dữ liệu. `query` in mọi chẩn đoán của map, nên đầu ra của nó dài thêm bấy nhiêu mục.
-- Chưa chạy: Windows, Python 3.14, các phiên bản Go khác, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
+- Bản sửa sau khi merge phần 1 theo review: file viết dở, chú thích `//line` đứng trước lỗi cú pháp hoặc đường dẫn module, import không dùng được không còn làm dừng lần quét. Khi chưa có phần 2, 38 test Go đã chạy trên Windows x64 với Go 1.26.12 và Python 3.14; ba test trong đó dùng chương trình giả kiểu POSIX nên bị bỏ qua ở đây. Khi có cả phần 2, toàn bộ 55 test Go đạt trên macOS arm64.
+- Chưa chạy: phần 2 trên Windows hoặc Python 3.14, các phiên bản Go ngoài 1.26, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
 - Việc tiếp theo: chủ dự án xem diff của phần 2, sau đó làm phần 3.

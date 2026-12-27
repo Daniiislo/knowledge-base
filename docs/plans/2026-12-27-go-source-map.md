@@ -82,5 +82,6 @@ The profile takes `helper` and `goroot`, with optional `goos`, `goarch` and `tag
 - Slice 2 kept slice 1 results: 12,186 of 12,190 and 2,300 of 2,300 calls match, one more than before, because the type of the fifth call now keeps its name. Conversions to a missing type that a declaration names are no longer listed as unresolved calls. Every method now has an owner, also across files.
 - Repeated scans were identical. Output for Markdown, JavaScript and TypeScript fixtures stayed the same apart from the tool digest.
 - Known limits: the servers report 66 and 12 types that embed a missing type, mostly database models. `query` prints every diagnostic of the map, so its output grows by that number of entries.
-- Not run: Windows, Python 3.14, other Go versions, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
+- Review fixes after the slice 1 merge: an unfinished file, a `//line` comment before a syntax error, or an unusable module or import path no longer stops the scan. Without slice 2, 38 Go tests run on Windows x64 with Go 1.26.12 and Python 3.14; three of them use a POSIX stand-in and are skipped there. With slice 2, all 55 Go tests pass on macOS arm64.
+- Not run: slice 2 on Windows or Python 3.14, Go versions other than 1.26, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
 - Next action: owner reviews the slice 2 diff, then slice 3.

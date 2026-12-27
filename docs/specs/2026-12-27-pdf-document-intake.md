@@ -27,8 +27,9 @@ The Markdown file holds only content from the PDF. The report names the PDF by h
 
 - Headings keep their level. Paragraphs, captions and list items become separate paragraphs.
 - Each table row becomes one paragraph in the form `Header: cell | Header: cell`, so it has its own locator.
-- A merged first cell is empty in the rows below it. The row then repeats the value with the mark `[row above]`, so a reader can see that the converter filled it in. Row and column spans are used when the PDF states them.
-- Word splits a table row at a page break into two rows. They are joined only when the second part starts with a lower-case letter, the first part is near the end of one page and the second part is near the start of the next. The report counts joined rows.
+- A merged first cell is empty in the rows below it. The row then repeats the value with the mark `[row above]`, so a reader can see that the converter filled it in. Row and column spans are used when the PDF states them, for headers as well as values.
+- The first row supplies the headers only when all its text is in header cells and the PDF does not mark them all as row headers. If its last cell is empty and not a header cell, the PDF must state a column scope. A header cell beside a value names its own row, so that row stays a normal row without labels. A header that covers several columns names each of them. A second header row stays a separate paragraph.
+- Word splits a table row at a page break into two rows. They are joined only when the second part starts with a lower-case letter, the first part is near the end of one page and the second part is near the start of the next. A row that starts with its own header cell is never joined to the row above. The report counts joined rows.
 - A figure becomes `[Figure not readable as text: <alternative text>]`. An empty table keeps its headers and is marked as empty.
 - Text that looks like Markdown structure, such as a leading `#`, is escaped, so a document cannot create headings by accident.
 - The report lists up to 20 words from the PDF text layer that are absent from the result. Page headers and page numbers can appear there.
@@ -55,7 +56,7 @@ The Markdown file holds only content from the PDF. The report names the PDF by h
 - Native DOCX input. A tagged PDF export or a Markdown conversion covers it for now.
 - Page numbers in locators.
 - Change detection by row. An edited document still flags every claim that cites it.
-- Windows, until it has been run there.
+- The installed plugin.
 
 ## Acceptance
 
