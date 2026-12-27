@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -55,8 +56,17 @@ class PdfWorkspace(unittest.TestCase):
         self.output = self.docs / "source.md"
 
 
-@unittest.skipIf(sys.platform == "win32", "The stand-in Poppler programs are POSIX scripts")
 class PdfStructureTest(PdfWorkspace):
+    def setUp(self):
+        super().setUp()
+        if sys.platform == "win32":
+            # Windows cannot start a script by its first line, so name the interpreter for the stand-ins.
+            start = subprocess.run
+            patch = mock.patch("tools.knowledge_base.intake.pdf.subprocess.run",
+                               lambda command, **options: start([sys.executable, *command], **options))
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def programs(self, structure=(), *, pages=(), info=INFO, extra=""):
         """Install stand-in Poppler programs that print a synthetic structure and text layer."""
         lines = ["Document", *("  " + line for block in structure for line in block)]
@@ -108,6 +118,70 @@ class PdfStructureTest(PdfWorkspace):
             element("TR", cell("wide", "/ColSpan 2"), cell("z")))])
         self.assertEqual(blocks, ["A: one | B: tall | C: x", "A: two | B: tall [row above] | C: y", "A: wide | B: | C: z"])
         self.assertEqual(report["filled_cells"], 1)
+
+    def test_header_cell_beside_a_value_names_its_row(self):
+        for notes in ("", "/Scope /Row"):
+            with self.subTest(notes=notes):
+                rows = [element("TR", element("TH", code, notes=notes), element("TD", rule))
+                        for code, rule in (("NB-01", "Only the owner."), ("NB-02", ""), ("NB-03", "No open comments."))]
+                blocks, report = self.convert([element("Table", *rows)])
+                self.assertEqual(blocks, ["NB-01 | Only the owner.", "NB-02 |", "NB-03 | No open comments."])
+                self.assertEqual(report["rows"], 3)
+                self.output.unlink()
+
+    def test_first_row_with_an_empty_value_is_not_a_header(self):
+        blocks, _ = self.convert([element("Table", element("TR", element("TH", "NB-01"), element("TD", "")),
+                                          element("TR", element("TH", "NB-02"), element("TD", "Rule")))])
+        self.assertEqual(blocks, ["NB-01 |", "NB-02 | Rule"])
+
+    def test_stated_scope_decides_what_a_header_cell_names(self):
+        def first(scope, *last):
+            return element("Table", element("TR", *(element("TH", name, notes=scope) for name in ("Code", "Rule")), *last),
+                           element("TR", *(element("TD", value) for value in ("NB-01", "Own", "x")[:2 + len(last)])))
+        for structure, expected in (
+                (first("/Scope /Row"), ["Code | Rule", "NB-01 | Own"]),
+                (first("/Scope /Column", element("TD", "")), ["Code: NB-01 | Rule: Own | x"])):
+            with self.subTest(expected=expected):
+                self.assertEqual(self.convert([structure])[0], expected)
+                self.output.unlink()
+
+    def test_rows_with_their_own_header_are_not_joined_at_a_page_break(self):
+        rows = [element("TR", element("TH", name), element("TD", kind)) for name, kind in (
+            ("amount", "number"), ("comment", "text"))]
+        blocks, report = self.convert([element("Table", *rows)], pages=("amount number", "comment text"))
+        self.assertEqual((blocks, report["joined_rows"]), (["amount | number", "comment | text"], 0))
+
+    def test_column_headers_beside_an_empty_corner_still_apply(self):
+        blocks, _ = self.convert([element(
+            "Table", element("TR", element("TD", ""), element("TH", "Read"), element("TH", "Write")),
+            element("TR", element("TH", "Owner"), element("TD", "Yes"), element("TD", "No")))])
+        self.assertEqual(blocks, ["Owner | Read: Yes | Write: No"])
+
+    def test_wide_header_names_every_column_below_it(self):
+        blocks, report = self.convert([element(
+            "Table", element("TR", element("TH", "Identity", notes="/ColSpan 2"), element("TH", "Permission")),
+            element("TR", element("TD", "NB-01"), element("TD", "Notebook"), element("TD", "Owner only")),
+            element("TR", element("TH", "Identity", notes="/ColSpan 2"), element("TH", "Permission")))])
+        self.assertEqual(blocks, ["Identity: NB-01 | Identity: Notebook | Permission: Owner only"])
+        self.assertEqual(report["rows"], 1)
+
+    def test_header_that_spans_rows_does_not_shift_the_second_header_row(self):
+        blocks, _ = self.convert([element(
+            "Table", element("TR", element("TH", "ID", notes="/RowSpan 2"), element("TH", "Rights", notes="/ColSpan 2")),
+            element("TR", element("TH", "Read"), element("TH", "Write")),
+            element("TR", element("TD", "NB-01"), element("TD", "Yes"), element("TD", "No")))])
+        self.assertEqual(blocks, ["ID: ID [row above] | Rights: Read | Rights: Write",
+                                  "ID: NB-01 | Rights: Yes | Rights: No"])
+
+    def test_cell_that_spans_rows_and_columns_keeps_its_width(self):
+        head = element("TR", *(element("TH", name) for name in "ABC"))
+        blocks, report = self.convert([element(
+            "Table", head, element("TR", element("TD", "Group", notes="/RowSpan 3\n/ColSpan 2"), element("TD", "Rule 1")),
+            element("TR", element("TD", "Rule 2")), element("TR", element("TD", "Rule 3")),
+            element("TR", *(element("TD", value) for value in "xyz")))])
+        self.assertEqual(blocks, ["A: Group | B: | C: Rule 1", "A: Group [row above] | B: | C: Rule 2",
+                                  "A: Group [row above] | B: | C: Rule 3", "A: x | B: y | C: z"])
+        self.assertEqual(report["filled_cells"], 2)
 
     def test_row_split_by_a_page_break_is_joined(self):
         rows = [table(("Item", "Text"), ("Label", "shown after"), ("on save", "the first review"))]
@@ -167,11 +241,14 @@ class PdfStructureTest(PdfWorkspace):
     def test_unsuitable_files_are_refused(self):
         plain = self.root / "plain.pdf"
         plain.write_bytes(b"not a pdf")
-        linked = self.root / "linked.pdf"
-        linked.symlink_to(self.pdf)
         self.programs([element("P", "Text")])
         self.refuse("not a PDF", input=plain)
-        self.refuse("without links", input=linked)
+        linked = self.root / "linked.pdf"
+        # A Windows account may lack the privilege to create a link; the other refusals still apply.
+        with contextlib.suppress(OSError):
+            linked.symlink_to(self.pdf)
+        if linked.is_symlink():
+            self.refuse("without links", input=linked)
         self.refuse("absolute", input="source.pdf")
         self.refuse("absolute", poppler="poppler")
         self.refuse("Poppler", poppler=self.docs)

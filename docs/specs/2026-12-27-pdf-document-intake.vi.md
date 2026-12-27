@@ -27,8 +27,9 @@ File Markdown chỉ chứa nội dung lấy từ PDF. Báo cáo định danh PDF
 
 - Tiêu đề giữ nguyên cấp. Đoạn văn, chú thích và mục danh sách thành các đoạn riêng.
 - Mỗi dòng bảng thành một đoạn dạng `Tiêu đề cột: ô | Tiêu đề cột: ô`, nên có địa chỉ trích dẫn riêng.
-- Ô đầu bị gộp sẽ trống ở các dòng bên dưới. Dòng đó lặp lại giá trị kèm dấu `[row above]` để người đọc thấy đây là phần do bộ chuyển đổi điền. Khi PDF có ghi số dòng, số cột gộp thì dùng thông tin đó.
-- Word tách một dòng bảng thành hai khi gặp ngắt trang. Hai phần chỉ được ghép khi phần sau bắt đầu bằng chữ thường, phần trước nằm gần cuối một trang và phần sau nằm gần đầu trang kế tiếp. Báo cáo đếm số dòng đã ghép.
+- Ô đầu bị gộp sẽ trống ở các dòng bên dưới. Dòng đó lặp lại giá trị kèm dấu `[row above]` để người đọc thấy đây là phần do bộ chuyển đổi điền. Khi PDF có ghi số dòng, số cột gộp thì dùng thông tin đó, cho cả ô tiêu đề lẫn ô giá trị.
+- Dòng đầu chỉ được dùng làm tiêu đề cột khi mọi chữ của nó nằm trong ô tiêu đề và PDF không ghi tất cả là tiêu đề của dòng. Nếu ô cuối trống và không phải ô tiêu đề, PDF phải ghi rõ phạm vi cột. Ô tiêu đề nằm cạnh một giá trị là tên của chính dòng đó, nên dòng này vẫn là dòng thường, không có nhãn. Tiêu đề phủ nhiều cột được dùng cho từng cột. Dòng tiêu đề thứ hai vẫn là một đoạn riêng.
+- Word tách một dòng bảng thành hai khi gặp ngắt trang. Hai phần chỉ được ghép khi phần sau bắt đầu bằng chữ thường, phần trước nằm gần cuối một trang và phần sau nằm gần đầu trang kế tiếp. Dòng bắt đầu bằng ô tiêu đề của chính nó không bao giờ được ghép vào dòng trên. Báo cáo đếm số dòng đã ghép.
 - Hình trở thành `[Figure not readable as text: <chữ thay thế>]`. Bảng trống vẫn giữ tiêu đề cột và được ghi là trống.
 - Chữ trông giống cấu trúc Markdown, như dấu `#` ở đầu dòng, được thoát ký tự, để tài liệu không vô tình tạo ra tiêu đề.
 - Báo cáo liệt kê tối đa 20 từ có trong lớp chữ của PDF nhưng không có trong kết quả. Đầu trang và số trang có thể xuất hiện ở đây.
@@ -55,7 +56,7 @@ File Markdown chỉ chứa nội dung lấy từ PDF. Báo cáo định danh PDF
 - Nhận DOCX trực tiếp. Hiện dùng PDF xuất kèm cấu trúc hoặc bản chuyển sang Markdown.
 - Số trang trong địa chỉ trích dẫn.
 - Phát hiện thay đổi theo từng dòng. Tài liệu bị sửa vẫn đánh dấu mọi claim trích dẫn nó.
-- Windows, cho tới khi được chạy ở đó.
+- Plugin đã cài.
 
 ## Tiêu chí chấp nhận
 
