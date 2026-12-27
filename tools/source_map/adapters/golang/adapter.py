@@ -8,7 +8,9 @@ from pathlib import Path
 import re
 import subprocess
 
-from tools.source_map.models import BatchFileFacts, CallSite, CallTarget, Diagnostic, FileFacts
+from tools.source_map.models import (
+    BatchFileFacts, CallSite, CallTarget, DeclarationRelation, Diagnostic, FileFacts,
+)
 from tools.source_map.pipeline.batch import BatchAdapter
 
 
@@ -20,9 +22,14 @@ _MAX_OUTPUT = 64 * 1024 * 1024
 _KINDS = frozenset({"module", "function", "method", "struct", "interface", "type", "type_alias",
                     "field", "variable", "constant"})
 _CALLABLE = frozenset({"function", "method"})
+# Allowed source and target kinds. A type declared from another type, such as "type A B", keeps the kind "type".
+_RELATED = {"implements": frozenset({("struct", "interface"), ("struct", "type"), ("type", "interface"),
+                                     ("type", "type"), ("method", "method")}),
+            "method": frozenset({("struct", "method"), ("type", "method")})}
 _REASONS = frozenset({"external_target", "dynamic_call", "missing_type_information", "outside_scope"})
 _DIAGNOSTICS = frozenset({"syntax_error", "module_context_missing", "excluded_by_build_constraint",
-                          "unsupported_module_file"})
+                          "unsupported_module_file", "implementation_context_missing",
+                          "generic_implementation_unsupported"})
 
 
 def _require(condition: object) -> None:
@@ -75,7 +82,7 @@ def explicit_adapter(options: dict[str, str]) -> BatchAdapter:
             facts = {}
             for path, record in rows.items():
                 _require(isinstance(record, dict) and record.keys() == {
-                    "declarations", "members", "imports", "packages", "sites", "diagnostics"})
+                    "declarations", "members", "imports", "packages", "sites", "relations", "diagnostics"})
                 entry = facts[path] = FileFacts("go", [])
                 for index, (kind, name, qualified, line) in enumerate(record["declarations"]):
                     _require(kind in _KINDS and _text(name) and _text(qualified) and _integer(line, 1, len(lines[path])))
@@ -117,7 +124,16 @@ def explicit_adapter(options: dict[str, str]) -> BatchAdapter:
                         CallSite(caller, receiver if _text(receiver) else None, name, line, column, count))
                     targets.append(target)
                     reasons.append(reason)
-                result[path] = BatchFileFacts(facts[path], tuple(targets), tuple(reasons))
+                relations = []
+                for relation, source, target, line in record["relations"]:
+                    for end in (source, target):
+                        _require(isinstance(end, list) and len(end) == 2 and end[0] in facts
+                                 and _integer(end[1], 0, len(facts[end[0]].declarations) - 1))
+                    kinds = tuple(facts[name].declarations[index][0] for name, index in (source, target))
+                    _require(relation in _RELATED and kinds in _RELATED[relation]
+                             and path in (source[0], target[0]) and _integer(line, 1, len(lines[path])))
+                    relations.append(DeclarationRelation(CallTarget(*source), CallTarget(*target), relation, line))
+                result[path] = BatchFileFacts(facts[path], tuple(targets), tuple(reasons), relations=tuple(relations))
             return result
         except (KeyError, TypeError, ValueError, RecursionError) as exc:
             raise ValueError("Go helper returned invalid source-map facts") from exc

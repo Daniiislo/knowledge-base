@@ -31,6 +31,7 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
     batch_context = []
     batch_ids = {}
     batch_calls = []
+    batch_relations = []
     batch_modules = []
 
     # Reuse one node when multiple files import or declare the same namespace.
@@ -146,6 +147,7 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
             batch_calls.extend(zip(
                 graph["call_sites"][first_call:], record.targets, record.reasons, strict=True,
             ))
+            batch_relations.extend((relative, entry) for entry in record.relations)
 
     # Only assembly can translate a verified declaration reference to a graph ID.
     for site, target, reason in batch_calls:
@@ -165,6 +167,16 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
                 "relation": "calls", "path": site["path"], "line": site["line"],
                 "byte_column": site["byte_column"], "confidence": "INFERRED", **evidence,
                 **({"conditional": True} if site.get("conditional") else {}),
+            })
+
+    # A relation can join two files, so link it only after every file has its IDs.
+    for relative, entry in batch_relations:
+        # Either file may have disappeared between inventory and assembly.
+        if entry.source.path in batch_ids and entry.target.path in batch_ids:
+            graph["edges"].append({
+                "source": batch_ids[entry.source.path][entry.source.declaration_index],
+                "target": batch_ids[entry.target.path][entry.target.declaration_index],
+                "relation": entry.relation, "path": relative, "line": entry.line, "confidence": "INFERRED",
             })
 
     # Module references target file nodes, not symbols.

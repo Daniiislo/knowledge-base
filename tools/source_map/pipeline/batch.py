@@ -6,7 +6,9 @@ from pathlib import Path
 import stat
 from types import MappingProxyType
 
-from tools.source_map.models import BatchFileFacts, CallTarget, Diagnostic, FileFacts, ModuleReference
+from tools.source_map.models import (
+    BatchFileFacts, CallTarget, DeclarationRelation, Diagnostic, FileFacts, ModuleReference,
+)
 
 
 _REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -54,6 +56,13 @@ def _index(value: int, count: int) -> bool:
     return type(value) is int and 0 <= value < count
 
 
+def _validate_target(target: CallTarget, records: dict[str, BatchFileFacts]) -> None:
+    if target.path not in records:
+        raise ValueError("Batch adapter returned a target outside its approved inputs")
+    if not _index(target.declaration_index, len(records[target.path].facts.declarations)):
+        raise ValueError("Batch adapter returned an invalid target declaration index")
+
+
 def _validate(adapter: BatchAdapter, records: dict[str, BatchFileFacts]) -> None:
     for record in records.values():
         allowed = adapter.output_languages or {adapter.language}
@@ -81,10 +90,14 @@ def _validate(adapter: BatchAdapter, records: dict[str, BatchFileFacts]) -> None
                 raise ValueError("Batch adapter returned an invalid resolved outcome")
             if target.target_evidence not in {None, "declaration_only"}:
                 raise ValueError("Batch adapter returned invalid target evidence")
-            if target.path not in records:
-                raise ValueError("Batch adapter returned a target outside its approved inputs")
-            if not _index(target.declaration_index, len(records[target.path].facts.declarations)):
-                raise ValueError("Batch adapter returned an invalid target declaration index")
+            _validate_target(target, records)
+        for entry in record.relations:
+            if (not isinstance(entry, DeclarationRelation) or type(entry.line) is not int or entry.line < 1
+                    or not isinstance(entry.relation, str) or not entry.relation.isidentifier()
+                    or any(not isinstance(end, CallTarget) for end in (entry.source, entry.target))):
+                raise ValueError("Batch adapter returned an invalid declaration relation")
+            _validate_target(entry.source, records)
+            _validate_target(entry.target, records)
 
 
 def prepare_batches(root: Path, paths: list[str], adapters: tuple[BatchAdapter, ...], *,
