@@ -1,6 +1,6 @@
 # Go source map plan
 
-Status: approved by the owner on 2026-12-27. Slice 1 is done locally; slices 2 to 4 are not started. Implements the [Go source map spec](../specs/2026-12-27-go-source-map.md). [Vietnamese companion](2026-12-27-go-source-map.vi.md).
+Status: approved by the owner on 2026-12-27. Slices 1 and 2 are done; slices 3 and 4 are not started. Implements the [Go source map spec](../specs/2026-12-27-go-source-map.md). [Vietnamese companion](2026-12-27-go-source-map.vi.md).
 
 Each slice can be verified alone and ends with a reviewable diff. Stop after a slice if its checks fail.
 
@@ -77,8 +77,12 @@ The profile takes `helper` and `goroot`, with optional `goos`, `goarch` and `tag
 - Accepted decisions: the spec, both owner decisions and the installation of the three pinned packages outside the repository.
 - Slice 1 tests: 34 Go tests pass on macOS arm64 with Go 1.26.0 and Python 3.13. The existing suite gives the same result as before the change: 382 passed, 6 failed, 3 collection errors, 71 skipped. The existing failures come from the platform, the Python version or a missing Roslyn configuration.
 - Private servers, test files included: 12,185 of 12,190 and 2,300 of 2,300 in-repository calls match the baseline with third-party packages, with no different target. Four of the five missing calls go through an unnamed interface, which has no declaration to point to. The fifth depends on a third-party type.
+- Slice 2 tests: 51 Go tests and 6 shared adapter tests pass on the same machine, 19 of them new. Breaking any of eight interface rules makes at least one test fail. The existing suite gives the same failures as before; its two extra passes are the new shared tests.
+- Slice 2 on the private servers, test files excluded: 117 of 117 and 30 of 30 type and interface pairs match the baseline with third-party packages, with no wrong pair. Ten interfaces chosen before the implementation were also compared with a text search of the source. Every edge was correct. The types that matched by name only had another signature or were text inside a string, except one test type that cannot import the package of the interface.
+- Slice 2 kept slice 1 results: 12,186 of 12,190 and 2,300 of 2,300 calls match, one more than before, because the type of the fifth call now keeps its name. Conversions to a missing type that a declaration names are no longer listed as unresolved calls. Every method now has an owner, also across files.
 - Repeated scans were identical. Output for Markdown, JavaScript and TypeScript fixtures stayed the same apart from the tool digest.
-- Known limit: a method declared in another file than its type has the type in its qualified name, but no ownership edge. Slice 2 adds relations between files.
-- Review fixes after the merge: an unfinished file, a `//line` comment before a syntax error, or an unusable module or import path no longer stops the scan. 38 Go tests run on Windows x64 with Go 1.26.12 and Python 3.14; three of them use a POSIX stand-in and are skipped there.
-- Not run: Go versions other than 1.26, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
-- Next action: owner reviews the slice 1 diff, then slice 2.
+- Known limits: the servers report 66 and 12 types that embed a missing type, mostly database models. `query` prints every diagnostic of the map, so its output grows by that number of entries.
+- Review fixes after the slice 1 merge: an unfinished file, a `//line` comment before a syntax error, or an unusable module or import path no longer stops the scan. Without slice 2, 38 Go tests run on Windows x64 with Go 1.26.12 and Python 3.14; three of them use a POSIX stand-in and are skipped there.
+- Slice 2 after that merge: a damaged interface or method signature could match on its valid part, for example when Git conflict markers cut an interface short. Such declarations are now reported instead of compared. All 56 Go tests pass on macOS arm64, and the maps of both private servers did not change.
+- Not run: slice 2 on Windows or Python 3.14, Go versions other than 1.26, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
+- Next action: owner reviews the slice 2 diff, then slice 3.

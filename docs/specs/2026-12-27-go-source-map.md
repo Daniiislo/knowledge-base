@@ -1,6 +1,6 @@
 # Go source map
 
-Status: approved by the owner on 2026-12-27, including both owner decisions. Slice 1 is implemented locally; see the plan's checkpoint. [Vietnamese companion](2026-12-27-go-source-map.vi.md). [Plan](../plans/2026-12-27-go-source-map.md).
+Status: approved by the owner on 2026-12-27, including both owner decisions. Slices 1 and 2 are implemented; see the plan's checkpoint. Slice 2 clarified the accepted text; see [Refinements from slice 2](#refinements-from-slice-2). [Vietnamese companion](2026-12-27-go-source-map.vi.md). [Plan](../plans/2026-12-27-go-source-map.md).
 
 This spec follows the [product architecture](../PRODUCT_DESIGN.md), the [compiler adapter decision](../decisions/2026-12-18-source-map-compiler.md) and the [layout decision](../decisions/2026-12-18-source-map-layout.md).
 
@@ -22,7 +22,7 @@ A `.go` file currently becomes one file node with the reason `unsupported_langua
 
 A small helper written in Go parses the approved files and checks their types with `go/parser` and `go/types` from the standard library. It has no third-party dependency. Python starts it as a batch adapter, as it does for the TypeScript compiler, and validates everything it returns.
 
-Third-party packages are not loaded. The helper replaces each one with an empty package and continues past the resulting type errors.
+Third-party packages are not loaded. The helper replaces each one with a stand-in package and continues past the resulting type errors. The stand-in holds only the names of the types that approved methods, structs and interfaces use.
 
 ### Alternatives considered
 
@@ -72,6 +72,30 @@ This shows that omitting third-party packages costs almost nothing on these two 
 - Emit `implements` from a type to an interface, and from its method to the interface method, when `types.Implements` confirms it. Both must be declared in the approved files.
 - Skip empty interfaces and interfaces used only as type constraints. If a type or an interface embeds something that was not loaded, emit no edge and report it.
 - An `implements` edge means that a type can be used there. It does not say which type runs.
+- Compare types and interfaces of one module only, or of one package when no `go.mod` is approved. Test types can implement production interfaces, but no edge leads from production code to a test declaration.
+- A missing package's type matches only the same import path and name. If a signature still contains an unknown type, emit no edge.
+- Report `implementation_context_missing` for an embedded type or a signature that was not loaded, and `generic_implementation_unsupported` for a generic type or interface. Compare a type or interface that embeds one instance, such as `Repo[int]`, normally.
+- Link a method to its type with `method` even when they are in different files.
+- Do not compare a type, an interface or a method signature that contains a syntax error, or a type that takes methods from one. Report `implementation_context_missing`. An error inside a function body does not matter.
+
+### Refinements from slice 2
+
+The first three bullets above were accepted before the implementation. Slice 2 kept them and added the last five. Details:
+
+- **Names of missing types.** The type checker treats every unknown type as the same type. With empty packages, `Save(a.X)` therefore matched `Save(b.Y)`. The table shows the effect on the two private servers. The baseline loads all third-party packages.
+
+| Type and interface pairs, test files excluded | Server A | Server B |
+| --- | ---: | ---: |
+| Baseline | 117 | 30 |
+| Empty packages: found / wrong | 2,411 / 2,294 | 111 / 81 |
+| Empty packages, signatures with unknown types skipped: found / wrong | 106 / 0 | 30 / 0 |
+| Stand-in packages with type names: found / wrong | 117 / 0 | 30 / 0 |
+
+- **Generics.** `types.Implements` does not define a result for a generic type without type arguments.
+- **"Interfaces used only as type constraints"** means interfaces that Go allows only as constraints, such as `interface{ ~int }`. An interface with methods only is compared, even if the project uses it as a constraint.
+- **Interfaces are not listed as implementations of other interfaces.** A type that satisfies both gets an edge to each.
+- **Types declared inside a function** have no declaration in the map, so they get no edge.
+- **A test type in package `p` whose methods use types of `p`** gets no edge to an interface in a package that imports `p`. Go does not let the tests inside `p` import that package.
 
 ### Goravel routes
 
@@ -99,6 +123,10 @@ Source reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe
 | Separate extraction and assembly | Yes | Same |
 | Call targets | Tree-sitter plus rules for receivers, fields and imports | The Go type checker |
 | Interface implementations | Compares method names; confidence falls as candidates grow | Compares full signatures; no edge when types are incomplete |
+| Interface with more than 10 matching types | Skipped, because name matches say little by then | Kept, because every match is checked |
+| Method that comes from an embedded type | Not matched | Matched; the edge starts at the method that is promoted |
+| Interface that embeds an unknown interface, is empty or has a type set | Skipped | Same; the unknown one is also reported |
+| Recorded result | `dispatches_to` between methods only | `implements` between the types and between the methods |
 | Method values passed as arguments | Recorded as indirect calls | Only for route handlers in this version |
 | Goravel routes | None found in the reviewed files | Route declarations with full paths |
 

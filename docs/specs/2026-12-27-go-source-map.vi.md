@@ -1,6 +1,6 @@
 # Source map cho Go
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-27, gồm cả hai quyết định. Phần 1 đã làm xong ở máy cục bộ; xem điểm dừng trong kế hoạch. [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-go-source-map.vi.md).
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27, gồm cả hai quyết định. Phần 1 và phần 2 đã làm xong; xem điểm dừng trong kế hoạch. Phần 2 có làm rõ thêm nội dung đã duyệt; xem [Điểm làm rõ từ phần 2](#điểm-làm-rõ-từ-phần-2). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-go-source-map.vi.md).
 
 Spec này theo [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md), [quyết định về adapter dùng compiler](../decisions/2026-12-18-source-map-compiler.vi.md) và [quyết định về bố cục](../decisions/2026-12-18-source-map-layout.vi.md).
 
@@ -22,7 +22,7 @@ Hiện một file `.go` chỉ thành một node file với lý do `unsupported_l
 
 Một chương trình phụ nhỏ viết bằng Go sẽ phân tích các file đã duyệt và kiểm tra kiểu bằng `go/parser` và `go/types` của thư viện chuẩn. Nó không phụ thuộc gói bên thứ ba. Python khởi chạy nó như một batch adapter, giống cách làm với TypeScript compiler, và kiểm tra mọi dữ liệu trả về.
 
-Các gói bên thứ ba không được nạp. Chương trình phụ thay mỗi gói bằng một gói rỗng và đi tiếp qua các lỗi kiểu phát sinh.
+Các gói bên thứ ba không được nạp. Chương trình phụ thay mỗi gói bằng một gói thế chỗ và đi tiếp qua các lỗi kiểu phát sinh. Gói thế chỗ chỉ giữ tên các kiểu mà method, struct và interface đã duyệt dùng tới.
 
 ### Các phương án đã cân nhắc
 
@@ -72,6 +72,30 @@ Kết quả cho thấy bỏ gói bên thứ ba gần như không mất gì ở h
 - Tạo `implements` từ kiểu tới interface, và từ method của kiểu tới method của interface, khi `types.Implements` xác nhận. Cả hai phải được khai báo trong các file đã duyệt.
 - Bỏ qua interface rỗng và interface chỉ dùng làm ràng buộc kiểu. Nếu kiểu hoặc interface nhúng một thành phần chưa được nạp, không tạo cạnh và báo lại.
 - Cạnh `implements` nghĩa là kiểu đó dùng được ở vị trí này. Nó không cho biết kiểu nào thực sự chạy.
+- Chỉ so kiểu và interface trong cùng một module, hoặc trong cùng một package khi không có `go.mod` đã duyệt. Kiểu trong test có thể hiện thực interface của code chính, nhưng không cạnh nào đi từ code chính tới khai báo trong test.
+- Kiểu của một gói bị thiếu chỉ khớp với kiểu có cùng đường dẫn import và cùng tên. Nếu chữ ký vẫn còn kiểu chưa biết, không tạo cạnh.
+- Báo `implementation_context_missing` khi kiểu được nhúng hoặc chữ ký chưa được nạp, và `generic_implementation_unsupported` cho kiểu hoặc interface generic. Kiểu hay interface nhúng một thể hiện cụ thể, chẳng hạn `Repo[int]`, vẫn được so bình thường.
+- Nối method với kiểu của nó bằng `method`, kể cả khi hai bên ở hai file khác nhau.
+- Không so kiểu, interface hoặc chữ ký method có chứa lỗi cú pháp, và cũng không so kiểu lấy method từ chúng. Báo `implementation_context_missing`. Lỗi nằm trong thân hàm thì không ảnh hưởng.
+
+### Điểm làm rõ từ phần 2
+
+Ba gạch đầu dòng đầu tiên ở trên đã được duyệt trước khi viết code. Phần 2 giữ nguyên các quy tắc đó và thêm năm gạch cuối. Chi tiết:
+
+- **Tên của kiểu bị thiếu.** Bộ kiểm tra kiểu coi mọi kiểu chưa biết là cùng một kiểu. Vì vậy khi dùng gói rỗng, `Save(a.X)` khớp với `Save(b.Y)`. Bảng dưới cho thấy ảnh hưởng trên hai server riêng tư. Mốc so sánh có nạp đủ gói bên thứ ba.
+
+| Cặp kiểu và interface, không tính file test | Server A | Server B |
+| --- | ---: | ---: |
+| Mốc so sánh | 117 | 30 |
+| Gói rỗng: tìm được / sai | 2.411 / 2.294 | 111 / 81 |
+| Gói rỗng, bỏ qua chữ ký có kiểu chưa biết: tìm được / sai | 106 / 0 | 30 / 0 |
+| Gói thế chỗ có giữ tên kiểu: tìm được / sai | 117 / 0 | 30 / 0 |
+
+- **Generic.** `types.Implements` không quy định kết quả cho một kiểu generic chưa có tham số kiểu.
+- **"Interface chỉ dùng làm ràng buộc kiểu"** là những interface mà Go chỉ cho phép dùng làm ràng buộc, chẳng hạn `interface{ ~int }`. Interface chỉ gồm method vẫn được so, dù dự án dùng nó làm ràng buộc.
+- **Interface không được ghi là phần hiện thực của interface khác.** Một kiểu thỏa cả hai sẽ có cạnh tới từng interface.
+- **Kiểu khai báo bên trong một hàm** không có khai báo trong map, nên không có cạnh.
+- **Kiểu trong test của package `p` có method dùng kiểu của `p`** không có cạnh tới interface nằm trong một package import `p`. Go không cho test bên trong `p` import package đó.
 
 ### Route của Goravel
 
@@ -99,6 +123,10 @@ Kết quả cho thấy bỏ gói bên thứ ba gần như không mất gì ở h
 | Tách trích xuất và lắp ráp | Có | Giống |
 | Đích của lời gọi | Tree-sitter kèm quy tắc cho receiver, field và import | Bộ kiểm tra kiểu của Go |
 | Hiện thực interface | So tên method; độ tin cậy giảm khi có nhiều ứng viên | So đầy đủ chữ ký; không tạo cạnh khi thiếu kiểu |
+| Interface có hơn 10 kiểu khớp | Bỏ qua, vì khi đó trùng tên gần như không nói lên điều gì | Giữ lại, vì mỗi cặp khớp đều được kiểm tra |
+| Method đến từ kiểu được nhúng | Không khớp | Có khớp; cạnh bắt đầu từ method được đưa lên |
+| Interface nhúng interface chưa biết, rỗng hoặc có tập kiểu | Bỏ qua | Giống; interface nhúng phần chưa biết còn được báo lại |
+| Kết quả ghi lại | `dispatches_to`, chỉ giữa các method | `implements` giữa các kiểu và giữa các method |
 | Method truyền làm tham số | Ghi là lời gọi gián tiếp | Chỉ xử lý handler của route trong bản này |
 | Route của Goravel | Không thấy trong các file đã đọc | Khai báo route với đường dẫn đầy đủ |
 

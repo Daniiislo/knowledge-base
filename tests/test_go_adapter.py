@@ -112,6 +112,13 @@ def calls(graph):
                   for edge in graph["edges"] if edge["relation"] == "calls")
 
 
+def related(graph, relation):
+    """Return each edge of one relation as (source, target), by qualified name."""
+    names = {node["id"]: node.get("qualified_name", node["name"]) for node in graph["nodes"]}
+    return sorted((names[edge["source"]], names[edge["target"]])
+                  for edge in graph["edges"] if edge["relation"] == relation)
+
+
 def reasons(graph):
     return sorted((site["name"], site["reason"]) for site in graph["call_sites"] if site["resolution"] == "unresolved")
 
@@ -301,6 +308,228 @@ class GoCallTest(unittest.TestCase):
 
 
 @NEEDS_GO
+class GoInterfaceTest(unittest.TestCase):
+    def test_value_and_pointer_receivers_implement_with_the_same_signature_only(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Runner interface{ Run(n int) error }\n\n"
+            "type Value struct{}\n\nfunc (Value) Run(n int) error { return nil }\n\n"
+            "type Pointer struct{}\n\nfunc (*Pointer) Run(n int) error { return nil }\n\n"
+            "type Func func()\n\nfunc (Func) Run(int) error { return nil }\n\n"
+            "type Other struct{}\n\nfunc (Other) Run(n string) error { return nil }\n\n"
+            "type Bare struct{}\n")})
+        self.assertEqual(related(graph, "implements"), sorted(
+            pair for name in ("Value", "Pointer", "Func")
+            for pair in ((f"m/a.{name}", "m/a.Runner"), (f"m/a.{name}.Run", "m/a.Runner.Run"))))
+
+    def test_type_method_and_interface_may_be_in_different_files(self):
+        graph = scan({
+            "go.mod": "module m\n",
+            "port/port.go": "package port\n\ntype Store interface {\n\tSave(o Order) error\n}\n\ntype Order struct{}\n",
+            "db/type.go": "package db\n\ntype Store struct{}\n",
+            "db/save.go": 'package db\n\nimport "m/port"\n\nfunc (s *Store) Save(o port.Order) error { return nil }\n'})
+        self.assertEqual(related(graph, "implements"),
+                         [("m/db.Store", "m/port.Store"), ("m/db.Store.Save", "m/port.Store.Save")])
+        # Each edge cites the line that shows it: the type for the type, the method for the method.
+        self.assertEqual({(edge["path"], edge["line"]) for edge in graph["edges"] if edge["relation"] == "implements"},
+                         {("db/type.go", 3), ("db/save.go", 5)})
+        self.assertIn(("m/db.Store", "m/db.Store.Save"), related(graph, "method"))
+
+    def test_embedded_type_supplies_the_method(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Job interface {\n\tRun()\n\tStop()\n}\n\n"
+            "type Base struct{}\n\nfunc (*Base) Run() {}\n\n"
+            "type Child struct{ Base }\n\nfunc (Child) Stop() {}\n")})
+        self.assertEqual(related(graph, "implements"), [
+            ("m/a.Base.Run", "m/a.Job.Run"), ("m/a.Child", "m/a.Job"), ("m/a.Child.Stop", "m/a.Job.Stop")])
+
+    def test_embedded_interface_adds_its_methods(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            'package a\n\nimport "io"\n\ntype Reader interface{ Get() }\n\n'
+            "type Store interface {\n\tReader\n\tio.Closer\n\tSave()\n}\n\n"
+            "type Full struct{}\n\nfunc (Full) Get() {}\nfunc (Full) Save() {}\nfunc (Full) Close() error { return nil }\n\n"
+            "type Half struct{}\n\nfunc (Half) Get() {}\nfunc (Half) Save() {}\n")})
+        self.assertEqual(related(graph, "implements"), [
+            ("m/a.Full", "m/a.Reader"), ("m/a.Full", "m/a.Store"), ("m/a.Full.Get", "m/a.Reader.Get"),
+            ("m/a.Full.Save", "m/a.Store.Save"), ("m/a.Half", "m/a.Reader"), ("m/a.Half.Get", "m/a.Reader.Get")])
+
+    def test_empty_interfaces_and_constraints_have_no_implementations(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Any interface{}\n\ntype Number interface{ ~int | ~string }\n\n"
+            "type Both interface {\n\t~int\n\tRun()\n}\n\ntype ID int\n\nfunc (ID) Run() {}\n")})
+        self.assertEqual((related(graph, "implements"), diagnostics(graph)), ([], []))
+
+    def test_unexported_method_stays_inside_its_package(self):
+        body = "type T struct{}\n\nfunc (T) run() {}\n"
+        graph = scan({"go.mod": "module m\n", "b/b.go": f"package b\n\n{body}",
+                      "a/a.go": f"package a\n\ntype Runner interface{{ run() }}\n\n{body}"})
+        self.assertEqual(related(graph, "implements"), [("m/a.T", "m/a.Runner"), ("m/a.T.run", "m/a.Runner.run")])
+
+    def test_missing_package_types_match_by_import_path_and_name(self):
+        graph = scan({
+            "go.mod": "module m\n",
+            "port/port.go": ('package port\n\nimport "github.com/acme/web"\n\n'
+                             "type Handler interface{ Handle(c web.Context) *web.Response }\n"),
+            "same/same.go": ('package same\n\nimport x "github.com/acme/web"\n\n'
+                             "type T struct{}\n\nfunc (T) Handle(c x.Context) *x.Response { return nil }\n"),
+            "name/name.go": ('package name\n\nimport "github.com/acme/web"\n\n'
+                             "type T struct{}\n\nfunc (T) Handle(c web.Session) *web.Response { return nil }\n"),
+            "path/path.go": ('package path\n\nimport "github.com/other/web"\n\n'
+                             "type T struct{}\n\nfunc (T) Handle(c web.Context) *web.Response { return nil }\n")})
+        self.assertEqual(related(graph, "implements"),
+                         [("m/same.T", "m/port.Handler"), ("m/same.T.Handle", "m/port.Handler.Handle")])
+        self.assertEqual(diagnostics(graph), [])
+
+    def test_naming_a_missing_type_does_not_hide_calls_that_use_it(self):
+        # Without its source, nobody knows whether the type is a list, a map, a struct or a function.
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            'package a\n\nimport "github.com/acme/web"\n\ntype T struct{ filter web.List }\n\n'
+            "func one() int { return 1 }\nfunc two() int { return 2 }\n\nfunc (t T) Find(f web.List) web.List {\n"
+            '\t_ = web.List{{"a", one()}, {"b", web.List{"c", two()}}}\n\t_ = web.List{"d": one(), "e": two()}\n'
+            "\tf.(T).Stop(t.filter[one()])\n\treturn web.List(two())\n}\n\nfunc (T) Stop(any) {}\n")})
+        self.assertEqual([target for caller, _, target in calls(graph) if caller == "m/a.T.Find"],
+                         ["m/a.T.Stop"] + ["m/a.one"] * 3 + ["m/a.two"] * 3)
+
+    def test_damaged_interface_or_method_is_not_matched_on_its_valid_part(self):
+        # Every intended interface also needs Load, or every intended method takes an argument, so T fits none of them.
+        store = "package a\n\ntype Store interface {\n\tSave() error\n"
+        saves = "package a\n\ntype T struct{}\n\nfunc (T) Save() error { return nil }\n"
+        whole = {"a/store.go": store + "}\n", "a/t.go": saves}
+        damaged = {
+            "unfinished parameters": {"a/store.go": store + "\tLoad(\n}\n"},
+            "unfinished name": {"a/store.go": store + "\tLo"},
+            "end of file": {"a/store.go": store},
+            "missing brace": {"a/store.go": store + "\nfunc other() {}\n"},
+            "stray text": {"a/store.go": store + "\tLoad() = 3\n\tDrop() error\n}\n"},
+            "missing name": {"a/store.go": store + "\t() error\n}\n"},
+            "merge markers": {"a/store.go": store + "<<<<<<< HEAD\n\tLoad() error\n=======\n\tDrop() error\n>>>>>>> x\n}\n"},
+            "many earlier errors": {"a/store.go": store.replace("\n", "\n" + "var = 1\n" * 20, 1) + "\tLoad(\n}\n"},
+            "method parameters": {"a/t.go": saves.replace("Save()", "Save(x")},
+            "method parameter type": {"a/t.go": saves.replace("Save()", "Save(x *)")},
+            "method result": {"a/t.go": saves.replace("Save() error", "Save() (error,")},
+            "embedded": {"a/store.go": store, "a/more.go": "package a\n\ntype More interface{ Store }\n"},
+            "embedded alias": {"a/store.go": store.replace("Store interface", "Store = interface"),
+                               "a/more.go": "package a\n\ntype More interface{ Store }\n"},
+            "promoted method": {"a/t.go": saves.replace("struct{}", "struct{ Base }").replace("(T)", "(Base)").replace(
+                "Save() error", "Save() (error,"), "a/base.go": "package a\n\ntype Base struct{}\n"},
+            "struct": {"a/t.go": saves.replace("struct{}", "struct {\n\tSave(\n}")},
+        }
+        for label, files in damaged.items():
+            with self.subTest(label):
+                graph = scan({"go.mod": "module m\n", **whole, **files})
+                self.assertEqual(related(graph, "implements"), [])
+                self.assertLessEqual({"syntax_error", "implementation_context_missing"},
+                                     {reason for _, reason in diagnostics(graph)})
+        # An error in another declaration, or in the body of the method, says nothing about a complete signature.
+        for path, body in (("a/store.go", store + "}\n\nfunc broken( {\n"),
+                           ("a/t.go", saves.replace("return nil }\n", "\n\tif x := (\n"))):
+            with self.subTest(path):
+                graph = scan({"go.mod": "module m\n", **whole, path: body})
+                self.assertEqual((related(graph, "implements"), diagnostics(graph)),
+                                 ([("m/a.T", "m/a.Store"), ("m/a.T.Save", "m/a.Store.Save")], [(path, "syntax_error")]))
+
+    def test_unknown_signature_is_reported_instead_of_matched(self):
+        # A generic type of a missing package stays unknown, directly or behind a local alias.
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            'package a\n\nimport "github.com/acme/web"\n\ntype First = web.List[int]\n\ntype Second = web.Set[int]\n\n'
+            "type Direct interface{ Put(v web.List[int]) }\n\ntype Aliased interface{ Add(v []First) }\n\n"
+            "type T struct{}\n\nfunc (T) Put(v web.Set[int]) {}\nfunc (T) Add(v []Second) {}\n")})
+        self.assertEqual(related(graph, "implements"), [])
+        self.assertEqual(sorted((entry["reason"], entry["line"]) for entry in graph["diagnostics"]),
+                         [("implementation_context_missing", line) for line in (9, 11, 13)])
+
+    def test_unnamed_interface_around_a_missing_type_is_not_matched(self):
+        # Two unnamed interfaces compare by their methods, and those of a missing type are unknown.
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            'package a\n\nimport "github.com/acme/web"\n\ntype Port interface{ Put(v interface{ web.Reader }) }\n\n'
+            "type T struct{}\n\nfunc (T) Put(v interface{ web.Writer }) {}\n")})
+        self.assertEqual((related(graph, "implements"), {entry["reason"] for entry in graph["diagnostics"]}),
+                         ([], {"implementation_context_missing"}))
+
+    def test_type_that_expands_forever_does_not_stop_the_scan(self):
+        # Go rejects this source, but an approved file may still contain it.
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Runner interface{ Run() }\n\ntype Loop[T any] struct{ *Loop[*T] }\n\n"
+            "type User struct{ Loop[int] }\n\ntype Plain struct{}\n\nfunc (Plain) Run() {}\n")})
+        self.assertIn(("m/a.Plain", "m/a.Runner"), related(graph, "implements"))
+
+    def test_missing_embedded_type_is_reported_instead_of_matched(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            'package a\n\nimport "github.com/acme/web"\n\ntype Runner interface{ Run() }\n\n'
+            "type Wide interface {\n\tweb.Reader\n\tRun()\n}\n\n"
+            "type Base struct{ *web.Model }\n\n"
+            "type Child struct{ Base }\n\nfunc (Child) Run() {}\n\n"
+            "type Plain struct{ model web.Model }\n\nfunc (Plain) Run() {}\n")})
+        self.assertEqual(related(graph, "implements"), [("m/a.Plain", "m/a.Runner"), ("m/a.Plain.Run", "m/a.Runner.Run")])
+        self.assertEqual(sorted((entry["reason"], entry["line"]) for entry in graph["diagnostics"]),
+                         [("implementation_context_missing", line) for line in (7, 12, 14)])
+
+    def test_generic_declarations_are_reported_but_their_instances_match(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Repo[T any] interface{ Get() T }\n\ntype Box[T any] struct{ v T }\n\n"
+            "func (b Box[T]) Get() T { return b.v }\n\ntype Pair[T any] struct{ a, b T }\n\n"
+            "type IntRepo interface{ Repo[int] }\n\ntype IntBox struct{ Box[int] }\n\ntype TextBox struct{ Box[string] }\n")})
+        self.assertEqual(related(graph, "implements"), [("m/a.Box.Get", "m/a.Repo.Get"), ("m/a.IntBox", "m/a.IntRepo")])
+        self.assertEqual(sorted((entry["reason"], entry["line"]) for entry in graph["diagnostics"]),
+                         [("generic_implementation_unsupported", line) for line in (3, 5)])
+
+    def test_an_interface_is_not_an_implementation(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Small interface{ Get() }\n\ntype Large interface {\n\tGet()\n\tSave()\n}\n\n"
+            "type Alias = Small\n\ntype Wrapper struct{ Large }\n")})
+        # The wrapper only forwards to whatever it holds, so the edge names that interface method.
+        self.assertEqual(related(graph, "implements"), [
+            ("m/a.Large.Get", "m/a.Small.Get"), ("m/a.Wrapper", "m/a.Large"), ("m/a.Wrapper", "m/a.Small")])
+
+    def test_modules_and_packages_without_a_module_stay_apart(self):
+        port = "package port\n\ntype Runner interface{ Run() }\n"
+        impl = "package impl\n\ntype T struct{}\n\nfunc (T) Run() {}\n"
+        for label, extra in {"two modules": {"left/go.mod": "module same\n", "right/go.mod": "module same\n"},
+                             "no module": {}}.items():
+            with self.subTest(label):
+                graph = scan({**extra, "left/port/port.go": port, "right/impl/impl.go": impl})
+                self.assertEqual(related(graph, "implements"), [])
+        graph = scan({"a/port.go": port.replace("package port", "package a"),
+                      "a/impl.go": impl.replace("package impl", "package a")})
+        self.assertEqual(related(graph, "implements"), [("a.T", "a.Runner"), ("a.T.Run", "a.Runner.Run")])
+
+    def test_test_types_reach_production_interfaces_but_not_the_reverse(self):
+        graph = scan({
+            "go.mod": "module m\n",
+            "a/a.go": ("package a\n\ntype Order struct{}\n\ntype Store interface{ Save(o Order) }\n\n"
+                       "type Real struct{}\n\nfunc (Real) Save(o Order) {}\nfunc (Real) Close() {}\n"),
+            "a/a_test.go": ("package a\n\ntype closer interface{ Close() }\n\n"
+                            "type inner struct{}\n\nfunc (inner) Save(o Order) {}\n\ntype wrapped struct{ Real }\n"),
+            "a/x_test.go": ('package a_test\n\nimport "m/a"\n\ntype outer struct{}\n\n'
+                            "func (outer) Save(o a.Order) {}\n")})
+        self.assertEqual(related(graph, "implements"), [
+            ("m/a.Real", "m/a.Store"), ("m/a.Real.Save", "m/a.Store.Save"),
+            ("m/a.inner", "m/a.Store"), ("m/a.inner.Save", "m/a.Store.Save"),
+            ("m/a.wrapped", "m/a.Store"), ("m/a.wrapped", "m/a.closer"),
+            ("m/a_test.outer", "m/a.Store"), ("m/a_test.outer.Save", "m/a.Store.Save")])
+
+    def test_walk_crosses_an_interface_to_its_implementation(self):
+        files = {**SHOP, "db/db.go": ('package db\n\nimport "example.com/shop/order"\n\ntype Store struct{}\n\n'
+                                      "func (s *Store) Save(o *order.Order) error { return nil }\n")}
+        with repository(files) as root, tempfile.TemporaryDirectory() as folder:
+            graphs = [Path(folder).resolve() / f"kb-{index}.json" for index in (1, 2)]
+            for output in graphs:
+                self.assertEqual(main([
+                    "build", "--repo", str(root), "--allow", "go.mod", "--allow", "order", "--allow", "handler",
+                    "--allow", "db", "--adapter", "go-types",
+                    *(part for option in OPTIONS for part in ("--adapter-option", option)), "--output", str(output)]), 0)
+            self.assertEqual(graphs[0].read_bytes(), graphs[1].read_bytes())
+            names = {node["id"]: node.get("qualified_name")
+                     for node in json.loads(graphs[0].read_text(encoding="utf-8"))["nodes"]}
+            seed = next(key for key, name in names.items() if name == "example.com/shop/order.Store.Save")
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                self.assertEqual(main(["walk", "--graph", str(graphs[0]), "--seed", seed, "--direction", "in",
+                                       "--relation", "implements", "--depth", "1"]), 0)
+        reached = {entry["node"]["qualified_name"] for entry in json.loads(printed.getvalue())["nodes"]}
+        self.assertEqual(reached, {"example.com/shop/order.Store.Save", "example.com/shop/db.Store.Save"})
+
+
+@NEEDS_GO
 class GoModuleTest(unittest.TestCase):
     def test_two_modules_with_one_path_never_mix(self):
         lib = "package lib\n\nfunc Run() {}\n"
@@ -419,7 +648,7 @@ class GoSafetyTest(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "The stand-in helper is a POSIX script")
     def test_invalid_helper_output_writes_no_graph(self):
         row = {"declarations": [["function", "a", "a.a", 3]], "members": [], "imports": [], "packages": [],
-               "sites": [], "diagnostics": []}
+               "sites": [], "relations": [], "diagnostics": []}
         broken = {
             "not JSON": "print('nope')",
             "failure": "sys.exit(3)",
@@ -428,6 +657,12 @@ class GoSafetyTest(unittest.TestCase):
             "line outside the file": f"print(json.dumps({{'a.go': {dict(row, declarations=[['function', 'a', 'a.a', 99]])!r}}}))",
             "target outside the scope": "print(json.dumps({'a.go': "
                                         f"{dict(row, sites=[[0, None, 'b', 3, 1, 0, ['b.go', 0], None]])!r}}}))",
+            "relation outside the scope": "print(json.dumps({'a.go': "
+                                          f"{dict(row, relations=[['implements', ['a.go', 0], ['b.go', 0], 3]])!r}}}))",
+            "unknown relation": "print(json.dumps({'a.go': "
+                                f"{dict(row, relations=[['resembles', ['a.go', 0], ['a.go', 0], 3]])!r}}}))",
+            "function that implements": "print(json.dumps({'a.go': "
+                                        f"{dict(row, relations=[['implements', ['a.go', 0], ['a.go', 0], 3]])!r}}}))",
             "unknown reason": "print(json.dumps({'a.go': "
                               f"{dict(row, sites=[[0, None, 'b', 3, 1, 0, None, 'because']])!r}}}))",
         }
@@ -440,7 +675,8 @@ class GoSafetyTest(unittest.TestCase):
     def test_helper_gets_a_closed_environment(self):
         body = ("allowed = {'GOROOT', 'GOOS', 'GOARCH', 'CGO_ENABLED', 'GO111MODULE', 'GOTOOLCHAIN', 'GOPROXY',\n"
                 "           'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}\n"
-                "row = {'declarations': [], 'members': [], 'imports': [], 'packages': [], 'sites': [], 'diagnostics': []}\n"
+                "row = {'declarations': [], 'members': [], 'imports': [], 'packages': [], 'sites': [], 'relations': [],\n"
+                "       'diagnostics': []}\n"
                 "print(json.dumps({'a.go': row}) if set(os.environ) <= allowed else 'leak')")
         with mock.patch.dict(os.environ, {"GOFLAGS": "-toolexec=evil", "GOPATH": "/evil"}):
             self.assertEqual(len(self._scan_with_script(body)["nodes"]), 1)

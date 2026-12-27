@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from tools.source_map.pipeline.batch import BatchAdapter
 from tools.source_map.pipeline.build import build_graph
-from tools.source_map.models import BatchFileFacts, CallSite, CallTarget, FileFacts
+from tools.source_map.models import BatchFileFacts, CallSite, CallTarget, DeclarationRelation, FileFacts
 
 
 class BatchAdapterTest(unittest.TestCase):
@@ -48,6 +48,38 @@ class BatchAdapterTest(unittest.TestCase):
         adapter = BatchAdapter("example", frozenset({".example"}), extract)
         with self.assertRaisesRegex(ValueError, "outside"):
             build_graph(self.root, allow=("a.example",), batch_adapters=(adapter,))
+
+    def test_relation_links_declarations_in_two_files(self):
+        def extract(sources):
+            relation = DeclarationRelation(CallTarget("a.example", 0), CallTarget("b.example", 1), "implements", 1)
+            return {
+                "a.example": BatchFileFacts(FileFacts("example", [("class", "Store", 1)]), relations=(relation,)),
+                "b.example": BatchFileFacts(FileFacts("example", [("class", "Order", 1), ("interface", "Port", 1)])),
+            }
+
+        adapter = BatchAdapter("example", frozenset({".example"}), extract)
+        graph = build_graph(self.root, allow=("a.example", "b.example"), batch_adapters=(adapter,))
+        names = {node["id"]: node["name"] for node in graph["nodes"]}
+        edge = next(edge for edge in graph["edges"] if edge["relation"] == "implements")
+        self.assertEqual((names[edge["source"]], names[edge["target"]]), ("Store", "Port"))
+        self.assertEqual({key: value for key, value in edge.items() if key not in ("source", "target")},
+                         {"relation": "implements", "path": "a.example", "line": 1, "confidence": "INFERRED"})
+
+    def test_invalid_relation_is_rejected_before_graph_output(self):
+        good = CallTarget("a.example", 0)
+        for relation, message in {
+            DeclarationRelation(good, CallTarget("hidden.example", 0), "implements", 1): "outside",
+            DeclarationRelation(CallTarget("a.example", 1), good, "implements", 1): "declaration index",
+            DeclarationRelation(good, None, "implements", 1): "relation",
+            DeclarationRelation(good, good, "not a name", 1): "relation",
+            DeclarationRelation(good, good, "implements", 0): "relation",
+        }.items():
+            def extract(sources):
+                return {"a.example": BatchFileFacts(FileFacts("example", [("class", "Store", 1)]), relations=(relation,))}
+
+            adapter = BatchAdapter("example", frozenset({".example"}), extract)
+            with self.subTest(relation=relation), self.assertRaisesRegex(ValueError, message):
+                build_graph(self.root, allow=("a.example",), batch_adapters=(adapter,))
 
     def test_batch_facts_pass_to_shared_registry_as_context_only(self):
         def extract(sources):

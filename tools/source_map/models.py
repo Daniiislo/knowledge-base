@@ -61,6 +61,15 @@ class CallTarget:
     target_evidence: str | None = None
 
 
+class DeclarationRelation(NamedTuple):
+    """One relation between two declarations of the same batch, recorded by the file whose line shows it."""
+
+    source: CallTarget
+    target: CallTarget
+    relation: str
+    line: int
+
+
 class ModuleReference(NamedTuple):
     specifier: str
     line: int
@@ -78,3 +87,4 @@ class BatchFileFacts:
     targets: tuple[CallTarget | None, ...] = ()
     reasons: tuple[str | None, ...] = ()
     module_references: tuple[ModuleReference, ...] = ()
+    relations: tuple[DeclarationRelation, ...] = ()

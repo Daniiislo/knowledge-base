@@ -1,6 +1,6 @@
 # Kế hoạch source map cho Go
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. Phần 1 đã xong ở máy cục bộ; phần 2 đến 4 chưa bắt đầu. Kế hoạch này thực hiện [spec source map cho Go](../specs/2026-12-27-go-source-map.vi.md). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn.
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. Phần 1 và phần 2 đã xong; phần 3 và phần 4 chưa bắt đầu. Kế hoạch này thực hiện [spec source map cho Go](../specs/2026-12-27-go-source-map.vi.md). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn.
 
 Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để review. Dừng lại sau một phần nếu phần đó không qua kiểm tra.
 
@@ -77,8 +77,12 @@ Profile nhận `helper` và `goroot`, cùng các tùy chọn `goos`, `goarch` v�
 - Quyết định đã duyệt: spec, cả hai quyết định của chủ dự án và việc cài ba gói đã ghim bên ngoài repo.
 - Test phần 1: 34 test Go đạt trên macOS arm64 với Go 1.26.0 và Python 3.13. Bộ test có sẵn cho cùng kết quả như trước thay đổi: 382 đạt, 6 không đạt, 3 lỗi nạp file, 71 bỏ qua. Các lỗi sẵn có đến từ nền tảng, phiên bản Python hoặc thiếu cấu hình Roslyn.
 - Hai server riêng tư, tính cả file test: 12.185/12.190 và 2.300/2.300 lời gọi nội bộ khớp với mốc có gói bên thứ ba, không có đích khác nhau. Bốn trong năm lời gọi thiếu đi qua interface không tên, vốn không có khai báo để trỏ tới. Lời gọi thứ năm phụ thuộc vào một kiểu của bên thứ ba.
+- Test phần 2: 51 test Go và 6 test adapter dùng chung đạt trên cùng máy, trong đó 19 test là mới. Làm hỏng bất kỳ quy tắc nào trong tám quy tắc về interface đều khiến ít nhất một test không đạt. Bộ test có sẵn cho cùng danh sách lỗi như trước; hai test đạt thêm là test dùng chung mới.
+- Phần 2 trên hai server riêng tư, không tính file test: 117/117 và 30/30 cặp kiểu và interface khớp với mốc có gói bên thứ ba, không có cặp sai. Mười interface chọn trước khi viết code cũng được so với kết quả tìm văn bản trong mã nguồn. Mọi cạnh đều đúng. Các kiểu chỉ trùng tên đều có chữ ký khác hoặc là văn bản nằm trong một chuỗi, trừ một kiểu trong test không thể import package chứa interface.
+- Phần 2 giữ kết quả của phần 1: 12.186/12.190 và 2.300/2.300 lời gọi khớp, hơn trước một lời gọi, vì kiểu của lời gọi thứ năm nay còn giữ tên. Phép chuyển sang một kiểu bị thiếu mà khai báo có nhắc tên không còn bị ghi là lời gọi chưa phân giải. Mọi method nay đều có nơi sở hữu, kể cả khi khác file.
 - Các lần quét lặp lại cho kết quả giống hệt nhau. Đầu ra của fixture Markdown, JavaScript và TypeScript không đổi, trừ mã băm của công cụ.
-- Giới hạn đã biết: method khai báo ở file khác với kiểu của nó có tên kiểu trong tên đầy đủ, nhưng chưa có cạnh sở hữu. Phần 2 sẽ thêm quan hệ giữa các file.
-- Bản sửa sau merge theo review: file viết dở, chú thích `//line` đứng trước lỗi cú pháp hoặc đường dẫn module, import không dùng được không còn làm dừng lần quét. 38 test Go đã chạy trên Windows x64 với Go 1.26.12 và Python 3.14; ba test trong đó dùng chương trình giả kiểu POSIX nên bị bỏ qua ở đây.
-- Chưa chạy: các phiên bản Go ngoài 1.26, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
-- Việc tiếp theo: chủ dự án xem diff của phần 1, sau đó làm phần 2.
+- Giới hạn đã biết: hai server báo 66 và 12 kiểu có nhúng một kiểu bị thiếu, phần lớn là model cơ sở dữ liệu. `query` in mọi chẩn đoán của map, nên đầu ra của nó dài thêm bấy nhiêu mục.
+- Bản sửa sau khi merge phần 1 theo review: file viết dở, chú thích `//line` đứng trước lỗi cú pháp hoặc đường dẫn module, import không dùng được không còn làm dừng lần quét. Khi chưa có phần 2, 38 test Go đã chạy trên Windows x64 với Go 1.26.12 và Python 3.14; ba test trong đó dùng chương trình giả kiểu POSIX nên bị bỏ qua ở đây.
+- Phần 2 sau lần merge đó: interface hoặc chữ ký method bị hỏng có thể khớp chỉ nhờ phần còn hợp lệ, ví dụ khi dấu xung đột của Git cắt ngang một interface. Nay các khai báo như vậy được báo lại thay vì đem so. Toàn bộ 56 test Go đạt trên macOS arm64, và map của hai server riêng tư không thay đổi.
+- Chưa chạy: phần 2 trên Windows hoặc Python 3.14, các phiên bản Go ngoài 1.26, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
+- Việc tiếp theo: chủ dự án xem diff của phần 2, sau đó làm phần 3.

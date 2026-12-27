@@ -30,6 +30,7 @@ type fileFacts struct {
 	Imports      [][]any `json:"imports"`
 	Packages     [][]any `json:"packages"`
 	Sites        [][]any `json:"sites"`
+	Relations    [][]any `json:"relations"`
 	Diagnostics  [][]any `json:"diagnostics"`
 }
 
@@ -102,6 +103,21 @@ func (u *unit) load() *types.Package {
 	return u.checked
 }
 
+// missing returns the stand-in for a package whose source is not available.
+func (m *module) missing(importPath string) *types.Package {
+	if m.empty[importPath] == nil {
+		// The real name is unknown without the source. A version suffix is never the package name.
+		name := path.Base(importPath)
+		if len(name) > 1 && name[0] == 'v' && strings.Trim(name[1:], "0123456789") == "" {
+			name = path.Base(path.Dir(importPath))
+		}
+		name, _, _ = strings.Cut(strings.TrimPrefix(name, "go-"), ".")
+		m.empty[importPath] = types.NewPackage(importPath, strings.ReplaceAll(name, "-", "_"))
+		m.empty[importPath].MarkComplete()
+	}
+	return m.empty[importPath]
+}
+
 // Import implements types.Importer. It always succeeds, so one missing dependency cannot hide other calls.
 func (m *module) Import(importPath string) (*types.Package, error) {
 	found, inside := m.local(importPath)
@@ -114,17 +130,7 @@ func (m *module) Import(importPath string) (*types.Package, error) {
 			return standard, nil
 		}
 	}
-	if m.empty[importPath] == nil {
-		// The real name is unknown without the source. A version suffix is never the package name.
-		name := path.Base(importPath)
-		if len(name) > 1 && name[0] == 'v' && strings.Trim(name[1:], "0123456789") == "" {
-			name = path.Base(path.Dir(importPath))
-		}
-		name, _, _ = strings.Cut(strings.TrimPrefix(name, "go-"), ".")
-		m.empty[importPath] = types.NewPackage(importPath, strings.ReplaceAll(name, "-", "_"))
-		m.empty[importPath].MarkComplete()
-	}
-	return m.empty[importPath], nil
+	return m.missing(importPath), nil
 }
 
 func main() {
@@ -139,7 +145,7 @@ func main() {
 	result := map[string]*fileFacts{}
 	for name := range approved.Files {
 		names = append(names, name)
-		result[name] = &fileFacts{[][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}}
+		result[name] = &fileFacts{[][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}}
 	}
 	sort.Strings(names)
 
@@ -217,6 +223,7 @@ func main() {
 		index int
 	}
 	declarations := map[token.Pos]declaration{}
+	damaged := map[token.Pos]bool{} // Types and method signatures that contain a syntax error.
 	for _, name := range names {
 		if !strings.HasSuffix(strings.ToLower(name), ".go") {
 			continue
@@ -226,6 +233,7 @@ func main() {
 		folder = strings.TrimSuffix(folder, "/")
 		// Without AllErrors, the parser drops the whole file after ten errors.
 		syntax, err := parser.ParseFile(fset, name, approved.Files[name], parser.SkipObjectResolution|parser.AllErrors)
+		broken := []int{} // Byte offset of each syntax error.
 		if err != nil {
 			line, column := 1, 1
 			if list, ok := err.(scanner.ErrorList); ok && len(list) > 0 {
@@ -234,6 +242,9 @@ func main() {
 				// Count in the text: at the end of a file, the parser's own position can lie past the last line.
 				before := approved.Files[name][:first.Pos.Offset]
 				line, column = 1+strings.Count(before, "\n"), len(before)-strings.LastIndex(before, "\n")
+				for _, entry := range list {
+					broken = append(broken, entry.Pos.Offset)
+				}
 			}
 			facts.Diagnostics = append(facts.Diagnostics, []any{"syntax_error", line, column})
 		}
@@ -269,16 +280,23 @@ func main() {
 			home = len(units[folder])
 			units[folder] = append(units[folder], &unit{module: owner, importPath: importPath, name: syntax.Name.Name})
 		}
-		if u := units[folder][home]; strings.HasSuffix(base, "_test.go") {
+		u := units[folder][home]
+		if strings.HasSuffix(base, "_test.go") {
 			u.tests = append(u.tests, &source{syntax, facts})
 		} else {
 			u.files = append(u.files, &source{syntax, facts})
 		}
 
+		packages := map[string]*types.Package{}
 		for _, entry := range syntax.Imports {
 			imported, err := strconv.Unquote(entry.Path.Value)
 			if err != nil || !usable(imported) {
 				continue
+			}
+			if standIn := u.module.missing(imported); entry.Name != nil {
+				packages[entry.Name.Name] = standIn
+			} else {
+				packages[standIn.Name()] = standIn
 			}
 			if _, inside := owner.local(imported); inside {
 				imported += owner.label
@@ -299,6 +317,27 @@ func main() {
 			declarations[ident.Pos()] = declaration{name, index}
 			return index
 		}
+		// Keep the names of types that methods, structs and interfaces take from other packages. All unknown types
+		// compare as equal, so without a name two unrelated signatures would match. An empty interface claims the
+		// least about the real type, so the checker still reads every call inside a value of it.
+		keepNames := func(node ast.Node) bool {
+			if selector, ok := node.(*ast.SelectorExpr); ok {
+				left, _ := selector.X.(*ast.Ident)
+				if left != nil && packages[left.Name] != nil && packages[left.Name].Scope().Lookup(selector.Sel.Name) == nil {
+					name := types.NewTypeName(token.NoPos, packages[left.Name], selector.Sel.Name, nil)
+					types.NewNamed(name, types.NewInterfaceType(nil, nil), nil)
+					packages[left.Name].Scope().Insert(name)
+				}
+			}
+			return true
+		}
+		// The parser leaves out what it cannot read, so a declaration around an error can look complete when it is not.
+		// It ends an unfinished list at the error itself, so the end position counts as inside.
+		noteDamage := func(ident *ast.Ident, from, to token.Pos) {
+			text := fset.File(from)
+			first, last := text.Offset(from), text.Offset(to)
+			damaged[ident.Pos()] = slices.ContainsFunc(broken, func(at int) bool { return first <= at && at <= last })
+		}
 		top := []int{}
 		owners := map[string]int{}
 		methods := [][2]any{}
@@ -311,6 +350,8 @@ func main() {
 					}
 					continue
 				}
+				ast.Inspect(item.Type, keepNames)
+				noteDamage(item.Name, item.Pos(), item.Type.End()) // An error in the body does not change the signature.
 				// Reduce *Box[T] to Box, the name of the declared type.
 				receiver := ast.Unparen(item.Recv.List[0].Type)
 				if star, ok := receiver.(*ast.StarExpr); ok {
@@ -342,6 +383,8 @@ func main() {
 						if spec.Name.Name == "_" {
 							continue
 						}
+						ast.Inspect(spec.Type, keepNames)
+						noteDamage(spec.Name, spec.Pos(), spec.End())
 						kind, relation := "type", ""
 						var members *ast.FieldList
 						switch body := spec.Type.(type) {
@@ -439,6 +482,30 @@ func main() {
 			return true
 		})
 	}
+
+	// Record a relation once, in the file whose line shows it. A declaration outside the approved files,
+	// such as a standard library method, cannot take part.
+	related := map[[2]token.Pos]bool{}
+	relate := func(relation string, source, target, shown token.Pos) {
+		from, hasSource := declarations[source]
+		to, hasTarget := declarations[target]
+		if !hasSource || !hasTarget || source == target || related[[2]token.Pos{source, target}] {
+			return
+		}
+		related[[2]token.Pos{source, target}] = true
+		facts := result[declarations[shown].file]
+		facts.Relations = append(facts.Relations, []any{relation, []any{from.file, from.index}, []any{to.file, to.index},
+			facts.Declarations[declarations[shown].index][3]})
+	}
+	// group holds the comparable types of one checked package. Interfaces declared in tests stay in their group,
+	// because production code never points to a test declaration.
+	type group struct {
+		module               *module
+		test                 bool
+		concrete, interfaces []*types.Named
+	}
+	groups := []group{}
+	interfaces := map[*module][]*types.Named{}
 	folders := make([]string, 0, len(units))
 	for folder := range units {
 		folders = append(folders, folder)
@@ -447,19 +514,18 @@ func main() {
 	for _, folder := range folders {
 		for _, u := range units[folder] {
 			u.load()
-			passes := []struct {
-				files []*source
-				info  *types.Info
-			}{{u.files, u.info}}
-			if len(u.tests) > 0 {
-				// Tests see the production files, but only their own calls belong to this pass.
-				_, info := u.module.check(u.importPath, slices.Concat(u.files, u.tests))
-				passes = append(passes, struct {
-					files []*source
-					info  *types.Info
-				}{u.tests, info})
+			type pass struct {
+				files   []*source
+				info    *types.Info
+				checked *types.Package
 			}
-			for _, pass := range passes {
+			passes := []pass{{u.files, u.info, u.checked}}
+			if len(u.tests) > 0 {
+				// Tests see the production files, but only their own calls and types belong to this pass.
+				checked, info := u.module.check(u.importPath, slices.Concat(u.files, u.tests))
+				passes = append(passes, pass{u.tests, info, checked})
+			}
+			for index, pass := range passes {
 				for _, file := range pass.files {
 					for _, item := range file.syntax.Decls {
 						switch item := item.(type) {
@@ -483,6 +549,178 @@ func main() {
 								}
 							}
 						}
+					}
+				}
+
+				found := group{module: u.module, test: index > 0}
+				for _, name := range pass.checked.Scope().Names() {
+					object, ok := pass.checked.Scope().Lookup(name).(*types.TypeName)
+					if !ok || object.IsAlias() {
+						continue
+					}
+					named, ok := object.Type().(*types.Named)
+					at, declared := declarations[object.Pos()]
+					if !ok || !declared {
+						continue
+					}
+					body, isInterface := named.Underlying().(*types.Interface)
+					// The test pass checks production types again. Only its interfaces matter, as targets for test types.
+					repeated := found.test && !strings.HasSuffix(at.file, "_test.go")
+					if repeated && !isInterface {
+						continue
+					}
+					// Members already link a method to a type in the same file.
+					for method := range named.Methods() {
+						if declarations[method.Pos()].file != at.file {
+							relate("method", object.Pos(), method.Pos(), method.Pos())
+						}
+					}
+
+					// Follow embedded types to the end: one that is missing or damaged could add or hide any method.
+					type embedded struct {
+						part  types.Type
+						above []*types.Named // The types that lead to this one.
+					}
+					unloaded := false
+					seen := map[types.Type]bool{}
+					for pending := []embedded{{part: named}}; len(pending) > 0; {
+						for alias, ok := pending[0].part.(*types.Alias); ok; alias, ok = alias.Rhs().(*types.Alias) {
+							unloaded = unloaded || damaged[alias.Obj().Pos()]
+						}
+						part, above := types.Unalias(pending[0].part), pending[0].above
+						pending = pending[1:]
+						if pointer, ok := part.(*types.Pointer); ok {
+							part = types.Unalias(pointer.Elem())
+						}
+						if seen[part] {
+							continue
+						}
+						seen[part] = true
+						if part, ok := part.(*types.Named); ok {
+							unloaded = unloaded || damaged[part.Obj().Pos()]
+							if owner := part.Obj().Pkg(); owner != nil && u.module.empty[owner.Path()] == owner {
+								unloaded = true
+							}
+							same := func(other *types.Named) bool { return other.Origin() == part.Origin() }
+							if first := slices.IndexFunc(above, same); first >= 0 {
+								// A recursive type ends here. Go rejects one that grows at each step, such as
+								// Loop[T] around Loop[*T], because its method set never ends.
+								unloaded = unloaded || !types.Identical(above[first], part)
+								continue
+							}
+							above = append(slices.Clone(above), part)
+						}
+						switch body := part.Underlying().(type) {
+						case *types.Basic:
+							unloaded = unloaded || body.Kind() == types.Invalid
+						case *types.Struct:
+							for field := range body.Fields() {
+								if field.Embedded() {
+									pending = append(pending, embedded{field.Type(), above})
+								}
+							}
+						case *types.Interface:
+							for part := range body.EmbeddedTypes() {
+								pending = append(pending, embedded{part, above})
+							}
+						}
+					}
+
+					// A pointer has every method of its type, so it covers both kinds of receiver.
+					var receiver types.Type = types.NewPointer(named)
+					if isInterface {
+						receiver = named
+					}
+					methods := &types.MethodSet{}
+					if !unloaded {
+						methods = types.NewMethodSet(receiver)
+					}
+					// Look for an unknown type anywhere in the signatures. A named type is known by its name.
+					unknown := false
+					pending := []types.Type{}
+					for method := range methods.Methods() {
+						pending = append(pending, method.Type())
+						// The part that remains of a damaged signature can match by accident.
+						unloaded = unloaded || damaged[method.Obj().Pos()]
+					}
+					for len(pending) > 0 {
+						part := types.Unalias(pending[0])
+						pending = pending[1:]
+						switch part := part.(type) {
+						case *types.Basic:
+							unknown = unknown || part.Kind() == types.Invalid
+						case *types.Named:
+							pending = slices.AppendSeq(pending, part.TypeArgs().Types())
+						case *types.Map:
+							pending = append(pending, part.Key(), part.Elem())
+						case interface{ Elem() types.Type }: // Pointer, slice, array or channel.
+							pending = append(pending, part.Elem())
+						case *types.Signature:
+							pending = append(pending, part.Params(), part.Results())
+						case *types.Tuple:
+							for variable := range part.Variables() {
+								pending = append(pending, variable.Type())
+							}
+						case *types.Struct:
+							for field := range part.Fields() {
+								pending = append(pending, field.Type())
+							}
+						case *types.Interface:
+							// An unnamed interface compares by its methods, so an embedded type could hide some.
+							unknown = unknown || part.NumEmbeddeds() > 0
+							for method := range part.Methods() {
+								pending = append(pending, method.Type())
+							}
+						}
+					}
+
+					usable, reason := true, ""
+					switch {
+					case unloaded:
+						usable, reason = false, "implementation_context_missing"
+					case methods.Len() == 0 || isInterface && !body.IsMethodSet():
+						usable = false // Nothing to compare, or an interface that is only valid as a type constraint.
+					case named.TypeParams().Len() > 0:
+						usable, reason = false, "generic_implementation_unsupported"
+					case unknown:
+						// A type keeps its other methods, because an unknown one never matches a known signature.
+						usable, reason = !isInterface, "implementation_context_missing"
+					}
+					if reason != "" && !repeated {
+						line, column := position(object.Pos())
+						result[at.file].Diagnostics = append(result[at.file].Diagnostics, []any{reason, line, column})
+					}
+					switch {
+					case !usable:
+					case !isInterface:
+						found.concrete = append(found.concrete, named)
+					case found.test:
+						found.interfaces = append(found.interfaces, named)
+					default:
+						interfaces[u.module] = append(interfaces[u.module], named)
+					}
+				}
+				groups = append(groups, found)
+			}
+		}
+	}
+
+	// Compare each type with every interface of its module. A match means that the type can be used there,
+	// not that it is the one that runs.
+	for _, group := range groups {
+		for _, target := range slices.Concat(interfaces[group.module], group.interfaces) {
+			body := target.Underlying().(*types.Interface)
+			for _, named := range group.concrete {
+				if !types.Implements(types.NewPointer(named), body) {
+					continue
+				}
+				relate("implements", named.Obj().Pos(), target.Obj().Pos(), named.Obj().Pos())
+				for wanted := range body.Methods() {
+					object, _, _ := types.LookupFieldOrMethod(named, true, wanted.Pkg(), wanted.Name())
+					method, ok := object.(*types.Func)
+					// A test type can embed a production type, which says nothing about production code.
+					if ok && (!group.test || strings.HasSuffix(declarations[method.Origin().Pos()].file, "_test.go")) {
+						relate("implements", method.Origin().Pos(), wanted.Origin().Pos(), method.Origin().Pos())
 					}
 				}
 			}
