@@ -495,34 +495,41 @@ const opened = new Set();
 function buildNetwork() {
   const forward = state.direction === "out";
   const level = new Map([[state.root, 0]]), column = new Map([[state.root, 0]]), parent = new Map(), hidden = new Map();
-  const wires = [];
+  const levels = [[state.root]], wires = [];
   let cut = false;
-  for (let edge = [state.root]; edge.length > 0;) {
-    const following = [];
-    for (const from of edge) {
-      const entry = FUNCTIONS[from], depth = level.get(from), whole = opened.has(from);
-      const behind = forward ? entry.behind : entry.interfaces;
-      const next = forward ? entry.targets : entry.sources;
-      // Many types can stand behind one interface. Show a few until the reader asks for the rest.
-      const shown = whole || behind.length <= 4 ? behind : behind.slice(0, 3);
-      let left = behind.length - shown.length;
-      for (const [numbers, isBehind] of [[shown, true], [next, false]]) {
-        for (const number of numbers) {
-          if (!level.has(number)) {
-            const full = level.size >= MOST;
-            cut ||= full;
-            if (full || !isBehind && !whole && depth >= state.depth) { left++; continue; }
-            level.set(number, isBehind ? depth : depth + 1);
-            column.set(number, column.get(from) + 1);
-            parent.set(number, from);
-            following.push(number);
-          }
-          wires.push({ source: forward ? from : number, target: forward ? number : from, isBehind });
-        }
-      }
-      if (left > 0) hidden.set(from, left);
+  const behindOf = number => forward ? FUNCTIONS[number].behind : FUNCTIONS[number].interfaces;
+  const nextOf = number => forward ? FUNCTIONS[number].targets : FUNCTIONS[number].sources;
+  const reach = (from, numbers, depth) => {
+    for (const number of numbers) {
+      if (level.has(number)) continue;
+      if (level.size >= MOST) { cut = true; return; }
+      level.set(number, depth);
+      column.set(number, column.get(from) + 1);
+      parent.set(number, from);
+      (levels[depth] ??= []).push(number);
     }
-    edge = following;
+  };
+  // Finish the code behind every interface of a level before the next level. Each function then gets its lowest level.
+  // Both lists grow while they are read.
+  for (const numbers of levels) {
+    for (const from of numbers) {
+      const behind = behindOf(from);
+      // Many types can stand behind one interface. Show a few until the reader asks for the rest.
+      reach(from, opened.has(from) || behind.length <= 4 ? behind : behind.slice(0, 3), level.get(from));
+    }
+    for (const from of numbers) {
+      if (opened.has(from) || level.get(from) < state.depth) reach(from, nextOf(from), level.get(from) + 1);
+    }
+  }
+  // Connect the functions only when all of them are known, so no line is missing and +N counts only undrawn ones.
+  for (const from of level.keys()) {
+    for (const [numbers, isBehind] of [[behindOf(from), true], [nextOf(from), false]]) {
+      for (const number of numbers) {
+        if (level.has(number)) wires.push({ source: forward ? from : number, target: forward ? number : from, isBehind });
+      }
+    }
+    const left = unique([...behindOf(from), ...nextOf(from)]).filter(number => !level.has(number)).length;
+    if (left > 0) hidden.set(from, left);
   }
 
   // Put each function near its neighbors, then push boxes of one column apart until none overlap.
