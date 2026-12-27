@@ -1,8 +1,10 @@
-# Dashboard cho Knowledge Base
+# Trang Kiểm tra KB (trước gọi là dashboard)
 
-Trạng thái: chủ dự án yêu cầu ngày 2026-12-27 sau khi xem bản phác. [Bản tiếng Anh](2026-12-27-kb-dashboard.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-kb-dashboard.vi.md).
+Trạng thái: chủ dự án yêu cầu ngày 2026-12-27 sau khi xem bản phác. [Bản tiếng Anh](2026-12-27-kb-dashboard.md) là bản chuẩn.
 
 [Kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md) không yêu cầu giao diện web ở bản đầu. Đây là một trang xem riêng tư, không bắt buộc, dành cho người bảo trì và người duyệt. Nó không thêm server, bản ghi mới hay nguồn sự thật mới.
+
+Chủ dự án đổi tên thành **Kiểm tra KB** ngày 2026-12-27, vì source map cũng có một trang xem. Lệnh là `review-page`, trang của các quy tắc đã đăng là `review.html`. Trang này cho biết quy tắc có đúng không. [Bản đồ code](2026-12-27-whole-repository-kb.vi.md) cho biết code nối với nhau thế nào.
 
 ## Vấn đề và khả năng cho người dùng cuối
 
@@ -12,7 +14,7 @@ Bản nháp là một file JSON. Để đánh giá một quy tắc, người duy
 
 ## Đầu vào và đầu ra
 
-`dashboard --rules <catalog> <draft> --language <en|vi> --output <page.html>`
+`review-page --rules <catalog> <draft> --language <en|vi> --output <page.html>`
 
 - Lặp lại `--rules` để hiển thị nhiều tính năng trên một trang.
 - Đầu ra là một file HTML. File mở thẳng từ đĩa, không cần server và không tải gì từ mạng.
@@ -37,7 +39,7 @@ Bản nháp là một file JSON. Để đánh giá một quy tắc, người duy
 
 ## An toàn
 
-- Trang chứa nội dung nguồn riêng tư. Lệnh từ chối ghi vào trong thư mục nguồn hoặc thư mục của công cụ này, và từ chối ghi đè file đã có.
+- Với bản nháp (`--rules`), trang chứa nội dung nguồn riêng tư. Lệnh từ chối ghi vào trong thư mục nguồn hoặc thư mục của công cụ này, và từ chối ghi đè file đã có. Trang của các quy tắc đã đăng theo mục [một thư mục](2026-12-27-whole-repository-kb.vi.md).
 - Nội dung nguồn được nhúng dưới dạng dữ liệu và hiển thị dưới dạng chữ. Nó không thể thêm thẻ HTML hay script. Chính sách nội dung trong trang chặn mọi yêu cầu mạng.
 
 ## Chưa chứng minh

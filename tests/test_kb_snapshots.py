@@ -2,6 +2,7 @@ import copy
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 from unicodedata import normalize
@@ -12,7 +13,7 @@ from kb_test_support import KnowledgeWorkspace, draft_for, map_for, review_for
 from tools.knowledge_base.contracts import canonical_digest, snapshot_identity, unknown_provenance
 from tools.knowledge_base.intake.maps import record_map
 from tools.knowledge_base.publish import snapshots
-from tools.knowledge_base.publish.snapshots import activate_snapshot, create_snapshot
+from tools.knowledge_base.publish.snapshots import activate_snapshot, create_snapshot, load_snapshot
 from tools.knowledge_base.read.retrieval import retrieve_pages
 
 
@@ -47,6 +48,48 @@ class SnapshotTest(SnapshotCase):
         self.assertLessEqual({"index.md", "manifest.json", "coverage.json", "pages/archive-notebook.md"}, files)
         self.assertEqual(len([name for name in files if name.startswith("evidence/")]), 4)
         self.assertEqual([path.name for path in (self.kb / "snapshots").iterdir()], [result["snapshot_id"]])
+
+    def test_each_question_has_one_file_that_is_enough_to_answer_it(self):
+        result = self.create()
+        folder = self.folder(result)
+        content = json.loads((folder / "coverage.json").read_text(encoding="utf-8"))
+        claims = {claim["id"]: claim for claim in content["claims"]}
+        shown = set()
+        for number, entry in enumerate(content["questions"], 1):
+            body = (folder / f"questions/q{number:02d}.md").read_text(encoding="utf-8")
+            wanted = {*entry["claim_ids"], *(other for name in entry["claim_ids"]
+                                             for other in claims[name]["conflicts_with"])}
+            self.assertEqual(set(re.findall(r"^- ([a-z-]+): ", body, re.M)) & claims.keys(), wanted)
+            self.assertEqual(body.count("## Not established"), bool(entry["gap_ids"]))
+            shown |= wanted
+        # A claim that answers no listed question must stay reachable without the page.
+        rest = (folder / f"questions/q{len(content['questions']) + 1:02d}.md").read_text(encoding="utf-8")
+        self.assertIn("other-statements", rest)
+        self.assertIn("- undo-window: ", rest)
+        activate_snapshot(self.kb, result["snapshot_id"], None)
+        index = (self.kb / "index.md").read_text(encoding="utf-8")
+        self.assertIn(f"q01 {content['questions'][0]['question_id']}", index)
+        self.assertIn("other-statements", index)
+
+    def test_snapshot_of_an_earlier_version_stays_valid(self):
+        result = self.create()
+        folder = self.folder(result)
+        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        shutil.rmtree(folder / "questions")
+        manifest["files"] = {name: value for name, value in manifest["files"].items()
+                             if not name.startswith("questions/")}
+        manifest["snapshot_id"] = snapshot_identity(manifest)
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        folder.rename(folder.with_name(manifest["snapshot_id"]))
+        activate_snapshot(self.kb, manifest["snapshot_id"], None)
+        self.assertNotIn("q01", (self.kb / "index.md").read_text(encoding="utf-8").split("Follow a link")[0])
+
+    def test_missing_question_file_is_refused(self):
+        result = self.create()
+        folder = self.folder(result)
+        (folder / "questions/q01.md").unlink()
+        with self.assertRaisesRegex(ValueError, "changed"):
+            load_snapshot(self.kb, result["snapshot_id"])
 
     def test_identity_ignores_review_time_but_not_content(self):
         first = self.create()["snapshot_id"]
@@ -380,21 +423,6 @@ class ActivationTest(SnapshotCase):
             with self.subTest(number), self.assertRaises(ValueError):
                 activate_snapshot(self.kb, self.forge(name, edit), None)
         self.assertFalse((self.kb / "index.md").exists())
-
-    def test_another_capability_cannot_replace_the_active_one(self):
-        name = self.create()["snapshot_id"]
-        activate_snapshot(self.kb, name, None)
-
-        def rename(files, manifest):
-            manifest["capability_id"] = "share-notebook"
-            for key in list(files):
-                files[key.replace("archive-notebook", "share-notebook")] = files.pop(key).replace(
-                    "archive-notebook", "share-notebook")
-
-        before = (self.kb / "index.md").read_bytes()
-        with self.assertRaisesRegex(ValueError, "capability"):
-            activate_snapshot(self.kb, self.forge(name, rename), digest(self.kb / "index.md"))
-        self.assertEqual((self.kb / "index.md").read_bytes(), before)
 
     def test_empty_extra_folder_is_refused(self):
         result = self.create()

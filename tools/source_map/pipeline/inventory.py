@@ -50,6 +50,13 @@ def list_support_paths(
     )
 
 
+def list_tracked_paths(repo_root: Path, *, exclude: tuple[str, ...] = ()) -> list[str]:
+    """List every tracked regular file outside the exclusions, by name only."""
+    if not all(_relative_path(item) for item in exclude):
+        raise ValueError("Use explicit, repository-relative paths for excludes")
+    return sorted(path for path in _tracked(["git", "-C", str(repo_root)]) if not _matches(path, exclude))
+
+
 def list_project_metadata(repo_root: Path) -> list[str]:
     """Read tracked metadata names only; consumers select files relevant to the approved scope."""
     return sorted(path for path in _tracked(["git", "-C", str(repo_root)])

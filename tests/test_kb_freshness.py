@@ -342,8 +342,8 @@ class ApplyTest(MaintenanceCase):
         page = retrieve_pages(self.kb / "index.md", "archive")["matches"][0]
         self.assertEqual(page["snapshot_id"], result["snapshot_id"])
         self.assertIn("Kept for 60 days.", [claim["text"] for claim in page["claims"]])
-        # The overlay written for the old snapshot must not mark the corrected one.
-        self.assertEqual(page["freshness"]["status"], "snapshot_build_time")
+        # Applying just checked the successor against its sources, so the old warning is replaced by that check.
+        self.assertEqual((page["freshness"]["status"], page["stale_claim_ids"]), ("checked", []))
 
     def test_code_correction_follows_the_same_reviewed_path(self):
         self.edit(self.code / "src/Policy.cs", "return isOwner;", "return !isOwner;")
@@ -493,8 +493,13 @@ class MaintenanceCliTest(MaintenanceCase):
                                       "--output", proposal)[0], 1)
         self.assertEqual((self.kb / "index.md").read_bytes(), index)
         status, result = self.run_cli(*apply, "--expected-index-digest", index_digest(self.kb),
-                                      "--output", self.private / "applied.json")
+                                      "--output", self.private / "applied.json", "--work", self.private)
         self.assertEqual((status, result["status"]), (0, "applied"))
+        # The next update and the review page use the records that belong to the new page.
+        records = self.private / "archive-notebook/published" / result["snapshot_id"]
+        self.assertEqual({path.name for path in records.iterdir()},
+                         {"catalog.json", "draft.json", "review.json", "validation.json"})
+        self.assertIn("Kept for 60 days.", (self.private / "review.html").read_text(encoding="utf-8"))
         saved = json.loads((self.private / "applied.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["snapshot_id"], result["snapshot_id"])
 

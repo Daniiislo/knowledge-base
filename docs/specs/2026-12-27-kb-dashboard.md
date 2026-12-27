@@ -1,8 +1,10 @@
-# Knowledge dashboard
+# KB check page (first called dashboard)
 
-Status: requested by the owner on 2026-12-27 after a mockup. [Vietnamese companion](2026-12-27-kb-dashboard.vi.md). [Plan](../plans/2026-12-27-kb-dashboard.md).
+Status: requested by the owner on 2026-12-27 after a mockup. [Vietnamese companion](2026-12-27-kb-dashboard.vi.md).
 
 The [product architecture](../PRODUCT_DESIGN.md) does not require a web UI in the first release. This is an optional private view for maintainers and reviewers. It adds no server, no new record and no new source of truth.
+
+The owner renamed it to **KB check** on 2026-12-27, because the source map also has a page. The command is `review-page` and the page of published rules is `review.html`. It shows whether the rules are right. The [code map](2026-12-27-whole-repository-kb.md#4-keep-everything-in-one-folder) shows how the code is connected.
 
 ## Problem and end-user capability
 
@@ -12,7 +14,7 @@ A draft is a JSON file. To judge one rule, a reviewer must open the draft, find 
 
 ## Input and output
 
-`dashboard --rules <catalog> <draft> --language <en|vi> --output <page.html>`
+`review-page --rules <catalog> <draft> --language <en|vi> --output <page.html>`
 
 - Repeat `--rules` to show several capabilities on one page.
 - The output is one HTML file. It opens from disk, needs no server and loads nothing from a network.
@@ -37,7 +39,7 @@ A draft is a JSON file. To judge one rule, a reviewer must open the draft, find 
 
 ## Safety
 
-- The page contains private source text. The command refuses to write it inside an approved root or this tool, and refuses to replace an existing file.
+- For drafts (`--rules`), the page contains private source text. The command refuses to write it inside an approved root or this tool, and refuses to replace an existing file. The page of published rules follows [one folder](2026-12-27-whole-repository-kb.md#4-keep-everything-in-one-folder).
 - Source text is embedded as data and shown as text. It cannot add markup or scripts. A content policy in the page blocks all network requests.
 
 ## Not established

@@ -1,6 +1,6 @@
 # Evidence-based KB pilot: status report
 
-[Vietnamese companion](2026-12-22-evidence-based-kb-pilot.vi.md) · [Spec and gates](../specs/2026-12-22-source-map-agent-utility.md) · [Completion plan](../plans/2026-12-23-kb-completion.md)
+[Vietnamese companion](2026-12-22-evidence-based-kb-pilot.vi.md) · [Spec and gates](../specs/2026-12-22-source-map-agent-utility.md) · [Later whole-repository report](2026-12-27-whole-repository-kb.md)
 
 Updated 2026-12-23. **Verdict: not accepted.** The workflow runs end to end and gives correct answers on the primary capability. On unseen capabilities the first draft still misses decisive rules, and the source map has not shown a reliable benefit.
 

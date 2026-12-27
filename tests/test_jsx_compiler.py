@@ -148,7 +148,7 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse((Path(plugin) / "preview/roslyn").exists())
-            _verify_graph(self, json.loads((repo / "kb-source-map.json").read_text(encoding="utf-8")))
+            _verify_graph(self, json.loads((repo / "docs/kb/source-map.json").read_text(encoding="utf-8")))
 
     def test_csharp_only_bundle_reports_missing_js_ts_before_writing_output(self):
         import os
@@ -173,4 +173,4 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("typescript", result.stderr)
             self.assertIn("Run kb:setup first", result.stderr)
-            self.assertFalse((repo / "kb-source-map.json").exists())
+            self.assertFalse((repo / "docs/kb/source-map.json").exists())

@@ -1,6 +1,6 @@
 # Pilot KB dựa trên bằng chứng: báo cáo hiện trạng
 
-[Bản tiếng Anh có thẩm quyền](2026-12-22-evidence-based-kb-pilot.md) · [Spec và các gate](../specs/2026-12-22-source-map-agent-utility.vi.md) · [Plan hoàn thiện](../plans/2026-12-23-kb-completion.vi.md)
+[Bản tiếng Anh có thẩm quyền](2026-12-22-evidence-based-kb-pilot.md) · [Spec và các gate](../specs/2026-12-22-source-map-agent-utility.vi.md) · [Báo cáo sau đó cho toàn repository](2026-12-27-whole-repository-kb.vi.md)
 
 Cập nhật 2026-12-23. **Kết luận: chưa nghiệm thu.** Quy trình chạy được từ đầu đến cuối và trả lời đúng trên capability primary. Với capability chưa từng thấy, bản nháp đầu vẫn thiếu rule quyết định, và source map chưa cho thấy lợi ích ổn định.
 

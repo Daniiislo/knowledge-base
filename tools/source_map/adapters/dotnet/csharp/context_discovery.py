@@ -24,6 +24,8 @@ from .project_context import ProjectContext, _ASSEMBLY, _approved_ref, _pairs
 _XML_BYTES = 512 * 1024
 _ASSET_BYTES = 12 * 1024 * 1024
 _FRAME = re.compile(r"net([5-9]|[1-9][0-9])\.0$", re.ASCII)
+# The same version with an optional platform, such as net10.0-android or net10.0-windows10.0.19041.0.
+_PLATFORM_FRAME = re.compile(r"net([5-9]|[1-9][0-9])\.0(?:-[a-z]+[0-9.]*)?$", re.ASCII)
 _LITERAL = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*$", re.ASCII)
 _PACKAGE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.+-]+$", re.ASCII)
 _FILE_ABOVE = re.compile(
@@ -144,6 +146,10 @@ def _condition(value, props):
         else:
             return None
         return not answer if frame[1] else answer
+    system = re.fullmatch(r"(!?)\$\(\[MSBuild\]::IsOSPlatform\(\s*'([A-Za-z]+)'\s*\)\)", value, flags=re.I)
+    if system:
+        # Setup supports Windows only, so the context describes a build on Windows.
+        return (system[2].casefold() == "windows") != bool(system[1])
     value = re.sub(r"\$\(([A-Za-z_][A-Za-z0-9_]*)\)", sub, value)
     m = re.fullmatch(r"'([^']*)'\s*(==|!=)\s*'([^']*)'", value)
     if m and "$" not in value:
@@ -348,6 +354,24 @@ class _Planner:
             self.pack_cache[key] = _pack(self.packs, kind, tfm)
         return self.pack_cache[key]
 
+    def nearest_framework(self, target_text, web):
+        """Return the project's newest framework and the closest one with local references.
+
+        A newer framework is preferred, because it keeps the APIs of the older one.
+        """
+        declared = [(int(match[1]), value.strip()) for text in target_text for value in text.split(";")
+                    if (match := _PLATFORM_FRAME.fullmatch(value.strip()))]
+        if not declared:
+            return None, None
+        # Keep the full TFM for conditions; only reference-pack lookup uses the base framework.
+        wanted, selected = max(declared, key=lambda entry: entry[0])
+        for major in (*range(wanted, 100), *range(wanted - 1, 4, -1)):
+            tfm = f"net{major}.0"
+            core = self.pack("Microsoft.NETCore.App", tfm) or (tfm == "net8.0" and self.bundled_net8)
+            if core and (not web or self.pack("Microsoft.AspNetCore.App", tfm)):
+                return selected, tfm
+        return selected, None
+
     def collect(self, relative, props, items, warn, visiting, *, owner_project=None):
         if relative in visiting or len(visiting) >= 16:
             raise ValueError("C# build metadata imports are cyclic or too deep")
@@ -535,8 +559,11 @@ class _Planner:
         initial_support = set(support_owned)
         def warn(msg): self.warnings.add(f"{project}: {msg}")
         sdk = original.get("Sdk", "").strip()
-        if sdk not in _SUPPORTED_SDKS:
+        if not sdk:
             raise ValueError(f"Unsupported C# project SDK in {project}; provide reviewed context")
+        if sdk not in _SUPPORTED_SDKS:
+            # One test or tool project must not stop setup for the whole repository.
+            warn(f"SDK {sdk} was not evaluated; read as a plain .NET project without its own packages and usings")
         if sdk == "Microsoft.NET.Sdk.Razor":
             # Razor SDK extends Microsoft.NET.Sdk without implicit ASP.NET Core FrameworkReference;
             # Razor code generation (.cshtml/.razor -> .g.cs) is never executed.
@@ -547,16 +574,25 @@ class _Planner:
                         key=lambda x: int(_FRAME.fullmatch(x)[1]), reverse=True)
         tfm = next((f for f in modern if self.pack("Microsoft.NETCore.App", f)
                     or (f == "net8.0" and self.bundled_net8)), None)
+        declared = tfm
         if tfm is None:
-            raise ValueError(f"No supported local .NET target framework for {project}; provide reviewed context")
+            # Keep the project's own framework for conditions and defines; only the references are borrowed.
+            declared, tfm = self.nearest_framework(target_text, sdk == "Microsoft.NET.Sdk.Web")
+            if tfm is None:
+                raise ValueError(f"No supported local .NET target framework for {project}; provide reviewed context")
+            if not modern:
+                warn(f"platform-specific project: proposed {tfm} without the platform references")
+            if declared != tfm:
+                warn(f"{declared} references are not installed; proposed {tfm} references, "
+                     f"so APIs that differ between them stay unresolved")
         if any(len([x for x in text.split(";") if x.strip()]) > 1 for text in target_text):
             warn(f"multi-target project: proposed {tfm} only")
-        size = int(_FRAME.fullmatch(tfm)[1])
+        size = int(_PLATFORM_FRAME.fullmatch(declared)[1])
         defines = ["TRACE", "NET", "NETCOREAPP", f"NET{size}_0",
                    *(f"NET{n}_0_OR_GREATER" for n in range(5, size + 1)),
                    *("NETCOREAPP" + version + "_OR_GREATER" for version in
                      ("1_0", "1_1", "2_0", "2_1", "2_2", "3_0", "3_1"))]
-        props = {"TargetFramework": tfm, "TargetFrameworkIdentifier": ".NETCoreApp", "Configuration": "Release",
+        props = {"TargetFramework": declared, "TargetFrameworkIdentifier": ".NETCoreApp", "Configuration": "Release",
                  "Platform": "AnyCPU", "AssemblyName": Path(project).stem, "DefineConstants": "",
                  "BuildingInsideVisualStudio": "", "BuildingByReSharper": "",
                  "UsingMicrosoftNETSdk": "true",

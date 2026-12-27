@@ -237,6 +237,70 @@ class SourceMapViewTest(unittest.TestCase):
         self.refuse("exists", *common, kept)
         self.assertEqual(kept.read_text(encoding="utf-8"), "mine")
 
+    def test_page_beside_the_knowledge_base_is_refreshed_and_links_the_rules(self):
+        graph = self.build({"src/price.ts": PRICE})
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "-qm", "Add sources"], check=True)
+        folder = self.root / "docs/kb"
+        folder.mkdir(parents=True)
+        page = folder / "code-map.html"
+        common = ["view", "--graph", str(graph), "--repo", str(self.root), "--output"]
+
+        def data():
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main([*common, str(page)]), 0)
+            return json.loads(re.search(r'id="data"[^>]*>(.*?)</script>', page.read_text(encoding="utf-8"), re.S)[1])
+
+        self.assertIsNone(data()["review_page"])
+        (folder / "review.html").write_text("rules", encoding="utf-8")
+        self.assertEqual(data()["review_page"], "review.html")
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["code-map.html", "review.html"])
+        self.refuse("outside the repository", *common[1:], folder / "other.html")
+        # A file that Git does not share must not reach a page that Git shares.
+        before = page.read_bytes()
+        subprocess.run(["git", "-C", str(self.root), "rm", "-q", "--cached", "src/price.ts"], check=True)
+        self.refuse("does not track", *common[1:], page)
+        self.assertEqual(page.read_bytes(), before)
+
+    def test_shared_code_map_refuses_uncommitted_source_bytes(self):
+        graph = self.build({"src/price.ts": PRICE})
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "-qm", "Add sources"], check=True)
+        page = self.root / "docs/kb/code-map.html"
+        page.parent.mkdir(parents=True)
+        page.write_text("previous page", encoding="utf-8")
+        local = PRICE.replace("return item.length;", "return item.length + 1; // SYNTHETIC_LOCAL_EVIDENCE")
+        graph.unlink()
+        graph = self.build({"src/price.ts": local})
+        subprocess.run(["git", "-C", str(self.root), "reset", "-q", "HEAD", "--", "src/price.ts"], check=True)
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                if staged:
+                    subprocess.run(["git", "-C", str(self.root), "add", "src/price.ts"], check=True)
+                self.refuse("not committed", "--graph", graph, "--repo", self.root, "--output", page)
+                self.assertEqual(page.read_text(encoding="utf-8"), "previous page")
+        self.assertEqual(self.view(graph)["files"][0]["text"], local)
+
+    def test_shared_code_map_requires_a_commit(self):
+        graph = self.build({"src/price.ts": PRICE})
+        page = self.root / "docs/kb/code-map.html"
+        page.parent.mkdir(parents=True)
+        self.refuse("not committed", "--graph", graph, "--repo", self.root, "--output", page)
+        self.assertFalse(page.exists())
+
+    def test_shared_code_map_accepts_checkout_line_endings(self):
+        graph = self.build({"src/price.ts": PRICE})
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "-qm", "Add sources"], check=True)
+        graph.unlink()
+        graph = self.build({"src/price.ts": PRICE.replace("\n", "\r\n")})
+        page = self.root / "docs/kb/code-map.html"
+        page.parent.mkdir(parents=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["view", "--graph", str(graph), "--repo", str(self.root),
+                                   "--output", str(page)]), 0)
+        self.assertTrue(page.is_file())
+
     def test_map_without_functions_says_so(self):
         graph = self.build({"docs/a.md": "# A\n"})
         self.refuse("no functions", "--graph", graph, "--repo", self.root, "--output", self.work / "page.html")

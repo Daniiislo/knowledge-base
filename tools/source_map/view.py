@@ -4,16 +4,25 @@ from collections import Counter, defaultdict
 from fnmatch import fnmatch
 import hashlib
 import json
+import os
 from pathlib import Path
+import tempfile
+
+from tools.source_map.pipeline.inventory import list_tracked_paths
+from tools.source_map.pipeline.revision import checked_out, matches_blob
 
 
 # Other declarations, such as a property or a callable variable, are drawn only when a call uses them.
 _FUNCTIONS = frozenset({"function", "method", "constructor", "local_function"})
+# The one place inside a repository: beside the knowledge base that the team shares through Git.
+_SHARED_PAGE = "docs/kb/code-map.html"
+# The page there that shows each rule beside its source.
+_REVIEW_PAGE = "review.html"
 _OWNERSHIP = frozenset({"method", "defines", "declares_local", "property", "field"})
 
 LABELS = {
     "en": {
-        "title": "Source map", "view_all": "Whole map", "view_network": "Network", "view_list": "List",
+        "title": "Code map", "review_page": "KB check", "view_all": "Whole map", "view_network": "Network", "view_list": "List",
         "search": "Find a function", "search_none": "No function matches. Try a shorter name.",
         "search_top": "Good places to start",
         "direction_out": "What it calls", "direction_in": "Who calls it", "depth": "Levels",
@@ -41,7 +50,7 @@ LABELS = {
         "code": "Code",
     },
     "vi": {
-        "title": "Source map", "view_all": "Toàn bộ", "view_network": "Mạng", "view_list": "Danh sách",
+        "title": "Bản đồ code", "review_page": "Kiểm tra KB", "view_all": "Toàn bộ", "view_network": "Mạng", "view_list": "Danh sách",
         "search": "Tìm hàm", "search_none": "Không có hàm nào khớp. Thử tên ngắn hơn.",
         "search_top": "Nên bắt đầu từ",
         "direction_out": "Nó gọi tới đâu", "direction_in": "Ai gọi tới nó", "depth": "Số tầng",
@@ -74,8 +83,10 @@ LABELS = {
 def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], language: str) -> dict:
     """Turn the language-neutral map into page data. Nothing here depends on one language or adapter."""
     root = repo.resolve(strict=True)
-    if output.parent.resolve(strict=True).is_relative_to(root):
-        raise ValueError("Write the page outside the repository, because it contains private source text")
+    target = output.parent.resolve(strict=True) / output.name
+    shared = target == root / _SHARED_PAGE
+    if target.is_relative_to(root) and not shared:
+        raise ValueError(f"Write the page outside the repository or to {_SHARED_PAGE}, because it contains source text")
 
     nodes = {node["id"]: node for node in graph["nodes"]
              if "path" in node and not any(fnmatch(node["path"], pattern) for pattern in exclude)}
@@ -165,14 +176,34 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
     implements = [[number_of[edge["source"]], number_of[edge["target"]]] for edge in graph["edges"]
                   if edge["relation"] == "implements" and edge["source"] in named and edge["target"] in named]
 
+    # A page that Git shares may quote only files that Git already shares.
+    if shared and not set(paths) <= set(list_tracked_paths(root)):
+        raise ValueError("The map names files that the repository does not track; write the page outside it")
+    if shared:
+        # Compare the exact bytes already selected for rendering, without running repository filters.
+        _, blobs = checked_out(root)
+        if blobs is None or any(path not in blobs or (contents[path] is not None
+                and not matches_blob(contents[path], blobs[path])) for path in paths):
+            raise ValueError("The page quotes source text that is not committed; write the page outside the repository")
     files = [{"path": path, "text": None if contents[path] is None else contents[path].decode("utf-8", "replace")}
              for path in paths]
     # An escaped "<" keeps source text from ending the data block. The page then shows it only as text.
     data = json.dumps({"labels": LABELS[language], "files": files, "functions": functions, "calls": rows,
-                       "implements": implements}, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
+                       "implements": implements,
+                       "review_page": _REVIEW_PAGE if shared and (target.parent / _REVIEW_PAGE).is_file() else None}, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     page = page.replace("{{language}}", language).replace("{{data}}", data)
-    with output.open("x", encoding="utf-8", newline="\n") as target:
-        target.write(page)
+    if shared:
+        # This page is generated, so a new one replaces it, but only after it was written completely.
+        handle, name = tempfile.mkstemp(prefix=".code-map-", dir=target.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as working:
+                working.write(page)
+            os.replace(name, target)
+        finally:
+            Path(name).unlink(missing_ok=True)
+    else:
+        with output.open("x", encoding="utf-8", newline="\n") as created:
+            created.write(page)
     return {"status": "created", "functions": len(functions), "calls": len(rows), "unresolved_calls": len(unresolved),
             "files": len(files), "changed_files": sum(entry["text"] is None for entry in files)}

@@ -1,6 +1,6 @@
 # PDF document intake
 
-Status: approved by the owner on 2026-12-27. [Vietnamese companion](2026-12-27-pdf-document-intake.vi.md). [Plan](../plans/2026-12-27-pdf-document-intake.md).
+Status: approved by the owner on 2026-12-27. [Vietnamese companion](2026-12-27-pdf-document-intake.vi.md).
 
 This spec follows the [product architecture](../PRODUCT_DESIGN.md), which allows native PDF extraction once the reader and its handling are approved.
 

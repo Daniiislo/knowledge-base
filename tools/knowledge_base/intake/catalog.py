@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 
 from tools.knowledge_base.contracts import read_json, validate
+from tools.knowledge_base.layout import KB_FOLDER, WORK, is_ignored_work
 from tools.source_map.pipeline.inventory import list_source_paths
 
 
@@ -45,8 +46,11 @@ def contained_file(root: Path, relative: str) -> Path:
 def private_output(path: Path, catalog: dict) -> Path:
     """Keep catalogs and extracts, which hold paths and source text, out of the inputs and this tool."""
     folder = path.parent.resolve(strict=True)
-    if any(folder.is_relative_to(root) for root in (_TOOL_ROOT, *map(approved_root, catalog["roots"].values()))):
-        raise ValueError("Write private records to a work folder outside the approved roots and this tool")
+    inputs = [approved_root(root) for root in catalog["roots"].values()]
+    if folder.is_relative_to(_TOOL_ROOT) or (
+            any(folder.is_relative_to(root) for root in inputs) and not is_ignored_work(folder)):
+        raise ValueError(f"Write private records to {KB_FOLDER}/{WORK} of the repository after `prepare-folder`, "
+                         "or to a folder outside the approved roots and this tool")
     return path
 
 

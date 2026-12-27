@@ -1,6 +1,6 @@
 # Tri thức dự án dùng chung: tạo, lưu và truy cập
 
-> Ghi nhận kiến trúc · 2026-12-16 · [Bản tiếng Anh](2026-12-16-kb-build-storage-and-access.md). Tài liệu ghi các quyết định thiết kế và phương án để sau. Đây không phải danh sách tính năng đã phát hành và không thay thế roadmap.
+> Ghi nhận kiến trúc · 2026-12-16 · [Bản tiếng Anh](2026-12-16-kb-build-storage-and-access.md). Tài liệu ghi các quyết định thiết kế và phương án để sau. Đây không phải danh sách tính năng đã phát hành và không thay thế roadmap. Từ ngày 2026-12-27, [spec cho toàn repository](../specs/2026-12-27-whole-repository-kb.vi.md) quy định vị trí file mặc định.
 
 ## Phạm vi sản phẩm
 

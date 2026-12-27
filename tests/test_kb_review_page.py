@@ -9,9 +9,10 @@ import unittest
 from kb_test_support import KnowledgeWorkspace, draft_for
 from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.contracts import CLAIM_KINDS, CLAIM_ROLES, COVERAGE
+from tools.knowledge_base.read.review_page import render_review_page
 
 
-class DashboardTest(KnowledgeWorkspace):
+class ReviewPageTest(KnowledgeWorkspace):
     def setUp(self):
         super().setUp()
         self.manifest_now = self.manifest()
@@ -20,7 +21,7 @@ class DashboardTest(KnowledgeWorkspace):
     def create(self, *pairs, language="en", output=None):
         """Run the command on catalog and draft pairs and return its result with the embedded data."""
         output = output or self.private / f"page-{len(list(self.private.iterdir()))}.html"
-        arguments = ["dashboard", "--language", language, "--output", str(output)]
+        arguments = ["review-page", "--language", language, "--output", str(output)]
         for number, (catalog, draft) in enumerate(pairs or [(self.manifest_now, self.draft)]):
             arguments += ["--rules", str(self.write(f"catalog-{number}.json", catalog)),
                           str(self.write(f"draft-{number}.json", draft))]
@@ -163,6 +164,13 @@ class DashboardTest(KnowledgeWorkspace):
         kept = self.private / "kept.html"
         kept.write_text("mine", encoding="utf-8")
         self.assertEqual((self.create(output=kept)[0], kept.read_text(encoding="utf-8")), (1, "mine"))
+
+    def test_page_links_the_code_map_only_when_it_is_there(self):
+        rules = [(self.manifest_now, self.draft, None)]
+        self.assertIn('"code_map": null', render_review_page(rules, "vi")[0])
+        page = render_review_page(rules, "vi", "code-map.html")[0]
+        self.assertIn('"code_map": "code-map.html"', page)
+        self.assertIn("Kiểm tra KB", page)
 
     def test_both_languages_define_every_label_that_the_page_uses(self):
         labels = {}

@@ -1,4 +1,4 @@
-"""Write one private page that shows each drafted rule beside the exact text that it cites."""
+"""Write one page that shows each drafted or published rule beside the exact text that it cites."""
 
 import json
 from pathlib import Path
@@ -15,6 +15,7 @@ _CONTEXT_LINES = 3
 
 LABELS = {
     "en": {
+        "page_name": "KB check", "code_map": "Code map",
         "view_overview": "Overview", "view_rules": "Rules", "view_links": "Links", "view_sources": "Sources",
         "checked": "Checked automatically",
         "check_citations": "{ok} of {all} citations point to text that exists in the reviewed file",
@@ -55,6 +56,7 @@ LABELS = {
         "status_needs_reverification": "Needs another check",
     },
     "vi": {
+        "page_name": "Kiểm tra KB", "code_map": "Bản đồ code",
         "view_overview": "Tổng quan", "view_rules": "Quy tắc", "view_links": "Liên kết", "view_sources": "Nguồn",
         "checked": "Máy đã kiểm tra",
         "check_citations": "{ok}/{all} trích dẫn trỏ tới đoạn có thật trong file đã xem",
@@ -98,15 +100,28 @@ LABELS = {
 }
 
 
-def create_dashboard(args) -> tuple[int, dict]:
-    """Collect every rule, citation, and source state, then write the page.
-
-    A broken draft still produces a page, because the page is where a reviewer looks for the fault.
-    """
-    capabilities = []
+def create_review_page(args) -> tuple[int, dict]:
+    """Show drafts that nobody published yet. The page is new and stays in a private folder."""
+    rules = []
     for catalog_path, draft_path in zip(args.rules[::2], args.rules[1::2]):
         catalog, draft = load_catalog(catalog_path), validate(read_json(draft_path), "draft")
         private_output(args.output, catalog)
+        rules.append((catalog, draft, None))
+    page, result = render_review_page(rules, args.language or "en")
+    with args.output.open("x", encoding="utf-8", newline="\n") as output:
+        output.write(page)
+    return 0, result
+
+
+def render_review_page(rules: list[tuple[dict, dict, dict | None]], language: str,
+                       code_map: str | None = None) -> tuple[str, dict]:
+    """Collect every rule, citation, and source state of (catalog, draft, review) and return the page.
+
+    A broken draft still produces a page, because the page is where a reviewer looks for the fault.
+    With a review, the page shows only what readers see. `code_map` is the page beside it that draws the code.
+    """
+    capabilities = []
+    for catalog, draft, review in rules:
         evidence, passages = {}, {}
         for entry in catalog["sources"]:
             try:
@@ -155,15 +170,21 @@ def create_dashboard(args) -> tuple[int, dict]:
             findings, status = result["findings"], result["status"]
             unused = result["uncited_evidence"]["documents"]
         gaps = {gap["id"]: gap["text"] for gap in draft["gaps"]}
+        claims, coverage = draft["claims"], draft["question_coverage"]
+        if review is not None:
+            approved = set(review["approved_claim_ids"])
+            claims = [{**claim, "conflicts_with": [name for name in claim["conflicts_with"] if name in approved]}
+                      for claim in claims if claim["id"] in approved]
+            coverage = review["reviewed_coverage"]
         # A long document covers many topics. Only a section that some rule cites is likely to hide a missed rule.
         sections = {reference.rsplit("P", 1)[0] for reference in cited if reference in passages}
         capabilities.append({
             "id": draft["capability_id"], "vocabulary": catalog["vocabulary"], "status": status, "findings": findings,
             "claims": [{**{key: claim[key] for key in ("id", "text", "kind", "role", "conflicts_with")},
                         "refs": [citations[reference] for reference in claim["locator_refs"]]}
-                       for claim in draft["claims"]],
+                       for claim in claims],
             "questions": [{"id": entry["question_id"], "status": entry["status"], "claims": entry["claim_ids"],
-                           "gaps": [gaps[name] for name in entry["gap_ids"]]} for entry in draft["question_coverage"]],
+                           "gaps": [gaps[name] for name in entry["gap_ids"]]} for entry in coverage],
             "sources": [{
                 "id": entry["id"], "kind": entry["kind"], "label": entry["reader_label"], "path": entry["relative_path"],
                 "version": entry["version"], "state": "ok" if entry["id"] in evidence else "changed",
@@ -175,16 +196,14 @@ def create_dashboard(args) -> tuple[int, dict]:
             } for entry in catalog["sources"]]})
 
     # An escaped "<" keeps source text from ending the data block. The page then shows it only as text.
-    data = json.dumps({"labels": LABELS[args.language], "capabilities": capabilities}, ensure_ascii=False,
+    data = json.dumps({"code_map": code_map, "labels": LABELS[language], "capabilities": capabilities}, ensure_ascii=False,
                       sort_keys=True).replace("<", "\\u003c")
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
-    page = page.replace("{{language}}", args.language).replace("{{data}}", data)
-    with args.output.open("x", encoding="utf-8", newline="\n") as output:
-        output.write(page)
+    page = page.replace("{{language}}", language).replace("{{data}}", data)
     refs = [entry for capability in capabilities for claim in capability["claims"] for entry in claim["refs"]]
-    return 0, {"status": "created", "capabilities": len(capabilities),
-               "claims": sum(len(capability["claims"]) for capability in capabilities), "citations": len(refs),
-               "unconfirmed_citations": sum(entry["state"] != "ok" for entry in refs),
-               "changed_sources": sum(source["state"] != "ok" for capability in capabilities
-                                      for source in capability["sources"]),
-               "findings": sum(len(capability["findings"]) for capability in capabilities)}
+    return page, {"status": "created", "capabilities": len(capabilities),
+                  "claims": sum(len(capability["claims"]) for capability in capabilities), "citations": len(refs),
+                  "unconfirmed_citations": sum(entry["state"] != "ok" for entry in refs),
+                  "changed_sources": sum(source["state"] != "ok" for capability in capabilities
+                                         for source in capability["sources"]),
+                  "findings": sum(len(capability["findings"]) for capability in capabilities)}

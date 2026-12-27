@@ -1,6 +1,6 @@
 # Đưa tài liệu PDF vào KB
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. [Bản tiếng Anh](2026-12-27-pdf-document-intake.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-pdf-document-intake.vi.md).
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. [Bản tiếng Anh](2026-12-27-pdf-document-intake.md) là bản chuẩn.
 
 Spec này theo [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md), vốn cho phép đọc PDF trực tiếp khi bộ đọc và cách xử lý đã được duyệt.
 

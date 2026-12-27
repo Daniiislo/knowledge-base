@@ -1,6 +1,6 @@
 # Source map view
 
-Status: approved by the owner on 2026-12-27. [Vietnamese companion](2026-12-27-source-map-view.vi.md). [Plan](../plans/2026-12-27-source-map-view.md).
+Status: approved by the owner on 2026-12-27. [Vietnamese companion](2026-12-27-source-map-view.vi.md).
 
 This spec follows the [product architecture](../PRODUCT_DESIGN.md) and the [layout decision](../decisions/2026-12-18-source-map-layout.md).
 
@@ -49,7 +49,7 @@ An empty search suggests the functions that call the most others, because the mo
 
 ## Safety limits
 
-- The page contains private source text. Refuse an output inside the repository, and never overwrite a file.
+- The page contains private source text. Refuse an output inside the repository, and never overwrite a file. The one exception is `docs/kb/code-map.html`, approved with [one folder for the KB](2026-12-27-whole-repository-kb.md#4-keep-everything-in-one-folder): it is written only when Git already tracks every file on the page and its quoted content is committed in `HEAD` (allowing CRLF/LF checkout differences), a new page replaces the old one, and it links "KB check" beside it. The page is called "Code map".
 - Treat source text and names as text only. The page blocks all network requests through its content security policy.
 - The builder never runs the inspected code or its tools.
 - The same map, sources and options produce identical bytes.

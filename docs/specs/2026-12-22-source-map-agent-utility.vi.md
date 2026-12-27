@@ -56,7 +56,7 @@ Chủ sở hữu cho phép lần tái cấu trúc này cùng một đợt review
 - **Review:** nội dung đổi vẫn giữ source ID, cần nhãn phiên bản mới, và đưa các claim phụ thuộc trở lại review. Đăng ký nguồn không bao giờ duyệt một phát biểu.
 - **Chưa được xác lập ở đây:** claim đúng từ tài liệu thật, việc dùng qua host đã đăng nhập, cô lập reader hoặc bất kỳ khoản tiết kiệm nào. Những điều này cần đầu vào Task 0 và đợt đánh giá đã duyệt.
 
-Các module của engine đi theo luồng knowledge: intake, build, publish, read, maintain. [Plan](../plans/2026-12-22-evidence-based-kb-pilot.vi.md) ghi các file và command.
+Các module của engine đi theo luồng knowledge: intake, build, publish, read, maintain.
 
 ### Bổ sung 2026-12-22: setup C# và dữ liệu đúng cho vòng đời
 
@@ -69,7 +69,7 @@ Chủ sở hữu cho phép một luồng setup không cần nhập đường d�
 - **Dữ liệu đúng cho vòng đời:** answer key giữ các claim chỉ tồn tại sau một thay đổi vòng đời trong `lifecycle_claims`. Chúng phục vụ bốn probe vòng đời và không bao giờ được tính trong G2 hoặc G3.
 - **Chưa được xác lập ở đây:** helper tương thích đã publish, lượt tải thật từ registry, map của project thật, việc dùng qua host đã đăng nhập hoặc câu trả lời tốt hơn.
 
-[Plan](../plans/2026-12-22-evidence-based-kb-pilot.vi.md) ghi các command, trường và bằng chứng.
+Các command và trường được mô tả trong tài liệu của các skill ở `plugins/kb/skills/`.
 
 ## Hành vi builder và reader
 
@@ -161,6 +161,6 @@ Tách kết quả fixture/script, packaged runner, invocation host thật, cô l
 - Đã duyệt trong bản này: hai phạm vi capability, lát cắt builder/ask/curator tối thiểu, sáu nhóm câu hỏi, 120 trường hợp graph, 36 phiên thiết kế lại và cổng G1–G8. Chúng thay nghiệm thu pilot chỉ điều hướng.
 - Prerequisite vận hành: chọn target/tài liệu đủ điều kiện, đường dẫn/phiên bản được phép, quyền/môi trường, telemetry và trần chi phí chạy. Chủ sở hữu không cần nhớ lỗi cũ; tester tạo câu hỏi/key cụ thể từ bằng chứng được phép.
 - Bằng chứng quan sát: đã review kiến trúc và điểm vào source map hiện tại. Chưa đo target đủ điều kiện, graph đúng, chất lượng builder, hiệu quả reader, tiết kiệm hoặc thành công host đã cài.
-- Tiếp theo: làm theo [plan implementation song ngữ](../plans/2026-12-22-evidence-based-kb-pilot.vi.md) và checkpoint của plan. Chạy benchmark, commit, push, PR và publish vẫn cần quyền rõ ràng.
+- Công việc tiếp tục trong [kế hoạch cho toàn repository](../plans/2026-12-27-whole-repository-kb.vi.md). Chạy benchmark, commit, push, PR và publish vẫn cần quyền rõ ràng.
 
 Checkpoint review: builder độc lập đã kiểm tra độ đầy đủ để lập plan và sự tương đương hai ngôn ngữ. Điểm mơ hồ đáng kể duy nhất là G3 có áp dụng riêng từng capability hay không; bảng đã yêu cầu từng capability đạt riêng và cho phép chọn nhánh khác nhau. Đã kiểm tra link local, whitespace và bộ ID Q1–Q6/G1–G8. Đây là review tài liệu, không phải nghiệm thu pilot. Chủ sở hữu sau đó đã duyệt thiết kế; bước tiếp theo là review plan.

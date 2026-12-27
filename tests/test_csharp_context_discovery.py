@@ -84,8 +84,74 @@ class ContextDiscoveryTest(unittest.TestCase):
         self.assertIn(str(pack / "Microsoft.Extensions.DependencyInjection.Abstractions.dll"), plan.projects[0]["references"])
         self.assertTrue(any("instead of the exact" in item for item in plan.warnings))
 
-    def test_unavailable_framework_does_not_fake_context(self):
-        self.put("a/A.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net7.0</TargetFramework></PropertyGroup></Project>')
+    def project(self, folder, framework, *, sdk="Microsoft.NET.Sdk", tag="TargetFramework"):
+        self.put(f"{folder}/{folder}.csproj", f'<Project Sdk="{sdk}"><PropertyGroup><{tag}>{framework}</{tag}></PropertyGroup></Project>')
+
+    def test_unavailable_framework_is_disclosed_and_keeps_its_own_defines(self):
+        """Borrowed references are named in the plan; conditions still follow the real framework."""
+        for framework in ("net7.0", "net9.0"):
+            with self.subTest(framework):
+                self.tracked.clear()
+                self.project("a", framework)
+                plan = self.discover("a/Call.cs")
+                self.assertEqual(plan.targets, (("a/a.csproj", "net8.0"),))
+                self.assertTrue(any(f"{framework} references are not installed; proposed net8.0" in item
+                                    for item in plan.warnings))
+                self.assertIn(framework.upper().replace(".", "_"), plan.projects[0]["defines"])
+                self.assertNotIn("NET8_0", plan.projects[0]["defines"])
+
+    def test_newer_references_are_preferred_over_older_ones(self):
+        folder = self.packs / "Microsoft.NETCore.App.Ref/10.0.1/ref/net10.0"
+        folder.mkdir(parents=True)
+        (folder / "System.Runtime.dll").write_bytes(b"metadata fixture")
+        self.project("a", "net9.0")
+        self.assertEqual(self.discover("a/Call.cs").targets, (("a/a.csproj", "net10.0"),))
+
+    def test_platform_framework_conditions_keep_the_declared_suffix(self):
+        for framework in ("net8.0-android", "net9.0-ios18.0", "net8.0-android;net9.0-ios18.0"):
+            with self.subTest(framework=framework):
+                self.tracked.clear()
+                chosen = framework.split(";")[-1]
+                self.put("a/A.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                         f'<TargetFrameworks>{framework}</TargetFrameworks></PropertyGroup>'
+                         f'<PropertyGroup Condition="\'$(TargetFramework)\' == \'{chosen}\'">'
+                         '<DefineConstants>EXACT_PLATFORM</DefineConstants></PropertyGroup>'
+                         f'<ItemGroup Condition="\'$(TargetFramework)\' == \'{chosen}\'">'
+                         '<Using Include="Synthetic.Platform"/></ItemGroup></Project>')
+                plan = self.discover("a/Call.cs")
+                self.assertEqual(plan.targets, (("a/A.csproj", "net8.0"),))
+                self.assertIn("EXACT_PLATFORM", plan.projects[0]["defines"])
+                self.assertIn("Synthetic.Platform", plan.projects[0]["global_usings"])
+                self.assertIn(chosen.split("-")[0].upper().replace(".", "_"), plan.projects[0]["defines"])
+                self.assertTrue(any("without the platform references" in warning for warning in plan.warnings))
+
+    def test_mobile_and_test_projects_do_not_stop_the_other_projects(self):
+        self.project("a", "net8.0")
+        self.project("m", "net8.0-android;net8.0-ios", tag="TargetFrameworks")
+        self.project("t", "net8.0", sdk="MSTest.Sdk")
+        plan = self.discover("a/Call.cs", "m/View.cs", "t/Test.cs")
+        self.assertEqual({project["name"] for project in plan.projects}, {"a", "m", "t"})
+        self.assertTrue(any("m/m.csproj: platform-specific" in item for item in plan.warnings))
+        self.assertTrue(any("t/t.csproj: SDK MSTest.Sdk was not evaluated" in item for item in plan.warnings))
+        self.assertFalse(any(item.startswith("a/a.csproj") for item in plan.warnings))
+
+    def test_mobile_project_with_an_operating_system_condition_keeps_its_plain_framework(self):
+        self.put("m/m.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                 '<TargetFrameworks>net8.0-android;net8.0</TargetFrameworks>'
+                 """<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net8.0-windows10.0.19041.0</TargetFrameworks>"""
+                 """<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('linux'))">net9.0</TargetFrameworks>"""
+                 '</PropertyGroup></Project>')
+        plan = self.discover("m/View.cs")
+        self.assertEqual(plan.targets, (("m/m.csproj", "net8.0"),))
+        self.assertFalse(any("platform-specific" in item for item in plan.warnings))
+
+    def test_a_project_without_a_modern_framework_or_references_is_refused(self):
+        self.project("a", "net48")
+        with self.assertRaisesRegex(ValueError, "framework"):
+            self.discover("a/Call.cs")
+        self.tracked.clear()
+        self.project("a", "net8.0")
+        self.packs = self.home / "none"
         with self.assertRaisesRegex(ValueError, "framework"):
             self.discover("a/Call.cs")
 

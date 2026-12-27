@@ -18,7 +18,8 @@ from .references import CATALOG as REFERENCE_CATALOG, bundled_archive, install_r
 from .requirements import cache_path, load_catalog, offerable, public_package, select_runtimes, system_program_files
 
 
-OUTPUT = "kb-source-map.json"
+KB_FOLDER = "docs/kb"
+OUTPUT = f"{KB_FOLDER}/source-map.json"
 APPROVAL_REQUIRED = 3
 
 
@@ -33,6 +34,7 @@ class Inputs:
     csharp_context: Path | None = None
     output_name: str = OUTPUT
     support_allow: tuple[str, ...] = ()
+    replace_map: bool = False
 
 
 def _args(mode, argv):
@@ -46,7 +48,8 @@ def _args(mode, argv):
     parser.add_argument("--vue-major", choices=("2", "3"), help="select an already prebundled Vue preview")
     parser.add_argument("--csharp-loose", action="store_true",
                         help="explicitly scan C# without project context")
-    parser.add_argument("--output-name", default=OUTPUT, help="new JSON basename in the project root")
+    parser.add_argument("--output-name", default=OUTPUT, help="kb-*.json basename in the project root instead of the shared map")
+    parser.add_argument("--replace-map", action="store_true", help="replace the existing map after a code change")
     parser.add_argument("--csharp-context", type=Path,
                         help="reviewed absolute local C# project-context manifest")
     if mode == "setup":
@@ -75,18 +78,27 @@ def _preflight(args, plugin):
             or not (engine / "tools/source_map/__main__.py").is_file()
             or not (packages / "tree_sitter").is_dir()):
         raise ValueError("The preview engine is missing; use an assembled Windows x64 plugin")
-    if not re.fullmatch(r"kb-[a-z0-9][a-z0-9-]{0,79}\.json", args.output_name, re.ASCII):
+    if args.output_name != OUTPUT and not re.fullmatch(r"kb-[a-z0-9][a-z0-9-]{0,79}\.json", args.output_name, re.ASCII):
         raise ValueError("Output must be a new kb-*.json basename")
     inputs = Inputs(plugin, repo, cache_path(args.cache, repo, plugin),
-                    tuple(sorted(set(args.allow))), tuple(sorted(set(args.exclude))), args.vue_major,
-                    args.csharp_context, args.output_name, tuple(sorted(set(args.support_allow))))
+                    tuple(sorted(set(args.allow))), _exclusions(args), args.vue_major,
+                    args.csharp_context, args.output_name, tuple(sorted(set(args.support_allow))), args.replace_map)
     _check_output(inputs)
     return inputs, engine, packages
 
 
+def _exclusions(args):
+    """Leave the knowledge base out of its own map, but only when the approved scope would include it."""
+    inside = any(KB_FOLDER == path or KB_FOLDER.startswith(path.rstrip("/") + "/") for path in args.allow)
+    return tuple(sorted({*args.exclude, *((KB_FOLDER,) if inside else ())}))
+
+
 def _check_output(inputs):
-    if os.path.lexists(inputs.repo / inputs.output_name):
-        raise ValueError(f"{inputs.output_name} already exists; keep or move it before creating a new map")
+    output = inputs.repo / inputs.output_name
+    if any(folder.exists() and folder.resolve() != folder for folder in output.parents):
+        raise ValueError(f"{KB_FOLDER} must not be a link")
+    if os.path.lexists(output) and not (inputs.replace_map and output.is_file() and output.resolve() == output):
+        raise ValueError(f"{inputs.output_name} already exists; use --replace-map to update it after a code change")
 
 
 @contextmanager
@@ -128,7 +140,7 @@ def _scope(inputs, paths, catalog, context=None, support_inventory=()):
         "support_inventory": tuple(support_inventory), "support_hashes": compiled_hashes,
         "vue_major": inputs.vue_major,
         "csharp_context": (str(context.path), context.digest) if context else None,
-        "output_name": inputs.output_name,
+        "output_name": inputs.output_name, "replace_map": inputs.replace_map,
         "inventory": paths, "catalog": {key: asdict(package) for key, package in catalog.items()},
     }
 
@@ -191,11 +203,22 @@ def _source_map(inputs, selection, profiles, context=None):
             ))
         else:
             adapters.append(profiles[name].explicit(options))
-    command = ["build", "--repo", str(inputs.repo), "--output", str(inputs.repo / inputs.output_name)]
+    output = inputs.repo / inputs.output_name
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # Build beside the map and swap it in, so a failed run keeps the last good map.
+    working = output.with_name(f".{output.name}.new")
+    working.unlink(missing_ok=True)
+    command = ["build", "--repo", str(inputs.repo), "--output", str(working)]
     for flag, paths in (("--allow", inputs.allow), ("--exclude", inputs.exclude),
                         ("--support-allow", compiled_support)):
         command.extend(f"{flag}={path}" for path in paths)
-    result = source_map(command, bundled_adapters=tuple(adapters))
+    try:
+        result = source_map(command, bundled_adapters=tuple(adapters))
+        if result == 0:
+            _check_output(inputs)
+            os.replace(working, output)
+    finally:
+        working.unlink(missing_ok=True)
     if result == 0:
         print(f"Created {inputs.output_name}")
     return result

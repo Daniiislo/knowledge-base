@@ -56,7 +56,7 @@ The owner authorized this restructuring and a bounded corrective review after th
 - **Review:** changed content keeps its source ID, needs a new version label, and sends the claims that depend on it back to review. Registration never approves a statement.
 - **Not established here:** correct claims from real documents, use through a signed-in host, reader isolation, or any saving. These need the Task 0 inputs and the approved evaluation.
 
-The engine modules follow the knowledge flow: intake, build, publish, read, maintain. The [plan](../plans/2026-12-22-evidence-based-kb-pilot.md) records the files and commands.
+The engine modules follow the knowledge flow: intake, build, publish, read, maintain.
 
 ### Amendment 2026-12-22: C# setup and lifecycle truth
 
@@ -69,7 +69,7 @@ The owner authorized a setup that needs no manual compiler paths, and a separate
 - **Lifecycle truth:** the answer key keeps claims that exist only after a lifecycle change in `lifecycle_claims`. They support the four lifecycle probes and never count in G2 or G3.
 - **Not established here:** a published compatible helper, a real registry download, a real project map, use through a signed-in host, or better answers.
 
-The [plan](../plans/2026-12-22-evidence-based-kb-pilot.md) records the commands, fields and evidence.
+The commands and fields are described in the skill references under `plugins/kb/skills/`.
 
 ## Builder and reader behavior
 
@@ -161,6 +161,6 @@ Keep fixture/script results, packaged runner checks, actual installed-host invoc
 - Approved in this revision: two capability scopes, minimal builder/ask/curator slice, six question categories, 120 graph cases, redesigned 36 sessions and gates G1–G8. These replace navigation-only pilot acceptance.
 - Operational prerequisites: eligible target/document selection, approved paths/versions, access/environment, telemetry and execution spending ceiling. No need for the owner to reconstruct historical failures; the tester derives concrete questions and keys from approved evidence.
 - Observed evidence: architecture and current source-map entry points reviewed. No target eligibility, graph correctness, builder quality, reader usefulness, savings or installed-host success has been measured.
-- Next: follow the [bilingual implementation plan](../plans/2026-12-22-evidence-based-kb-pilot.md) and its checkpoint. Benchmark execution, commit, push, PR and publication still need explicit authority.
+- The work continues in the [whole-repository plan](../plans/2026-12-27-whole-repository-kb.md). Benchmark execution, commit, push, PR and publication still need explicit authority.
 
 Review checkpoint: an independent builder reviewed planning completeness and bilingual equivalence. The only material ambiguity concerned whether G3 applied per capability; the table now explicitly requires separate passes and allows different branches. Local links, whitespace and the Q1–Q6/G1–G8 identifier sets were checked. This is document review, not pilot acceptance. The owner subsequently approved this design; the next action is plan review.

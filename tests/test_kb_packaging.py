@@ -76,12 +76,12 @@ class StagedPluginTest(KnowledgeWorkspace):
     def test_payload_contains_production_modules_only(self):
         engine = self.plugin / "preview/engine/tools"
         self.assertEqual({path.name for path in engine.iterdir()}, {"source_map", "knowledge_base"})
-        # The dashboard template is the only production file that is not a Python module.
+        # the review page template is the only production file that is not a Python module.
         self.assertEqual({path.relative_to(engine).as_posix() for path in (engine / "knowledge_base").rglob("*")
                           if path.is_file()},
                          {path.relative_to(ROOT / "tools").as_posix()
                           for path in (ROOT / "tools/knowledge_base").rglob("*.py")}
-                         | {"knowledge_base/read/dashboard.html"})
+                         | {"knowledge_base/read/review_page.html"})
         names = {path.name for path in self.plugin.rglob("*")}
         for forbidden in ("kb_evaluation", "kb_pilot", "primary-key.json", "pilot.json", "tests"):
             self.assertNotIn(forbidden, names)
@@ -127,7 +127,7 @@ class StagedPluginTest(KnowledgeWorkspace):
         self.assertFalse((self.root / "cache").exists())
         built = setup("--approve", plan["approval_id"])
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-        graph = json.loads((repo / "kb-source-map.json").read_text(encoding="utf-8"))
+        graph = json.loads((repo / "docs/kb/source-map.json").read_text(encoding="utf-8"))
         paths = {node["id"]: node["path"] for node in graph["nodes"]}
         # Only App references the package, so the same call in Other must stay unresolved.
         self.assertEqual([paths[edge["target"]] for edge in graph["edges"] if edge["relation"] == "calls"],
@@ -243,12 +243,32 @@ class StagedPluginTest(KnowledgeWorkspace):
                          "--output", self.private / "extract.json", cwd=self.code)
         self.assertEqual(json.loads(extract.stdout)["status"], "extracted", extract.stderr)
 
+    def test_installed_builder_starts_and_resumes_a_whole_repository(self):
+        # The knowledge commands run without site packages, so they must not import a parser.
+        plan, work = self.private / "plan.json", self.private / "build"
+        work.mkdir()
+        plan.write_text(json.dumps({
+            "schema": 1, "code_root": str(self.code), "allow": ["src"], "exclude": [], "document_root": None,
+            "excluded": [], "capabilities": [{"id": "archive-notebook", "summary": "Archiving.",
+                                              "vocabulary": ["archive"], "files": ["src"], "documents": []}],
+        }), encoding="utf-8")
+        shared = ("--plan", plan, "--work", work)
+        checked = launch(self.plugin, "build-knowledge", "check-plan", "--plan", plan, "--output",
+                         self.private / "checked.json", cwd=self.code)
+        self.assertEqual(json.loads(checked.stdout)["status"], "ready", checked.stderr)
+        started = launch(self.plugin, "build-knowledge", "start-build", *shared, "--classification", "private",
+                         cwd=self.code)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        status = launch(self.plugin, "build-knowledge", "build-status", *shared, "--kb-root", self.root / "kb",
+                        cwd=self.code)
+        self.assertEqual(json.loads(status.stdout)["capabilities"][0]["next"], "draft", status.stderr)
+
     def test_relative_paths_are_refused_with_a_clear_message(self):
         result = launch(self.plugin, "ask", "inspect", "--index", "index.md", "--query", "x", "--output", "y.json",
                         cwd=self.root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("absolute", result.stderr)
-        result = launch(self.plugin, "build-knowledge", "dashboard", "--rules", self.root / "catalog.json", "draft.json",
+        result = launch(self.plugin, "build-knowledge", "review-page", "--rules", self.root / "catalog.json", "draft.json",
                         "--output", self.root / "page.html", cwd=self.root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("absolute", result.stderr)
@@ -273,7 +293,8 @@ class StagedPluginTest(KnowledgeWorkspace):
         self.assertEqual(json.loads(result.stdout)["synthesis_required"], False, result.stderr)
 
     def test_init_still_refuses_to_replace_an_existing_map(self):
-        existing = self.code / "kb-source-map.json"
+        existing = self.code / "docs/kb/source-map.json"
+        existing.parent.mkdir(parents=True)
         existing.write_text("owner content", encoding="utf-8")
         result = launch(self.plugin, "init", "--repo", self.code, "--allow", "src")
         self.assertEqual((result.returncode, existing.read_text(encoding="utf-8")), (1, "owner content"))

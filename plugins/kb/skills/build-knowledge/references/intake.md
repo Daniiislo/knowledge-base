@@ -8,15 +8,17 @@ Use this guide to turn one approved Markdown or text file into located evidence,
 C:/work/project/                        approved code root (Git); sources are only read
   src/Policy.cs
   docs/kb/                              knowledge base root: reviewed content only
-    index.md                            link to the active snapshot (activate, apply-update)
-    status.json                         optional freshness overlay (check-changes)
-    snapshots/<snapshot-id>/            immutable (snapshot, apply-update)
+    index.md                            active snapshot of each capability, and what is not covered yet
+                                        (activate, apply-update, plan-capabilities)
+    status.json                         optional freshness entry per capability (check-changes)
+    snapshots/<snapshot-id>/            one capability; immutable (snapshot, apply-update)
       index.md, manifest.json, coverage.json
       pages/archive-notebook.md
+      questions/q01.md                  the statements of one question; `ask` reads these instead of the page
       evidence/e01.md
 C:/work/approved-documents/             approved document root; originals stay here
   rules.md
-C:/work/kb-private/archive-notebook/    private work folder, outside both roots
+C:/work/project/docs/kb/work/archive-notebook/    private work folder; `prepare-folder` makes Git ignore it
   catalog-0.json, catalog-1.json        one new file per accepted registration
   doc-rule-1.json                       extract with source text and locators
   context.json, map-1.json, catalog-3.json    approved build context, source map, catalog that names the map
@@ -24,7 +26,7 @@ C:/work/kb-private/archive-notebook/    private work folder, outside both roots
   changes-2.json, proposal-2.json, applied-2.json
 ```
 
-Intake never copies, moves, or changes an original. It refuses to write a catalog or extract inside an approved root or inside the tool's own folder. Do not commit the private work folder or send it to another service.
+Intake never copies, moves, or changes an original. It refuses to write a catalog or extract inside an approved root, except in `docs/kb/work` while Git ignores that folder, and inside the tool's own folder. Do not commit the private work folder or send it to another service.
 
 ## What the commands accept
 

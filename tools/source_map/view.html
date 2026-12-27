@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Source map</title>
+<title>Code map</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -254,7 +254,8 @@ const source = el("div", { class: "source", tabindex: 0 });
 const panel = el("main", {}, stage, el("aside", { "aria-label": say("code") }, about, source));
 drawing.append(world);
 document.title = say("title");
-document.body.append(el("header", {}, el("div", { class: "find" }, search, found), views, directions, depths), note, panel);
+document.body.append(el("header", {}, el("div", { class: "find" }, search, found), views, directions, depths,
+  DATA.review_page ? el("a", { href: DATA.review_page }, say("review_page")) : ""), note, panel);
 
 // The whole map and the network share one way to move: a camera with a position and a scale.
 const cameras = { all: { x: 0, y: 0, scale: 0 }, network: { x: 0, y: 0, scale: 0 } };

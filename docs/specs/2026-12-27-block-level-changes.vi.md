@@ -1,6 +1,6 @@
 # Phát hiện thay đổi của tài liệu theo từng khối
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. [Bản tiếng Anh](2026-12-27-block-level-changes.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-block-level-changes.vi.md).
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. [Bản tiếng Anh](2026-12-27-block-level-changes.md) là bản chuẩn.
 
 Spec này làm rõ bước bảo trì của [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md), vốn yêu cầu bằng chứng thay đổi chỉ đánh dấu những trang bị ảnh hưởng.
 

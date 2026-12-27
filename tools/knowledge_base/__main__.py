@@ -9,22 +9,29 @@ from pathlib import Path
 from subprocess import CalledProcessError
 
 from tools.knowledge_base.build.drafts import prepare_draft, split_builder_envelope, validate_draft
+from tools.knowledge_base.build.repository import (
+    add_sources, build_status, keep_published, publish_ready, refresh_review_page, start_build,
+)
+from tools.knowledge_base.build.settling import open_gaps, shared_claims, start_settling
 from tools.knowledge_base.contracts import (
     CLASSIFICATIONS, MAX_JSON_BYTES, SOURCE_KINDS, canonical_digest, decode_json,
-    read_json, unknown_provenance, validate,
+    read_json, status_entries, unknown_provenance, validate,
 )
 from tools.knowledge_base.intake.catalog import load_catalog, private_output
 from tools.knowledge_base.intake.ingest import document_blocks, ingest_document, register_source, start_catalog
 from tools.knowledge_base.intake.maps import record_map
 from tools.knowledge_base.intake.pdf import convert_pdf
+from tools.knowledge_base.intake.plan import check_plan, public_plan
+from tools.knowledge_base.layout import prepare_folder
 from tools.knowledge_base.maintain import freshness
 from tools.knowledge_base.maintain.freshness import (
     apply_proposal, detect_changes, make_proposal, require_base, update_status, verify_current,
 )
 from tools.knowledge_base.publish.snapshots import (
-    activate_snapshot, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, review_page_digest,
+    activate_snapshot, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, plan_capabilities,
+    review_page_digest,
 )
-from tools.knowledge_base.read.dashboard import LABELS, create_dashboard
+from tools.knowledge_base.read.review_page import LABELS, create_review_page
 from tools.knowledge_base.read.retrieval import retrieve_pages
 
 
@@ -220,6 +227,86 @@ def _activate(args) -> tuple[int, dict]:
     return 0, {"status": "activated", "snapshot_id": args.snapshot_id, "index_digest": index_digest(args.kb_root)}
 
 
+def _check_plan(args) -> tuple[int, dict]:
+    plan = validate(read_json(args.plan), "repository_plan")
+    roots = {"roots": {name: plan[name] for name in ("code_root", "document_root") if plan[name] is not None}}
+    result, ready = check_plan(plan), False
+    # The result repeats private paths; the published list does not, but both belong in the work folder.
+    _write_new(private_output(args.output, roots), result, compact=True)
+    if args.public_plan is not None and result["status"] == "ready":
+        _write_new(private_output(args.public_plan, roots), public_plan(plan))
+        ready = True
+    return 0, {"status": result["status"], **result["totals"], "unmatched": len(result["unmatched"]),
+               "unreadable": len(result["unreadable"]),
+               "excluded_code_in_use": len(result["excluded_code_in_use"]), "plan_digest": result["plan_digest"],
+               "public_plan_written": ready}
+
+
+def _start_build(args) -> tuple[int, dict]:
+    context = read_json(args.context) if args.context is not None else None
+    results = start_build(read_json(args.plan), args.work, args.classification, context, _read_graph(args.graph))
+    return 0, {"status": "started", "capabilities": results}
+
+
+def _add_sources(args) -> tuple[int, dict]:
+    return 0, add_sources(read_json(args.plan), args.work, args.capability, args.file, args.document,
+                          _read_graph(args.graph))
+
+
+def _start_settling(args) -> tuple[int, dict]:
+    # These files are lists that an agent wrote, so the bounded object reader does not apply.
+    conflicts, gaps = (json.loads(path.read_text(encoding="utf-8")) for path in (args.conflicts, args.gaps))
+    return 0, {"status": "started", "capabilities": start_settling(
+        read_json(args.plan), args.work, args.kb_root, conflicts, gaps)}
+
+
+def _build_status(args) -> tuple[int, dict]:
+    plan = read_json(args.plan)
+    result = build_status(plan, args.work, args.kb_root)
+    if args.output is not None:
+        # The groups quote unpublished claims, so they stay in the private file.
+        roots = {name: plan[name] for name in ("code_root", "document_root") if plan[name] is not None}
+        output = private_output(args.output, {"roots": roots})
+        groups = shared_claims(plan, args.work, args.kb_root)
+        _write_new(output, {**result, "shared_claims": groups,
+                            "open_gaps": open_gaps(plan, args.work, args.kb_root)})
+        result = {**result, "shared_claim_groups": len(groups["groups"])}
+    return 0, result
+
+
+def _refreshed(args) -> dict:
+    """A page that cannot be written must not hide that the knowledge base itself was updated."""
+    try:
+        return {"review_page": refresh_review_page(args.work, args.kb_root, args.language)}
+    except (CalledProcessError, OSError, ValueError) as error:
+        return {"review_page": {"error": str(error) if type(error) is ValueError else type(error).__name__}}
+
+
+def _publish_ready(args) -> tuple[int, dict]:
+    results = publish_ready(read_json(args.plan), args.work, args.kb_root)
+    published = any(entry["status"] == "published" for entry in results)
+    return (1 if any(entry["status"] == "failed" for entry in results) else 0), {
+        "status": "finished", "capabilities": results, "index_digest": index_digest(args.kb_root),
+        **(_refreshed(args) if published else {})}
+
+
+def _review_page(args) -> tuple[int, dict]:
+    if args.rules is not None and args.output is not None and args.work is None and args.kb_root is None:
+        return create_review_page(args)
+    if args.rules is None and args.output is None and args.work is not None and args.kb_root is not None:
+        return 0, {"status": "created", **refresh_review_page(args.work, args.kb_root, args.language)}
+    raise ValueError("Use --work with --kb-root for published pages, or --rules with --output for drafts")
+
+
+def _prepare_folder(args) -> tuple[int, dict]:
+    return 0, prepare_folder(args.repo)
+
+
+def _plan_capabilities(args) -> tuple[int, dict]:
+    missing = plan_capabilities(args.kb_root, read_json(args.plan), expected_digest(args.expected_index_digest))
+    return 0, {"status": "planned", "not_covered": missing, "index_digest": index_digest(args.kb_root)}
+
+
 def _inspect(args) -> tuple[int, dict]:
     result = retrieve_pages(args.index, args.query, args.limit)
     _write_new(args.output, result)
@@ -255,7 +342,7 @@ def _check_changes(args) -> tuple[int, dict]:
     def changed() -> bool:
         # Another writer's version is not ours. The clock has whole seconds, so compare the bytes as well.
         return path is not None and path.is_file() and file_digest(path) != before and (
-            read_json(path).get("checked_at") == checked_at)
+            any(entry["checked_at"] == checked_at for entry in status_entries(read_json(path))))
 
     # The result repeats both catalogs, which contain private paths.
     with _reserved(private_output(args.output, current), changed) as finish:
@@ -299,6 +386,12 @@ def _apply_update(args) -> tuple[int, dict]:
     before = index_digest(args.kb_root)
     with _reserved(args.output, lambda: index_digest(args.kb_root) != before) as finish:
         result = apply_proposal(proposal, review, catalog, args.kb_root, expected)
+        if args.work is not None:
+            try:
+                keep_published(args.work, result["snapshot_id"], catalog, proposal["draft"], review)
+            except (OSError, ValueError) as error:
+                result = {**result, "records_error": str(error) if type(error) is ValueError else type(error).__name__}
+            result = {**result, **_refreshed(args)}
         finish(result)
     return 0, result
 
@@ -376,12 +469,17 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--review", type=Path, help="proposed review; reports the digest it must record")
     check.set_defaults(run=_validate_draft)
 
-    dashboard = commands.add_parser("dashboard", help="write a private page that shows each rule beside its evidence")
-    dashboard.add_argument("--rules", type=Path, nargs=2, action="extend", required=True, metavar=("CATALOG", "DRAFT"),
-                           help="one capability; repeat to show several on one page")
-    dashboard.add_argument("--language", choices=sorted(LABELS), default="en", help="language of the page labels")
-    dashboard.add_argument("--output", type=Path, required=True, help="new HTML file; it contains private source text")
-    dashboard.set_defaults(run=create_dashboard)
+    folder = commands.add_parser("prepare-folder", help="create docs/kb with a work folder that Git ignores")
+    folder.add_argument("--repo", type=Path, required=True, help="root folder of the Git repository")
+    folder.set_defaults(run=_prepare_folder)
+
+    review_page = commands.add_parser("review-page", help="write a page that shows each rule beside its evidence")
+    review_page.add_argument("--rules", type=Path, nargs=2, action="extend", metavar=("CATALOG", "DRAFT"),
+                           help="draft of one capability; repeat to show several on one page; needs --output")
+    review_page.add_argument("--output", type=Path, help="new HTML file; it contains private source text")
+    review_page.add_argument("--work", type=Path, help="with --kb-root: write the page of all published rules again")
+    review_page.add_argument("--kb-root", type=Path)
+    review_page.set_defaults(run=_review_page)
 
     snapshot = commands.add_parser("snapshot", help="export approved claims as an immutable snapshot")
     snapshot.add_argument("--catalog", type=Path, required=True)
@@ -397,11 +495,51 @@ def build_parser() -> argparse.ArgumentParser:
     activate.add_argument("--expected-index-digest", required=True, help="current SHA-256, or absent")
     activate.set_defaults(run=_activate)
 
+    scope = commands.add_parser("check-plan", help="account for every file of a repository plan")
+    scope.add_argument("--plan", type=Path, required=True, help="private repository plan")
+    scope.add_argument("--output", type=Path, required=True, help="new private result with unassigned files")
+    scope.add_argument("--public-plan", type=Path, help="new list for plan-capabilities; written only when ready")
+    scope.set_defaults(run=_check_plan)
+
+    start = commands.add_parser("start-build", help="register the sources of every planned capability")
+    status = commands.add_parser("build-status", help="name the next action of every planned capability")
+    publish = commands.add_parser("publish-ready", help="export and activate every capability with a complete review")
+    add = commands.add_parser("add-sources", help="register files of the plan that settle a rule of one capability")
+    settle = commands.add_parser("start-settling", help="open the published pages that a conflict or an answerable gap concerns")
+    for command in (start, status, publish, add, settle):
+        command.add_argument("--plan", type=Path, required=True, help="approved private repository plan")
+        command.add_argument("--work", type=Path, required=True, help="existing private work folder")
+    for command in (status, publish, settle):
+        command.add_argument("--kb-root", type=Path, required=True)
+    start.add_argument("--classification", choices=("private", "reader_approved"), required=True)
+    start.add_argument("--context", type=Path)
+    start.add_argument("--graph", type=Path)
+    add.add_argument("--capability", required=True)
+    add.add_argument("--file", action="append", default=[], help="code file, relative to the code root")
+    add.add_argument("--document", action="append", default=[], help="document, relative to the document root")
+    add.add_argument("--graph", type=Path, help="source map; needed when the catalog records one")
+    settle.add_argument("--conflicts", type=Path, required=True, help="list of statements that disagree across pages")
+    settle.add_argument("--gaps", type=Path, required=True, help="list of open gaps that another page or file answers")
+    add.set_defaults(run=_add_sources)
+    settle.set_defaults(run=_start_settling)
+    status.add_argument("--output", type=Path, help="new private result that also lists claims about the same lines and all open gaps")
+    start.set_defaults(run=_start_build)
+    status.set_defaults(run=_build_status)
+    publish.set_defaults(run=_publish_ready)
+    for command in (review_page, publish):
+        command.add_argument("--language", choices=sorted(LABELS), help="language of the review page labels")
+
+    plan = commands.add_parser("plan-capabilities", help="list approved capabilities that have no page yet")
+    plan.add_argument("--kb-root", type=Path, required=True)
+    plan.add_argument("--plan", type=Path, required=True, help="public JSON list of capability IDs and summaries")
+    plan.add_argument("--expected-index-digest", required=True, help="current SHA-256, or absent")
+    plan.set_defaults(run=_plan_capabilities)
+
     inspect = commands.add_parser("inspect", help="find reviewed pages for a question")
     inspect.add_argument("--index", type=Path, required=True)
     inspect.add_argument("--query", required=True)
     inspect.add_argument("--output", type=Path, required=True)
-    inspect.add_argument("--limit", type=int, default=5)
+    inspect.add_argument("--limit", type=int, default=3)
     inspect.set_defaults(run=_inspect)
 
     changes = commands.add_parser("check-changes", help="find reviewed claims affected by changed evidence")
@@ -438,6 +576,8 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--kb-root", type=Path, required=True)
     apply.add_argument("--expected-index-digest", required=True)
     apply.add_argument("--output", type=Path, required=True)
+    apply.add_argument("--work", type=Path, help="work folder; keeps the new records and writes the review page again")
+    apply.add_argument("--language", choices=sorted(LABELS), help="language of the review page labels")
     apply.set_defaults(run=_apply_update)
     return parser
 

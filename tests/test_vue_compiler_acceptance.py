@@ -207,7 +207,7 @@ class VueCompilerGraphTest(unittest.TestCase):
                         check=False, capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    graph = json.loads((repo / "kb-source-map.json").read_bytes())
+                    graph = json.loads((repo / "docs/kb/source-map.json").read_bytes())
                 _, _, edges = self._nodes_and_edges(graph)
                 expected = OPTIONS if major == 2 else SETUP
                 self.assertIn((f"src/{source}.vue", *_coordinates(expected, marker), "src/Panel.vue"), edges)

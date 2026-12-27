@@ -526,15 +526,43 @@ def _content(document: dict) -> dict:
     return document
 
 
+_STATUS_FIELDS = {"snapshot_id", "checked_at", "source_manifest_digest", "affected_claim_ids"}
+
+
+def status_entries(document: dict) -> list[dict]:
+    """Return one freshness entry per capability. The pilot stored a single entry without its capability."""
+    if "capabilities" in document:
+        return document["capabilities"]
+    return [{"capability_id": None, **{key: document[key] for key in _STATUS_FIELDS}}]
+
+
 def _status(document: dict) -> dict:
     """A freshness overlay names public claims only; it never contains source IDs or paths."""
-    fields(document, {"schema", "snapshot_id", "checked_at", "source_manifest_digest", "affected_claim_ids"},
-           "status overlay")
+    if isinstance(document, dict) and "capabilities" in document:
+        fields(document, {"schema", "capabilities"}, "status overlay")
+        for entry in items(document["capabilities"], "status entries"):
+            fields(entry, {"capability_id", *_STATUS_FIELDS}, "status entry")
+        identifiers([entry["capability_id"] for entry in document["capabilities"]], "status capability")
+    else:
+        fields(document, {"schema", *_STATUS_FIELDS}, "status overlay")
     require_schema(document)
-    identifier(document["snapshot_id"], "snapshot ID")
-    timestamp(document["checked_at"], "check time")
-    digest(document["source_manifest_digest"], "source manifest digest")
-    identifiers(document["affected_claim_ids"], "affected claim")
+    for entry in status_entries(document):
+        identifier(entry["snapshot_id"], "snapshot ID")
+        timestamp(entry["checked_at"], "check time")
+        digest(entry["source_manifest_digest"], "source manifest digest")
+        identifiers(entry["affected_claim_ids"], "affected claim")
+    return document
+
+
+def _capability_plan(document: dict) -> dict:
+    """The public list of approved capabilities. File assignments stay in private records."""
+    fields(document, {"schema", "capabilities"}, "capability plan")
+    require_schema(document)
+    for entry in items(document["capabilities"], "planned capabilities"):
+        fields(entry, {"id", "summary"}, "planned capability")
+        text(entry["summary"], "capability summary", 512)
+    if not identifiers([entry["id"] for entry in document["capabilities"]], "capability ID"):
+        raise ValueError("A capability plan needs at least one capability")
     return document
 
 
@@ -649,10 +677,50 @@ def _proposal(document: dict) -> dict:
     return document
 
 
+def _repository_plan(document: dict) -> dict:
+    """The private plan that assigns every approved file to a capability or to an exclusion."""
+    fields(document, {"schema", "code_root", "allow", "exclude", "document_root", "capabilities", "excluded"},
+           "repository plan")
+    require_schema(document)
+    text(document["code_root"], "code root")
+    if document["document_root"] is not None:
+        text(document["document_root"], "document root")
+
+    def patterns(entry: dict) -> int:
+        for label in ("files", "documents"):
+            for path in items(entry[label], label):
+                relative_path(path, f"{label} path")
+        if entry["documents"] and document["document_root"] is None:
+            raise ValueError("Documents need an approved document root")
+        return len(entry["files"]) + len(entry["documents"])
+
+    for label in ("allow", "exclude"):
+        for path in items(document[label], label):
+            relative_path(path, f"{label} path")
+    if not document["allow"]:
+        raise ValueError("A repository plan needs at least one allowed path")
+    for entry in items(document["capabilities"], "capabilities"):
+        fields(entry, {"id", "summary", "vocabulary", "files", "documents"}, "capability")
+        text(entry["summary"], "capability summary", 512)
+        if not items(entry["vocabulary"], "vocabulary"):
+            raise ValueError("A capability needs vocabulary, because readers choose pages by it")
+        for word in entry["vocabulary"]:
+            text(word, "vocabulary", 128)
+        patterns(entry)
+    identifiers([entry["id"] for entry in document["capabilities"]], "capability ID")
+    for entry in items(document["excluded"], "exclusions"):
+        fields(entry, {"files", "documents", "reason"}, "exclusion")
+        text(entry["reason"], "exclusion reason", 512)
+        if not patterns(entry):
+            raise ValueError("An exclusion must name at least one path")
+    return document
+
+
 _VALIDATORS: dict[str, Callable[[dict], dict]] = {
     "catalog": _catalog, "claim": _claim, "draft": _draft, "dependencies": _dependencies,
     "investigation": _investigation, "builder_envelope": _builder_envelope, "review": _review,
     "snapshot": _snapshot, "status": _status, "content": _content, "changes": _changes, "proposal": _proposal,
+    "capability_plan": _capability_plan, "repository_plan": _repository_plan,
 }
 
 
