@@ -31,5 +31,6 @@ Grouping, layout and text coloring stay in the page, because they only affect th
 - Private TypeScript and React repository, test files excluded: 6,035 functions and 7,600 calls, equal to the map. 17 calls have no marked name, because the map points to the object before the name. Their line is still shown.
 - Browser check in the built-in Chromium browser: 240 networks with three levels had no overlapping boxes and no errors. The whole map had no overlapping folders. Each view was used at 1360 and 493 pixels, in light and dark mode.
 - C#: synthetic facts and a synthetic project only.
-- Not run: Windows, Python 3.14, other browsers, a real C# map and any installed-plugin check.
+- Review fixes: calls of a function to itself, the count of unresolved calls outside every function, and missing levels behind an interface. Checked with a synthetic map in headless Chromium on Windows. The full suite on Windows with Python 3.14: 631 tests run, 559 passed, 72 skipped. Files that have only unresolved calls are now drawn, so the function counts above are from before this change. The private repositories were not measured again.
+- Not run: other browsers, a real C# map and any installed-plugin check.
 - Next action: owner reviews the diff.

@@ -31,5 +31,6 @@ Việc chia nhóm, sắp vị trí và tô màu chữ nằm trong trang, vì ch�
 - Repo TypeScript và React riêng tư, không tính file test: 6.035 hàm và 7.600 lời gọi, bằng số trong map. Có 17 lời gọi không được đánh dấu tên, vì map trỏ tới đối tượng đứng trước tên. Dòng của chúng vẫn được hiện.
 - Kiểm tra bằng trình duyệt Chromium tích hợp: 240 mạng ba tầng không có ô nào đè nhau và không có lỗi. Hình toàn bộ không có thư mục nào đè nhau. Từng kiểu xem đã được dùng ở 1360 và 493 pixel, nền sáng và nền tối.
 - C#: chỉ có dữ kiện giả và một dự án giả.
-- Chưa chạy: Windows, Python 3.14, trình duyệt khác, map C# thật và kiểm tra plugin đã cài.
+- Sửa sau review: lời gọi của một hàm tới chính nó, số lời gọi không phân giải được nằm ngoài mọi hàm, và các tầng bị thiếu phía sau interface. Đã kiểm tra bằng một map giả trong Chromium không giao diện trên Windows. Toàn bộ test trên Windows với Python 3.14: chạy 631 test, 559 đạt, 72 bỏ qua. File chỉ có lời gọi không phân giải được nay cũng được vẽ, nên số hàm ở trên là số trước thay đổi này. Chưa đo lại các repo riêng tư.
+- Chưa chạy: trình duyệt khác, map C# thật và kiểm tra plugin đã cài.
 - Việc tiếp theo: chủ dự án xem diff.
