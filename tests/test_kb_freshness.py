@@ -14,6 +14,7 @@ from tools.knowledge_base import __main__ as cli
 from tools.knowledge_base.__main__ import _reserved
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import canonical_digest
+from tools.knowledge_base.intake.ingest import document_blocks
 from tools.knowledge_base.intake.maps import record_map
 from tools.knowledge_base.maintain import freshness
 from tools.knowledge_base.maintain.freshness import apply_proposal, detect_changes, make_proposal, update_status
@@ -47,8 +48,8 @@ class MaintenanceCase(KnowledgeWorkspace):
         self.edit(self.docs / "rules.md", "kept for 30 days", "kept for 60 days")
         return self.catalog(name="current.json")
 
-    def changes(self, current):
-        return detect_changes(self.old, current, self.dependencies)
+    def changes(self, current, recheck=()):
+        return detect_changes(self.old, current, self.dependencies, document_blocks(current), recheck)
 
     def mark(self, changes, expected=None, *, snapshot=None, index=None):
         update_status(self.kb, snapshot or self.base, changes, expected, index or index_digest(self.kb),
@@ -72,12 +73,13 @@ class DetectTest(MaintenanceCase):
         proposal = make_proposal(load_snapshot(self.kb, self.base), result, None)
         self.assertEqual((proposal["status"], proposal["draft"]), ("no_change", None))
 
-    def test_document_only_change_affects_only_its_claims(self):
+    def test_document_only_change_affects_only_the_claim_that_cites_it(self):
         current = self.revise_document()
         self.assertEqual([s["sha256"] for s in current["sources"][:2]], [s["sha256"] for s in self.old["sources"][:2]])
         result = self.changes(current)
         self.assertEqual((result["changed"], result["affected_claim_ids"]),
-                         (["doc-rule"], ["comments-allowed", "retention", "undo-window"]))
+                         (["doc-rule"], ["retention"]))
+        self.assertEqual(result["nearby_claim_ids"], ["undo-window"])
         self.assertEqual(result["affected_pages"], ["archive-notebook"])
 
     def test_shared_source_affects_every_dependent_claim(self):
@@ -122,7 +124,7 @@ class DetectTest(MaintenanceCase):
 
     def test_dependencies_from_another_version_are_rejected(self):
         with self.assertRaises(ValueError):
-            detect_changes(self.revise_document(), self.old, self.dependencies)
+            detect_changes(self.revise_document(), self.old, self.dependencies, {})
 
 
 class StatusTest(MaintenanceCase):
@@ -132,8 +134,7 @@ class StatusTest(MaintenanceCase):
         after = tree(self.kb)
         self.assertEqual({k: v for k, v in after.items() if k != "status.json"}, before)
         page = retrieve_pages(self.kb / "index.md", "archive retention")["matches"][0]
-        self.assertEqual({c["id"] for c in page["claims"] if c["stale"]},
-                         {"comments-allowed", "retention", "undo-window"})
+        self.assertEqual({c["id"] for c in page["claims"] if c["stale"]}, {"retention"})
         self.assertNotIn("doc-rule", (self.kb / "status.json").read_text(encoding="utf-8"))
 
     def test_overlay_needs_the_expected_version_and_matching_snapshot(self):
@@ -185,15 +186,15 @@ class BindingTest(MaintenanceCase):
         current, snapshot = self.revise_document(), load_snapshot(self.kb, self.base)
 
         def drop_claim(record):
-            del record["claims"]["retention"], record["claim_digests"]["retention"]
+            del record["claims"]["retention"], record["claim_digests"]["retention"], record["locators"]["retention"]
 
         def drop_source(record):
-            record["claims"]["retention"] = ["doc-guide"]
+            record["claims"]["retention"], record["locators"]["retention"] = ["doc-guide"], ["doc-guide#H0P2"]
 
         for edit in (drop_claim, drop_source):
             record = copy.deepcopy(self.dependencies)
             edit(record)
-            changes = detect_changes(self.old, current, record)
+            changes = detect_changes(self.old, current, record, document_blocks(current))
             with self.subTest(edit.__name__):
                 with self.assertRaisesRegex(ValueError, "snapshot"):
                     make_proposal(snapshot, changes, None)
@@ -225,7 +226,7 @@ class MapChangeTest(MaintenanceCase):
         old = record_map(self.old, map_for(self.code, **before))
         new = record_map(self.old, map_for(self.code, **after)) if after is not None else self.old
         dependencies = validate_draft(draft_for(old), old)["dependencies"]
-        return detect_changes(old, new, dependencies)["affected_claim_ids"]
+        return detect_changes(old, new, dependencies, document_blocks(new))["affected_claim_ids"]
 
     def test_compiler_or_map_tool_change_affects_code_claims(self):
         other = {"adapters": [{"language": "csharp", "identity": "compiler-2"}], "digest": "f" * 64}
@@ -240,11 +241,13 @@ class ProposalTest(MaintenanceCase):
     def test_affected_claims_without_a_draft_stay_unresolved(self):
         proposal = self.proposal(self.revise_document(), None)
         self.assertEqual((proposal["status"], proposal["unresolved_claim_ids"]),
-                         ("unresolved", ["comments-allowed", "retention", "undo-window"]))
+                         ("unresolved", ["retention"]))
 
     def test_replacement_shows_a_bounded_difference(self):
         current = self.revise_document()
-        proposal = self.proposal(current, self.replacement(current, retention="Kept for 60 days."))
+        # The curator saw that a neighbouring claim depends on the edited rule and asked for it as well.
+        proposal = make_proposal(load_snapshot(self.kb, self.base), self.changes(current, ["undo-window"]),
+                                 self.replacement(current, retention="Kept for 60 days."))
         self.assertEqual(proposal["status"], "needs_review")
         rows = {row["claim_id"]: row for row in proposal["changed_claims"]}
         self.assertEqual((rows["retention"]["change"], rows["retention"]["after"]), ("modified", "Kept for 60 days."))
@@ -389,7 +392,7 @@ class ApplyTest(MaintenanceCase):
         restored = self.catalog(name="restored.json")
         draft = draft_for(restored)
         proposal = make_proposal(load_snapshot(self.kb, second),
-                                 detect_changes(self.current, restored, dependencies), draft)
+                                 detect_changes(self.current, restored, dependencies, document_blocks(restored)), draft)
         with mock.patch.object(freshness, "activate_snapshot", side_effect=ValueError("index changed")):
             self.refused("index", proposal=proposal, review=review_for(draft), current_catalog=restored)
 
@@ -408,7 +411,7 @@ class ApplyTest(MaintenanceCase):
         restored = self.catalog(name="restored.json")
         draft = draft_for(restored)
         proposal = make_proposal(load_snapshot(self.kb, second),
-                                 detect_changes(self.current, restored, dependencies), draft)
+                                 detect_changes(self.current, restored, dependencies, document_blocks(restored)), draft)
         result = self.apply(proposal=proposal, review=review_for(draft), current_catalog=restored)
         self.assertEqual(result["snapshot_id"], self.base)
         page = retrieve_pages(self.kb / "index.md", "archive")["matches"][0]
@@ -468,7 +471,7 @@ class MaintenanceCliTest(MaintenanceCase):
         overlay = ["--kb-root", self.kb, "--snapshot-id", self.base, "--expected-status-digest", "absent",
                    "--expected-index-digest", index_digest(self.kb)]
         status, result = self.run_cli(*check, "--output", changes, *overlay)
-        self.assertEqual((status, result["affected_claims"], (self.kb / "status.json").is_file()), (0, 3, True))
+        self.assertEqual((status, result["affected_claims"], (self.kb / "status.json").is_file()), (0, 1, True))
 
         # A refused overlay write must not leave a result that suggests it happened.
         failed = self.private / "failed.json"
@@ -514,7 +517,7 @@ class MaintenanceCliTest(MaintenanceCase):
         self.assertIs(self.run_cli(*check, output)[1]["base_verified"], False)
         check[check.index(wrong)] = right
         status, result = self.run_cli(*check, self.private / "right.json", "--snapshot", snapshot)
-        self.assertEqual((status, result["base_verified"], result["affected_claims"]), (0, True, 3))
+        self.assertEqual((status, result["base_verified"], result["affected_claims"]), (0, True, 1))
 
     def test_refused_overlay_write_in_the_same_second_leaves_no_result(self):
         dependencies = self.write("validation.json", validate_draft(draft_for(self.old), self.old))

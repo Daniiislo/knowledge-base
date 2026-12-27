@@ -11,6 +11,7 @@ from tools.knowledge_base.contracts import (
     CHANGES_SCHEMA, PROPOSAL_SCHEMA, SCHEMA, canonical_digest, claim_digest, validate,
 )
 from tools.knowledge_base.intake.catalog import read_source
+from tools.knowledge_base.intake.ingest import document_blocks
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, build_snapshot, create_snapshot, index_body, index_digest, linked_snapshots,
     load_snapshot, replace_expected, unlinked, verify_snapshot,
@@ -34,8 +35,12 @@ def _map_changed(previous: dict, current: dict) -> bool:
                for key in ("compiler_context", "tool_digest"))
 
 
-def detect_changes(previous: dict, current: dict, dependencies: dict) -> dict:
-    """Compare two approved catalogs. Unused evidence never invalidates a claim."""
+def detect_changes(previous: dict, current: dict, dependencies: dict, current_blocks: dict,
+                   recheck: tuple[str, ...] | list[str] = ()) -> dict:
+    """Compare two approved catalogs. Unused evidence never invalidates a claim.
+
+    An edited document affects the claims that cite an edited block. `recheck` can only add claims.
+    """
     for catalog in (previous, current):
         validate(catalog, "catalog")
     validate(dependencies, "dependencies")
@@ -63,7 +68,37 @@ def detect_changes(previous: dict, current: dict, dependencies: dict) -> dict:
     if context_changed:
         # Defines, references, or tool behavior can change what the same code means.
         stale.update(name for name, source in before.items() if source["kind"] != "document")
-    affected = sorted(name for name, sources in dependencies["claims"].items() if stale & set(sources))
+    if not set(recheck) <= dependencies["claims"].keys():
+        raise ValueError("A claim to recheck is not part of the reviewed draft")
+
+    # Compare an edited document by block when both versions are described. Otherwise all of it is stale.
+    recorded, locators = dependencies.get("blocks", {}), dependencies.get("locators", {})
+    compared = [name for name in changed if name in recorded and name in current_blocks]
+    stale -= set(compared) - set(reclassified)
+    moved, lost, blocks, sections = {}, set(), {}, set()
+    for name in compared:
+        places: dict[str, tuple[list[str], list[str]]] = {}
+        for side, entries in enumerate((recorded[name], current_blocks[name])):
+            for label, identity in entries:
+                places.setdefault(identity, ([], []))[side].append(label)
+        # Repeated text keeps its order. When its count differs, no pairing can be trusted.
+        pairs = {old: new for olds, news in places.values() if len(olds) == len(news)
+                 for old, new in zip(olds, news)}
+        gone = [label for label, _ in recorded[name] if label not in pairs]
+        kept = set(pairs.values())
+        fresh = [label for label, _ in current_blocks[name] if label not in kept]
+        blocks[name] = {"added": [f"{name}#{label}" for label in fresh], "removed": [f"{name}#{label}" for label in gone]}
+        lost.update(f"{name}#{label}" for label in gone)
+        moved.update({f"{name}#{old}": f"{name}#{new}" for old, new in pairs.items()})
+        # Remember each section by its heading in the new version. Text before any heading has no heading block.
+        headings = {f"{label.split('P')[0]}P0" for label in fresh}
+        headings |= {pairs.get(old, old if old == "H0P0" else None) for old in (f"{label.split('P')[0]}P0" for label in gone)}
+        sections.update(f"{name}#{heading}" for heading in headings if heading)
+    affected = sorted(name for name, sources in dependencies["claims"].items()
+                      if stale & set(sources) or lost & set(locators.get(name, ())) or name in recheck)
+    cited = {reference for references in locators.values() for reference in references}
+    nearby = sorted(name for name, references in locators.items() if name not in affected and any(
+        f"{moved[reference].rsplit('P', 1)[0]}P0" in sections for reference in references if reference in moved))
     return validate({
         "schema": CHANGES_SCHEMA, "status": "no_change" if before_digest == after_digest else "changed",
         "synthesis_required": bool(affected), "capability_id": current["capability_id"],
@@ -72,8 +107,13 @@ def detect_changes(previous: dict, current: dict, dependencies: dict) -> dict:
         "removed": removed, "renamed": renamed, "added": added, "reclassified": reclassified,
         "possible_renames": possible, "affected_claim_ids": affected,
         "affected_pages": [current["capability_id"]] if affected else [],
+        # Only a reader can tell whether an added block is an exception to a nearby claim.
+        "document_blocks": blocks, "nearby_claim_ids": nearby,
+        "relocated": {old: new for old, new in moved.items() if old != new and old in cited},
         "claim_digests": dependencies["claim_digests"],
-        "inputs": {"previous": previous, "current": current, "dependencies": dependencies}}, "changes")
+        "inputs": {"previous": previous, "current": current, "dependencies": dependencies,
+                   "current_blocks": {name: current_blocks[name] for name in compared},
+                   "recheck": sorted(set(recheck))}}, "changes")
 
 
 def verify_current(catalog: dict) -> None:
@@ -90,7 +130,7 @@ def require_base(manifest: dict, changes: dict) -> None:
             or manifest["dependencies_digest"] != canonical_digest(inputs["dependencies"])):
         raise ValueError("The detected changes do not start from this snapshot")
     # Repeat the comparison, so a claim that was edited out of the record cannot stay unnoticed.
-    if detect_changes(inputs["previous"], inputs["current"], inputs["dependencies"]) != changes:
+    if detect_changes(**inputs) != changes:
         raise ValueError("The change record does not match the catalogs that it compares")
 
 
@@ -128,13 +168,17 @@ def _compare_claims(base: dict[str, dict], draft: dict[str, dict], changes: dict
     """List differences in affected or new claims; other reviewed claims must stay as they are."""
     affected = set(changes["affected_claim_ids"])
     open_ids = affected | (draft.keys() - base.keys())
+    locators = changes["inputs"]["dependencies"].get("locators", {})
     rows = []
     for name in sorted(base.keys() | draft.keys()):
         old, new = base.get(name), draft.get(name)
         same = old is not None and new is not None and all(old[key] == new[key] for key in ("text", "kind", "role"))
         if name in base and name not in affected:
             # Conflict links may change only where the other claim is itself under review.
-            if (not same or claim_digest(new) != changes["claim_digests"].get(name)
+            # Its citations must follow the document exactly: an old locator may now name another rule.
+            reviewed = locators.get(name, new["locator_refs"] if new else [])
+            if (not same or new["locator_refs"] != [changes["relocated"].get(entry, entry) for entry in reviewed]
+                    or claim_digest({**new, "locator_refs": reviewed}) != changes["claim_digests"].get(name)
                     or (set(old["conflicts_with"]) ^ set(new["conflicts_with"])) - open_ids):
                 raise ValueError("The replacement draft changes or drops an unaffected reviewed claim")
             continue
@@ -255,6 +299,10 @@ def apply_proposal(proposal: dict, review: dict, current_catalog: dict, kb_root:
     _compare_coverage(snapshot["content"], review["reviewed_coverage"],
                       {gap["id"]: gap["text"] for gap in proposal["draft"]["gaps"]}, affected,
                       _added(public, proposal["draft"]))
+    # The record names the blocks that it compared, so confirm them against the files themselves.
+    actual = document_blocks(current_catalog)
+    if any(actual.get(name) != entries for name, entries in proposal["changes"]["inputs"]["current_blocks"].items()):
+        raise ValueError("The change record does not match the current documents")
     manifest, _ = build_snapshot(proposal["draft"], current_catalog, review)
     successor = manifest["snapshot_id"]
     stored = (root / "snapshots" / successor).exists()

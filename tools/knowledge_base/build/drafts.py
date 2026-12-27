@@ -7,7 +7,7 @@ from tools.knowledge_base.contracts import (
     INVESTIGATION_DIMENSIONS, SCHEMA, canonical_digest, claim_digest, validate,
 )
 from tools.knowledge_base.intake.catalog import read_source
-from tools.knowledge_base.intake.ingest import blocks, locate
+from tools.knowledge_base.intake.ingest import block_digests, blocks, locate
 
 
 # Each kind of claim needs evidence that is able to establish it.
@@ -275,6 +275,10 @@ def validate_draft(draft: dict, catalog: dict, *, investigation: dict | None = N
         "dependencies": {"schema": SCHEMA, "capability_id": draft["capability_id"],
                          "source_manifest_digest": manifest, "draft_digest": digest,
                          "claims": {name: sorted(claim["evidence_ids"]) for name, claim in claims.items()},
+                         # A later version can then be compared by block, even when this file is gone.
+                         "locators": {name: claim["locator_refs"] for name, claim in claims.items()},
+                         "blocks": {name: block_digests(source) for name, source in sources.items()
+                                    if source["kind"] == "document"},
                          "claim_digests": {name: claim_digest(claim) for name, claim in claims.items()}},
     }
     if investigation_summary is not None:

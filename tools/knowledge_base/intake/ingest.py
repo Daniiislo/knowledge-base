@@ -37,6 +37,33 @@ def locate(evidence: dict, reference: str) -> str:
     raise ValueError("The locator is outside its source")
 
 
+def block_digests(evidence: dict) -> list[list[str]]:
+    """Identify each block by its text, the headings above it, and the lead-in that introduces it.
+
+    Without that context, a rule under a reversed heading or lead-in would still look unchanged.
+    """
+    lines, result = evidence["text"].splitlines(), []
+    headings: list[tuple[int, str]] = []
+    lead = ""
+    for block in blocks(evidence):
+        body = "\n".join(lines[block["start"] - 1:block["end"]])
+        if block["paragraph"] == 0:
+            level = len(body.lstrip()) - len(body.lstrip().lstrip("#"))
+            headings, lead = [*(entry for entry in headings if entry[0] < level), (level, body)], ""
+        introduces = block["paragraph"] > 0 and body.rstrip(" *_").endswith(":")
+        result.append([f"H{block['heading']}P{block['paragraph']}", canonical_digest(
+            [[text for _, text in headings], "" if introduces else lead, body])])
+        if introduces:
+            lead = body
+    return result
+
+
+def document_blocks(catalog: dict) -> dict[str, list[list[str]]]:
+    """Read every registered document and identify its blocks."""
+    return {source["id"]: block_digests(read_source(catalog, source["id"])) for source in catalog["sources"]
+            if source["kind"] == "document"}
+
+
 def start_catalog(capability: str, vocabulary: list[str], *, code_root: Path | None = None, allow: list[str] = (),
                   exclude: list[str] = (), document_root: Path | None = None,
                   context: dict | None = None, tool_identity: str = "kb preview") -> dict:

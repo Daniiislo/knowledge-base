@@ -72,7 +72,7 @@ class RegisterTest(IntakeCase):
         dependencies = {"schema": 1, "capability_id": "archive-notebook", "draft_digest": "0" * 64,
                         "source_manifest_digest": canonical_digest(before), "claims": {"retention": ["doc-rule"]},
                         "claim_digests": {"retention": "1" * 64}}
-        self.assertEqual(detect_changes(before, current, dependencies)["affected_claim_ids"], ["retention"])
+        self.assertEqual(detect_changes(before, current, dependencies, {})["affected_claim_ids"], ["retention"])
 
     def test_moved_file_keeps_its_id_only_when_the_move_is_confirmed(self):
         before = self.first()["catalog"]
