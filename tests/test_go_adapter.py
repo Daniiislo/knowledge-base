@@ -1,0 +1,418 @@
+"""Go declarations, calls and module boundaries through the public build path."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from tools.source_map.__main__ import main
+from tools.source_map.adapters import catalog
+from tools.source_map.pipeline.build import build_graph
+
+
+HELPER = os.environ.get("KB_TEST_GO_HELPER", "")
+GOROOT = os.environ.get("KB_TEST_GOROOT", "")
+NEEDS_GO = unittest.skipUnless(HELPER and GOROOT, "Provide KB_TEST_GO_HELPER and KB_TEST_GOROOT")
+OPTIONS = ["helper=" + HELPER, "goroot=" + GOROOT]
+
+ORDER = """package order
+
+import "errors"
+
+type Status string
+
+type Alias = Status
+
+const Pending Status = "pending"
+
+var ErrClosed = errors.New("closed")
+
+type Order struct {
+	Status Status
+}
+
+type Store interface {
+	Save(o *Order) error
+}
+
+type Service struct {
+	store Store
+}
+
+func NewService(store Store) *Service { return &Service{store: store} }
+
+func (s *Service) Pay(o *Order) error {
+	if err := check(o); err != nil {
+		return err
+	}
+	return s.store.Save(o)
+}
+
+func check(o *Order) error { return nil }
+"""
+
+HANDLER = """package handler
+
+import (
+	"fmt"
+
+	"example.com/shop/order"
+	"github.com/acme/web"
+)
+
+type Handler struct{ service *order.Service }
+
+func (h *Handler) Pay(c web.Context, done func()) {
+	o := &order.Order{Status: order.Status("new")}
+	if err := h.service.Pay(o); err != nil {
+		fmt.Println(len(err.Error()))
+		c.Abort()
+		web.Log(err)
+	}
+	func() { order.NewService(nil) }()
+	done()
+}
+"""
+
+SHOP = {"go.mod": "module example.com/shop\n\ngo 1.26\n", "order/order.go": ORDER, "handler/handler.go": HANDLER}
+
+
+@contextlib.contextmanager
+def repository(files):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        for name, body in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(root), "add", "--", *files], check=True, capture_output=True)
+        yield root
+
+
+def scan(files, *, allow=(".",), options=()):
+    """Build a graph for every top-level entry unless a test names a smaller scope."""
+    with repository(files) as root:
+        scope = tuple(sorted({name.split("/")[0] for name in files})) if allow == (".",) else allow
+        adapters = catalog.load_batch_profiles("go-types", [*OPTIONS, *options], repo_root=root)
+        return build_graph(root, allow=scope, batch_adapters=adapters)
+
+
+def calls(graph):
+    """Return each resolved call as (caller, target path, target)."""
+    names = {node["id"]: node.get("qualified_name", node["name"]) for node in graph["nodes"]}
+    paths = {node["id"]: node.get("path") for node in graph["nodes"]}
+    return sorted((names[edge["source"]], paths[edge["target"]], names[edge["target"]])
+                  for edge in graph["edges"] if edge["relation"] == "calls")
+
+
+def reasons(graph):
+    return sorted((site["name"], site["reason"]) for site in graph["call_sites"] if site["resolution"] == "unresolved")
+
+
+def diagnostics(graph):
+    return sorted((entry["path"], entry["reason"]) for entry in graph["diagnostics"])
+
+
+@NEEDS_GO
+class GoDeclarationTest(unittest.TestCase):
+    def test_declarations_keep_kind_owner_and_line(self):
+        graph = scan(SHOP)
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        found = {(node["kind"], node["qualified_name"], node["line"])
+                 for node in graph["nodes"] if node.get("path") == "order/order.go" and node["kind"] != "file"}
+        package = "example.com/shop/order"
+        self.assertEqual(found, {
+            ("type", f"{package}.Status", 5), ("type_alias", f"{package}.Alias", 7),
+            ("constant", f"{package}.Pending", 9), ("variable", f"{package}.ErrClosed", 11),
+            ("struct", f"{package}.Order", 13), ("field", f"{package}.Order.Status", 14),
+            ("interface", f"{package}.Store", 17), ("method", f"{package}.Store.Save", 18),
+            ("struct", f"{package}.Service", 21), ("field", f"{package}.Service.store", 22),
+            ("function", f"{package}.NewService", 25), ("method", f"{package}.Service.Pay", 27),
+            ("function", f"{package}.check", 34),
+        })
+        owned = {(nodes[edge["source"]]["name"], edge["relation"], nodes[edge["target"]]["name"])
+                 for edge in graph["edges"] if edge["relation"] in ("field", "method")
+                 and edge["path"] == "order/order.go"}
+        self.assertEqual(owned, {("Order", "field", "Status"), ("Store", "method", "Save"),
+                                 ("Service", "field", "store"), ("Service", "method", "Pay")})
+
+    def test_imports_and_packages_are_namespaces(self):
+        graph = scan(SHOP)
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        imported = {nodes[edge["target"]]["name"] for edge in graph["edges"]
+                    if edge["relation"] == "imports" and edge["path"] == "handler/handler.go"}
+        self.assertEqual(imported, {"fmt", "example.com/shop/order", "github.com/acme/web"})
+        members = {nodes[edge["target"]]["name"] for edge in graph["edges"] if edge["relation"] == "contains"
+                   and nodes[edge["source"]]["kind"] == "namespace"
+                   and nodes[edge["source"]]["name"] == "example.com/shop/order"}
+        self.assertEqual(members, {"Status", "Alias", "Pending", "ErrClosed", "Order", "Store", "Service",
+                                   "NewService", "check"})
+
+    def test_go_mod_declares_its_module(self):
+        graph = scan(SHOP)
+        self.assertIn(("module", "example.com/shop", "go.mod"),
+                      {(node["kind"], node["name"], node.get("path")) for node in graph["nodes"]})
+
+
+@NEEDS_GO
+class GoCallTest(unittest.TestCase):
+    def test_calls_reach_exact_declarations_across_packages(self):
+        order, handler = "example.com/shop/order", "example.com/shop/handler"
+        self.assertEqual(calls(scan(SHOP)), [
+            (f"{handler}.Handler.Pay", "order/order.go", f"{order}.NewService"),
+            (f"{handler}.Handler.Pay", "order/order.go", f"{order}.Service.Pay"),
+            (f"{order}.Service.Pay", "order/order.go", f"{order}.Store.Save"),
+            (f"{order}.Service.Pay", "order/order.go", f"{order}.check"),
+        ])
+
+    def test_other_calls_say_why_they_have_no_target(self):
+        self.assertEqual(reasons(scan(SHOP)), [
+            ("<expression>", "dynamic_call"), ("Abort", "missing_type_information"), ("Error", "external_target"),
+            ("Log", "external_target"), ("New", "external_target"), ("Println", "external_target"),
+            ("done", "dynamic_call"),
+        ])
+
+    def test_call_site_position_is_the_called_name(self):
+        site = next(entry for entry in scan(SHOP)["call_sites"]
+                    if entry["name"] == "Pay" and entry["path"] == "handler/handler.go")
+        self.assertEqual((site["line"], site["byte_column"], site["receiver"], site["argument_count"]),
+                         (14, 22, "h.service", 1))
+
+    def test_same_method_name_on_another_type_is_not_a_target(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype A struct{}\ntype B struct{}\n\nfunc (A) Run() {}\nfunc (B) Run() {}\n\n"
+            "func use(b B) { b.Run() }\n")})
+        self.assertEqual(calls(graph), [("m/a.use", "a/a.go", "m/a.B.Run")])
+
+    def test_local_name_hides_a_package_function(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\nfunc run() {}\n\nfunc use(run func()) { run() }\n")})
+        self.assertEqual((calls(graph), reasons(graph)), ([], [("run", "dynamic_call")]))
+
+    def test_promoted_method_points_to_the_embedded_type(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Base struct{}\n\nfunc (*Base) Run() {}\n\ntype Child struct{ Base }\n\n"
+            "func use(c *Child) { c.Run() }\n")})
+        self.assertEqual(calls(graph), [("m/a.use", "a/a.go", "m/a.Base.Run")])
+
+    def test_generic_function_and_method_resolve_to_their_declaration(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype Box[T any] struct{ v T }\n\nfunc (b Box[T]) Get() T { return b.v }\n\n"
+            "func Make[T any](v T) Box[T] { return Box[T]{v} }\n\n"
+            "func use() int { return Make[int](1).Get() }\n")})
+        self.assertEqual(calls(graph), [("m/a.use", "a/a.go", "m/a.Box.Get"), ("m/a.use", "a/a.go", "m/a.Make")])
+
+    def test_package_initializer_belongs_to_its_variable(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\nfunc one() int { return 1 }\n\nvar x, y = one(), one()\n\nvar _ = one()\n")})
+        self.assertEqual(calls(graph), [("a.go", "a/a.go", "m/a.one"), ("m/a.x", "a/a.go", "m/a.one"),
+                                        ("m/a.y", "a/a.go", "m/a.one")])
+
+    def test_syntax_error_is_reported_and_valid_calls_remain(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": "package a\n\nfunc one() {}\n\nfunc use() { one() }\n",
+                      "a/bad.go": "package a\n\nfunc broken( {\n"})
+        self.assertIn(("a/bad.go", "syntax_error"), diagnostics(graph))
+        self.assertIn(("m/a.use", "a/a.go", "m/a.one"), calls(graph))
+
+    def test_import_alias_and_dot_import_resolve(self):
+        graph = scan({"go.mod": "module m\n", "lib/lib.go": "package lib\n\nfunc Run() {}\n\nfunc Stop() {}\n",
+                      "a/a.go": 'package a\n\nimport other "m/lib"\n\nfunc use() { other.Run() }\n',
+                      "a/b.go": 'package a\n\nimport . "m/lib"\n\nfunc dot() { Stop() }\n'})
+        self.assertEqual(calls(graph), [("m/a.dot", "lib/lib.go", "m/lib.Stop"), ("m/a.use", "lib/lib.go", "m/lib.Run")])
+
+    def test_method_value_and_method_expression(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\ntype T struct{}\n\nfunc (T) Run() {}\n\n"
+            "func use(t T) {\n\tf := t.Run\n\tf()\n\tT.Run(t)\n}\n")})
+        self.assertEqual((calls(graph), reasons(graph)), ([("m/a.use", "a/a.go", "m/a.T.Run")], [("f", "dynamic_call")]))
+
+    def test_unnamed_interface_in_approved_code_is_not_external(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\n\nfunc use(x interface{ Run() }) { x.Run() }\n")})
+        self.assertEqual(reasons(graph), [("Run", "dynamic_call")])
+
+    def test_name_missing_from_an_approved_package_is_not_called_out_of_scope(self):
+        graph = scan({"go.mod": "module m\n", "lib/lib.go": "package lib\n",
+                      "a/a.go": 'package a\n\nimport "m/lib"\n\nfunc use() { lib.Gone() }\n'})
+        self.assertEqual(reasons(graph), [("Gone", "missing_type_information")])
+
+    def test_import_cycle_ends_and_keeps_local_calls(self):
+        graph = scan({"go.mod": "module m\n",
+                      "a/a.go": 'package a\n\nimport "m/b"\n\nfunc A() { local(); b.B() }\n\nfunc local() {}\n',
+                      "b/b.go": 'package b\n\nimport "m/a"\n\nfunc B() { a.A() }\n'})
+        self.assertIn(("m/a.A", "a/a.go", "m/a.local"), calls(graph))
+
+    def test_position_ignores_line_comments_and_counts_bytes(self):
+        graph = scan({"go.mod": "module m\n", "a/a.go": (
+            "package a\r\n\r\nfunc một() {}\r\n\r\n//line other.go:900\r\nfunc use() { _ = \"ệ\"; một() }\r\n")})
+        site = graph["call_sites"][0]
+        self.assertEqual((site["path"], site["line"], site["byte_column"]), ("a/a.go", 6, 25))
+
+    def test_method_in_another_file_keeps_its_type_in_the_name(self):
+        graph = scan({"go.mod": "module m\n", "a/type.go": "package a\n\ntype T struct{}\n",
+                      "a/run.go": "package a\n\nfunc (t *T) Run() {}\n"})
+        self.assertIn(("method", "m/a.T.Run", "a/run.go"),
+                      {(node["kind"], node.get("qualified_name"), node.get("path")) for node in graph["nodes"]})
+
+
+@NEEDS_GO
+class GoModuleTest(unittest.TestCase):
+    def test_two_modules_with_one_path_never_mix(self):
+        lib = "package lib\n\nfunc Run() {}\n"
+        use = 'package use\n\nimport "same/lib"\n\nfunc Use() { lib.Run() }\n'
+        graph = scan({f"{side}/{name}": body for side in ("left", "right")
+                      for name, body in {"go.mod": "module same\n", "lib/lib.go": lib, "use/use.go": use}.items()})
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        self.assertEqual({(edge["path"], nodes[edge["target"]]["path"]) for edge in graph["edges"]
+                          if edge["relation"] == "calls"},
+                         {("left/use/use.go", "left/lib/lib.go"), ("right/use/use.go", "right/lib/lib.go")})
+        packages = [node for node in graph["nodes"] if node["kind"] == "namespace" and "same/lib" in node["name"]]
+        self.assertEqual(len(packages), 2)
+
+    def test_missing_go_mod_keeps_calls_inside_one_package(self):
+        files = {name: body for name, body in SHOP.items() if name != "go.mod"}
+        graph = scan(files)
+        self.assertEqual({edge[2] for edge in calls(graph)}, {"order.Store.Save", "order.check"})
+        self.assertEqual({entry for entry in diagnostics(graph)},
+                         {(name, "module_context_missing") for name in files})
+
+    def test_package_outside_the_scope_is_named_as_such(self):
+        graph = scan(SHOP, allow=("go.mod", "handler"))
+        self.assertEqual(calls(graph), [])
+        self.assertIn(("NewService", "outside_scope"), reasons(graph))
+
+    def test_nested_module_is_not_part_of_its_parent(self):
+        graph = scan({"go.mod": "module m\n", "sub/go.mod": "module other\n", "sub/s.go": "package sub\n\nfunc S() {}\n",
+                      "a/a.go": 'package a\n\nimport "m/sub"\n\nfunc use() { sub.S() }\n'})
+        self.assertEqual((calls(graph), reasons(graph)), ([], [("S", "outside_scope")]))
+
+    def test_other_mod_file_is_not_a_module(self):
+        graph = scan({**SHOP, "music.mod": "not a module\n"})
+        self.assertIn(("music.mod", "unsupported_module_file"), diagnostics(graph))
+
+    def test_test_file_reaches_production_code_but_not_the_reverse(self):
+        graph = scan({
+            "go.mod": "module m\n",
+            "a/a.go": "package a\n\nfunc Run() {}\n\nfunc use() { helper() }\n",
+            "a/a_test.go": "package a\n\nfunc helper() { Run() }\n",
+            "a/x_test.go": 'package a_test\n\nimport "m/a"\n\nfunc check() { a.Run() }\n',
+        })
+        self.assertEqual(calls(graph), [("m/a.helper", "a/a.go", "m/a.Run"), ("m/a_test.check", "a/a.go", "m/a.Run")])
+        self.assertEqual(reasons(graph), [("helper", "missing_type_information")])
+
+    def test_build_constraints_follow_the_stated_platform(self):
+        files = {"go.mod": "module m\n", "a/a.go": "package a\n\nfunc use() { run() }\n",
+                 "a/run_linux.go": "package a\n\nfunc run() {}\n",
+                 "a/run_windows.go": "package a\n\nfunc run() {}\n",
+                 "a/c.go": 'package a\n\nimport "C"\n\nfunc c() {}\n',
+                 "a/tagged.go": "//go:build extra\n\npackage a\n\nfunc tagged() { run() }\n"}
+        excluded = {name for name, reason in diagnostics(scan(files)) if reason == "excluded_by_build_constraint"}
+        self.assertEqual(excluded, {"a/run_windows.go", "a/c.go", "a/tagged.go"})
+        graph = scan(files, options=["goos=windows", "tags=extra"])
+        self.assertEqual(calls(graph), [("m/a.tagged", "a/run_windows.go", "m/a.run"),
+                                        ("m/a.use", "a/run_windows.go", "m/a.run")])
+
+
+@NEEDS_GO
+class GoBuildTest(unittest.TestCase):
+    def test_build_and_query_commands_accept_go(self):
+        with repository(SHOP) as root, tempfile.TemporaryDirectory() as folder:
+            graphs = [Path(folder).resolve() / f"kb-{index}.json" for index in (1, 2)]
+            for output in graphs:
+                code = main(["build", "--repo", str(root), "--allow", "go.mod", "--allow", "order", "--allow", "handler",
+                             "--adapter", "go-types", *(part for option in OPTIONS for part in ("--adapter-option", option)),
+                             "--output", str(output)])
+                self.assertEqual(code, 0)
+            self.assertEqual(graphs[0].read_bytes(), graphs[1].read_bytes())
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                main(["query", "--graph", str(graphs[0]), "--symbol", "example.com/shop/order.Service.Pay",
+                      "--direction", "in", "--relation", "calls"])
+        callers = [row["neighbor"]["qualified_name"] for row in json.loads(printed.getvalue())["matches"][0]["incoming"]]
+        self.assertEqual(callers, ["example.com/shop/handler.Handler.Pay"])
+
+    def test_identity_records_the_platform(self):
+        def identity(*options):
+            return scan(SHOP, options=options)["provenance"]["context"]["adapters"][0]["identity"]
+
+        self.assertRegex(identity(), r"\A[0-9a-f]{64}\Z")
+        self.assertEqual(identity(), identity("goos=linux", "goarch=amd64"))
+        self.assertNotEqual(identity(), identity("goos=windows"))
+
+
+class GoSafetyTest(unittest.TestCase):
+    def test_go_without_the_adapter_stays_unsupported(self):
+        with repository(SHOP) as root:
+            graph = build_graph(root, allow=("go.mod", "order"))
+        self.assertEqual({entry["reason"] for entry in graph["skipped"]}, {"unsupported_language"})
+
+    def test_profile_requires_trusted_paths(self):
+        for options in ([], ["helper=/trusted/helper"], ["helper=relative", "goroot=/trusted/go"],
+                        ["helper=/trusted/helper", "goroot=/trusted/go", "extra=1"]):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "go-types"):
+                catalog.load_batch_profiles("go-types", options)
+
+    def test_paths_inside_the_repository_are_refused(self):
+        with repository(SHOP) as root:
+            for options in ([f"helper={root / 'helper'}", "goroot=/trusted/go"],
+                            ["helper=/trusted/helper", f"goroot={root / 'go'}"]):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, "outside the inspected repository"):
+                    catalog.load_batch_profiles("go-types", options, repo_root=root)
+
+    def _scan_with_script(self, body):
+        """Run a stand-in helper, so the transport is tested without a Go installation."""
+        with repository({"a.go": "package a\n\nfunc a() {}\n"}) as root, tempfile.TemporaryDirectory() as folder:
+            tools = Path(folder).resolve()
+            helper = tools / "helper"
+            helper.write_text(f"#!{sys.executable}\nimport json, os, sys, time\n{body}\n", encoding="utf-8")
+            helper.chmod(0o700)
+            (tools / "go/src").mkdir(parents=True)
+            (tools / "go/VERSION").write_text("go1.26\n", encoding="utf-8")
+            adapters = catalog.load_batch_profiles("go-types", [f"helper={helper}", f"goroot={tools / 'go'}"], repo_root=root)
+            return build_graph(root, allow=("a.go",), batch_adapters=adapters)
+
+    @unittest.skipIf(sys.platform == "win32", "The stand-in helper is a POSIX script")
+    def test_invalid_helper_output_writes_no_graph(self):
+        row = {"declarations": [["function", "a", "a.a", 3]], "members": [], "imports": [], "packages": [],
+               "sites": [], "diagnostics": []}
+        broken = {
+            "not JSON": "print('nope')",
+            "failure": "sys.exit(3)",
+            "missing file": "print(json.dumps({}))",
+            "unknown kind": f"print(json.dumps({{'a.go': {dict(row, declarations=[['widget', 'a', 'a.a', 3]])!r}}}))",
+            "line outside the file": f"print(json.dumps({{'a.go': {dict(row, declarations=[['function', 'a', 'a.a', 99]])!r}}}))",
+            "target outside the scope": "print(json.dumps({'a.go': "
+                                        f"{dict(row, sites=[[0, None, 'b', 3, 1, 0, ['b.go', 0], None]])!r}}}))",
+            "unknown reason": "print(json.dumps({'a.go': "
+                              f"{dict(row, sites=[[0, None, 'b', 3, 1, 0, None, 'because']])!r}}}))",
+        }
+        for label, body in broken.items():
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "Go helper"):
+                self._scan_with_script(body)
+        self.assertEqual(len(self._scan_with_script(f"print(json.dumps({{'a.go': {row!r}}}))")["nodes"]), 2)
+
+    @unittest.skipIf(sys.platform == "win32", "The stand-in helper is a POSIX script")
+    def test_helper_gets_a_closed_environment(self):
+        body = ("allowed = {'GOROOT', 'GOOS', 'GOARCH', 'CGO_ENABLED', 'GO111MODULE', 'GOTOOLCHAIN', 'GOPROXY',\n"
+                "           'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}\n"
+                "row = {'declarations': [], 'members': [], 'imports': [], 'packages': [], 'sites': [], 'diagnostics': []}\n"
+                "print(json.dumps({'a.go': row}) if set(os.environ) <= allowed else 'leak')")
+        with mock.patch.dict(os.environ, {"GOFLAGS": "-toolexec=evil", "GOPATH": "/evil"}):
+            self.assertEqual(len(self._scan_with_script(body)["nodes"]), 1)
+
+    @unittest.skipIf(sys.platform == "win32", "The stand-in helper is a POSIX script")
+    def test_slow_helper_is_stopped(self):
+        with mock.patch("tools.source_map.adapters.golang.adapter._TIMEOUT_SECONDS", 0.5), \
+                self.assertRaisesRegex(ValueError, "Go helper"):
+            self._scan_with_script("time.sleep(30)")
+
+
+if __name__ == "__main__":
+    unittest.main()
