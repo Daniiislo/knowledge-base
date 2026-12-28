@@ -150,6 +150,19 @@ File `links.json` có dạng như sau. Ở lần chạy đầu, hãy bỏ `conne
 }
 ```
 
+Một repo có thể chứa cả giao diện lẫn các server của nó, như nhiều solution .NET. Hãy nêu map của repo đó một lần trong `repositories`, rồi dùng tên ấy cho cả `from` và `to`.
+
+### Map biết những địa chỉ nào
+
+| Code | Route mà nó nhận | Yêu cầu mà nó gửi |
+| --- | --- | --- |
+| Go | Goravel | `net/http` |
+| TypeScript | | `fetch`, `axios` |
+| C# | Minimal API và controller của ASP.NET Core, Web API 2, MVC 5, gRPC | `HttpClient`, Refit, gRPC |
+| Razor và Blazor | `@page` | |
+
+Những gì mỗi bộ đọc bỏ qua được liệt kê trong spec về [liên kết](specs/2026-12-28-cross-repository-links.vi.md#chưa-được-xác-lập) và về [.NET](specs/2026-12-28-dotnet-routes-and-requests.vi.md#không-bao-gồm).
+
 ## Có thể trông đợi gì
 
 - Liên kết có trong map gần như luôn đúng: ở các dự án đã đo, 1 trong 24.000 lời gọi bị sai. Thiếu liên kết thì không chứng minh được gì: code có thể được framework gọi, được gọi qua một giá trị chỉ biết lúc chạy, hoặc theo cách mà bộ đọc không lần theo. [Báo cáo đo](reports/2026-12-28-source-map-measurement.vi.md) có số liệu cho từng ngôn ngữ.

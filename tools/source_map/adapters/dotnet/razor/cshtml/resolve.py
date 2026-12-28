@@ -1,10 +1,11 @@
 """Resolve Razor view links inside an exact authorized project inventory."""
 
 from collections import defaultdict
+import json
 import posixpath as paths
 import re
 
-from tools.source_map.adapters.dotnet.razor.cshtml.extract import RazorFacts, RazorReference
+from tools.source_map.adapters.dotnet.razor.cshtml.extract import RazorFacts, RazorReference, page_route
 from tools.source_map.models import ResolvedFile
 
 
@@ -50,6 +51,7 @@ def _view_candidates(root: str, directory: str, name: str) -> tuple[str, ...]:
 
 class _Resolver:
     def __init__(self, graph: dict, files: list[ResolvedFile]):
+        self.graph = graph
         self.files = {node["path"]: node for node in graph["nodes"] if node["kind"] == "file"}
         self.markup = {file.path: file.facts.resolver_data for file in files
                        if isinstance(file.facts.resolver_data, RazorFacts)}
@@ -189,6 +191,24 @@ class _Resolver:
     def resolve(self) -> list[dict]:
         edges = []
         for path, facts in self.markup.items():
+            # The address of a page is its place below the folder Pages, followed by the text of its directive.
+            place = re.fullmatch(r"(?:(?:.*?/)?Areas/([^/]+)/|(?:.*?/)?)Pages/(.+)\.cshtml", path)
+            for page in facts.pages if place else ():
+                line, column = page.location
+                written = re.fullmatch(r'(?:"([^"]*)")?', page.value)
+                folder = "/".join(filter(None, place.groups()))
+                # An address at the start of the text replaces the place of the file. Index can be left out.
+                starts = [""] if written and re.match("~?/", written[1] or "") else [folder.removesuffix("Index"), folder] \
+                    if folder.rsplit("/", 1)[-1] == "Index" else [folder]
+                routes = [page_route(f"{start}/{(written[1] or '').removeprefix('~')}") if written else None for start in starts]
+                if None in routes:
+                    self.graph["diagnostics"].append({"path": path, "reason": "dynamic_route", "line": line, "byte_column": column})
+                    continue
+                for name, details in routes:
+                    node = {**details, "id": json.dumps(["declaration", path, "route", name, 1], separators=(",", ":")), "kind": "route",
+                            "name": name, "path": path, "line": line, "byte_column": column, "language": "razor_view"}
+                    self.graph["nodes"].append(node)
+                    edges.append({"source": self.files[path]["id"], "target": node["id"], "relation": "contains", "path": path, "line": line})
             references = sorted((*facts.models, *facts.references), key=lambda ref: (ref.location, ref.kind))
             locations = []
             layout_count = sum(ref.kind == "view_layout" for ref in references)

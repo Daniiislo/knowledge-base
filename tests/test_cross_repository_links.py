@@ -55,6 +55,20 @@ def requests(files, profile="jsx-tsx-compiler"):
 
 @unittest.skipUnless(NODE and COMPILER, "Provide an approved TypeScript compiler and Node")
 class RequestTest(unittest.TestCase):
+    def test_bracket_assignment_does_not_keep_a_stale_address(self):
+        self.assertEqual(requests({"a.ts": '''import axios from "axios";
+const config = {url: "/v1/old", method: "GET"};
+config["url"] = "/v1/new";
+axios(config);
+'''}), [("a.ts:4", "GET", None, None)])
+
+    def test_computed_bracket_assignment_invalidates_possible_properties(self):
+        for key, method in [('const key = "url";', "GET"), ('declare const key: string;', None)]:
+            with self.subTest(key=key):
+                self.assertEqual(requests({"a.ts": 'import axios from "axios";\n'
+                    'const config = {url: "/v1/old", method: "GET"};\n' + key + '\n'
+                    'config[key] = "/v1/new";\naxios(config);\n'}), [("a.ts:5", method, None, None)])
+
     def test_axios_combines_base_and_url_at_the_request_boundary(self):
         self.assertEqual(requests({"a.ts": '''import axios from "axios";
 axios.get("/v1/items", { baseURL: "https://api.example/" });
@@ -419,6 +433,17 @@ def project(routes=(), calls=None):
 
 
 class LinkTest(unittest.TestCase):
+    def test_aspnet_route_precedence_keeps_optional_segments_and_constraints(self):
+        from tools.source_map.link import _receivers
+        self.assertEqual(_receivers([
+            ("GET", "/x/{id?}", "optional", {"ignore_case": True}),
+            ("GET", "/x", "literal", {"ignore_case": True})], "GET", "/x"), (["literal"], True))
+        routes = [("GET", "/x/{id}", "integer", {"ignore_case": True, "accepts": {"id": "integer"}}),
+                  ("GET", "/x/{slug}", "unconstrained", {"ignore_case": True})]
+        self.assertEqual(_receivers(routes, "GET", "/x/1"), (["integer"], True))
+        self.assertEqual(_receivers(routes, "GET", "/x/new"), (["unconstrained"], True))
+        self.assertEqual(_receivers(routes, "GET", "/x/{}"), (["unconstrained", "integer"], False))
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -446,6 +471,54 @@ class LinkTest(unittest.TestCase):
         call, = graph["http_calls"]
         self.assertEqual(call["resolution"], "resolved" if linked else "unresolved")
         return linked[0] if linked else (call["reason"], *(names[name] for name in call.get("candidates", ())))
+
+    def test_rules_of_asp_net_decide_where_a_request_fits(self):
+        def fits(routes, address, **rules):
+            graph = project(routes)
+            for node in graph["nodes"]:
+                if node["kind"] == "route":
+                    node.update({"ignore_case": True, **rules})
+            joined, _ = self.link({"web": project(calls=[("GET", "api", address)]), "shop": graph},
+                                  [{"from": "web", "base": "api", "to": "shop"}])
+            names = {node["id"]: node["name"] for node in joined["nodes"]}
+            call, = joined["http_calls"]
+            return next((names[edge["target"]] for edge in joined["edges"] if edge["relation"] == "requests"), call.get("reason"))
+
+        # Upper and lower case are equal, but only for a server that says so.
+        self.assertEqual(fits(["GET /api/Orders/Open"], "/API/orders/open/"), "GET /api/Orders/Open")
+        self.assertEqual(self.outcome(["GET /api/Orders"], "GET", "/api/orders"), ("no_route",))
+        # The last parts can be left out.
+        for address in ("/Home/Index", "/home/index/{}", "/home/index/7"):
+            self.assertEqual(fits(["GET /Home/Index/{id?}"], address), "GET /Home/Index/{id?}")
+        self.assertEqual(fits(["GET /Home/Index/{id?}"], "/home"), "no_route")
+        self.assertEqual(fits(["GET /{id?}"], "/"), "GET /{id?}")
+        # A rest takes any number of parts, and every other route comes first.
+        several = ["GET /files/{*path}", "GET /files/{id}", "GET /files/v{version}", "GET /files/all"]
+        for address, route in (("/files", 0), ("/files/a/b", 0), ("/files/x", 1), ("/files/v2", 2), ("/files/v{}", 2), ("/files/all", 3)):
+            self.assertEqual(fits(several, address), several[route], address)
+        # A parameter can refuse a text.
+        for kind, good, bad in (("integer", "12", "new"), ("guid", "0f8fad5b-d9cb-469f-a165-70867728950e", "x"), ("boolean", "True", "1"),
+                                ("letters", "abc", "a1"), ("version", "1.0", "x")):
+            self.assertEqual(fits(["GET /a/{id}"], f"/a/{good}", accepts={"id": kind}), "GET /a/{id}", kind)
+            self.assertEqual(fits(["GET /a/{id}"], f"/a/{bad}", accepts={"id": kind}), "no_route", kind)
+        self.assertEqual(fits(["GET /a/{id}"], "/a/{}", accepts={"id": "integer"}), "uncertain_route")
+        self.assertEqual(fits(["GET /a/{id}"], "/a/x", accepts={"id": "other"}), "uncertain_route")
+        self.assertEqual(fits(["GET /a/{id}"], "/a/x-{}", accepts={"id": "integer"}), "uncertain_route")
+        self.assertEqual(fits(["GET /a/v{id}"], "/a/vx", accepts={"id": "version"}), "no_route")
+
+    def test_one_repository_can_hold_the_sender_and_the_server(self):
+        graph, summary = self.link({"shop": project(["GET /orders"], [("GET", "http://orders", "/orders")])},
+                                   [{"from": "shop", "base": "http://orders", "to": "shop"}])
+        names = {node["id"]: node["name"] for node in graph["nodes"]}
+        self.assertEqual([(names[edge["source"]], names[edge["target"]]) for edge in graph["edges"] if edge["relation"] == "requests"],
+                         [("screen", "GET /orders")])
+
+    def test_suggestion_ignores_case_where_the_server_does(self):
+        shop = project(["GET /api/Orders/{id}"])
+        for node in shop["nodes"]:
+            node["ignore_case"] = True
+        _, summary = self.link({"web": project(calls=[("GET", "api", "/orders/{}")]), "shop": shop}, [])
+        self.assertEqual(summary["not_connected"][0]["suggestion"], {"to": "shop", "prefix": "/api", "would_link": 1})
 
     def test_request_reaches_the_code_behind_the_route(self):
         web = project(calls=[("POST", "api", "/v1/orders/{}/pay")])

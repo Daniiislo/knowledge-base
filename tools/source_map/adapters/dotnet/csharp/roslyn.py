@@ -11,7 +11,7 @@ from threading import Thread
 from time import monotonic
 
 from tools.source_map.models import (
-    BatchFileFacts, CallSite, CallTarget, CsharpMarkupFacts, DeclarationRelation, Diagnostic, FileFacts,
+    BatchFileFacts, CallSite, CallTarget, CsharpMarkupFacts, DeclarationRelation, Diagnostic, FileFacts, HttpCall,
 )
 
 
@@ -31,6 +31,10 @@ _RELATIONS = frozenset({"method", "defines", "declares_local"})
 # A method reference names a method without calling it, for example to register it as a route handler.
 _CALL_KINDS = frozenset({"invocation", "constructor", "method_reference"})
 _CALL_TARGET_KINDS = frozenset({"method", "local_function", "constructor", "operator", "accessor"})
+# The framework calls the code behind a route. That code can also be written at the route itself.
+_HANDLER_KINDS = frozenset({"method", "local_function", "lambda"})
+_ROUTE = re.compile(r"(?:ANY|DELETE|GET|HEAD|OPTIONS|PATCH|POST|PUT) /[^?#\s]*(?:\?\}[^?#\s]*)*")
+_ACCEPTS = frozenset({"boolean", "guid", "integer", "letters", "other", "version"})
 # A type stands in for a constructor that it declares itself or that nobody wrote.
 _CREATED_KINDS = frozenset({"class", "struct", "record"})
 # Allowed source and target kinds for a relation between two declarations.
@@ -43,7 +47,7 @@ _REASONS = frozenset({
     "outside_supplied_trees", "outside_output_scope", "target_declaration_not_indexed",
     "call_has_compilation_error", "unknown_build_configuration",
 })
-_DIAGNOSTICS = frozenset({"syntax_error", "unknown_build_configuration"})
+_DIAGNOSTICS = frozenset({"dynamic_route", "syntax_error", "unknown_build_configuration"})
 _NEWLINE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 
 
@@ -265,6 +269,29 @@ def _facts(row: dict, lines: list[bytes]) -> FileFacts:
         if owner == member:
             raise _bad("member owner")
         facts.relationships.append((owner, member, relation))
+    # Routes come after every other declaration, so the indexes in the helper's rows stay valid. Older helpers have none.
+    for record in _items(row, "routes") if "routes" in row else ():
+        name, accepts = _text(record.get("name"), "route name"), record.get("accepts")
+        line, byte_column = _location(record, lines)
+        if not _ROUTE.fullmatch(name) or not isinstance(accepts, dict) or type(record.get("ignore_case")) is not bool:
+            raise _bad("route")
+        facts.metadata[len(facts.declarations)] = {
+            "byte_column": byte_column, "qualified_name": name, **({"ignore_case": True} if record["ignore_case"] else {}),
+            **({"accepts": {_text(key, "route parameter"): _choice(value, _ACCEPTS, "route parameter")
+                            for key, value in sorted(accepts.items())}} if accepts else {})}
+        facts.declarations.append(("route", name, line))
+    if "requests" in row:
+        facts.http_calls = []
+        for record in _items(row, "requests"):
+            caller, conditional = record.get("caller"), record.get("conditional")
+            if caller is not None:
+                caller = _index(caller, len(facts.declarations), "request sender")
+            if type(conditional) is not bool:
+                raise _bad("conditional request")
+            # The shared batch check accepts only a known method, a short name for the server and a plain path.
+            facts.http_calls.append(HttpCall(caller, *_location(record, lines), *(
+                None if record.get(key) is None else _text(record[key], "request") if record[key] or key != "base" else ""
+                for key in ("method", "base", "address")), conditional))
     for record in _items(row, "diagnostics"):
         reason = _choice(record.get("reason"), _DIAGNOSTICS, "diagnostic reason")
         facts.diagnostics.append(Diagnostic(reason, *_location(record, lines)))
@@ -279,7 +306,14 @@ def _calls(own_path: str, row: dict, lines: list[bytes], facts: FileFacts,
            inventory: dict[str, FileFacts]) -> BatchFileFacts:
     targets: list[CallTarget | None] = []
     reasons: list[str | None] = []
-    for record in _items(row, "calls"):
+    routes = _items(row, "routes") if "routes" in row else []
+    # The framework calls the handler of a route with one argument, the request.
+    handlers = [{"caller": len(facts.declarations) - len(routes) + index, "name": record.get("handler_name"), "argument_count": 1,
+                 "line": record.get("handler_line"), "byte_column": record.get("handler_byte_column"), "kind": "route_handler",
+                 **{key: record.get(key) for key in ("target_path", "target_index", "reason", "conditional")}}
+                for index, record in enumerate(routes)]
+    for record, kinds in [*((record, _CALL_KINDS) for record in _items(row, "calls")),
+                          *((record, frozenset({"route_handler"})) for record in handlers)]:
         caller = record.get("caller")
         if caller is not None:
             caller = _index(caller, len(facts.declarations), "call owner")
@@ -287,7 +321,7 @@ def _calls(own_path: str, row: dict, lines: list[bytes], facts: FileFacts,
         name = _text(record.get("name"), "call name")
         receiver = _optional_text(record.get("receiver"), "receiver")
         raw_kind = record.get("kind")
-        kind = _choice("invocation" if raw_kind is None else raw_kind, _CALL_KINDS, "call kind")
+        kind = _choice("invocation" if raw_kind is None else raw_kind, kinds, "call kind")
         conditional = record.get("conditional", False)
         if not isinstance(conditional, bool):
             raise _bad("conditional call")
@@ -307,7 +341,7 @@ def _calls(own_path: str, row: dict, lines: list[bytes], facts: FileFacts,
         declarations = inventory[path].declarations
         index = _index(index, len(declarations), "call target index")
         if declarations[index][0] not in (_CALL_TARGET_KINDS | _CREATED_KINDS if kind == "constructor"
-                                          else _CALL_TARGET_KINDS):
+                                          else _HANDLER_KINDS if kind == "route_handler" else _CALL_TARGET_KINDS):
             raise _bad("call target kind")
         targets.append(CallTarget(path, index))
         reasons.append(None)

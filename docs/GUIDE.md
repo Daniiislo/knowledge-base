@@ -150,6 +150,19 @@ The file `links.json` looks like this. Leave `connections` out for the first run
 }
 ```
 
+One repository can hold the user interface and its servers, as many .NET solutions do. Name its map once under `repositories`, and use that name for both `from` and `to`.
+
+### Which addresses a map knows
+
+| Code | Routes that it receives | Requests that it sends |
+| --- | --- | --- |
+| Go | Goravel | `net/http` |
+| TypeScript | | `fetch`, `axios` |
+| C# | Minimal API and controllers of ASP.NET Core, Web API 2, MVC 5, gRPC | `HttpClient`, Refit, gRPC |
+| Razor and Blazor | `@page` | |
+
+What each reader leaves out is listed in the specs of the [links](specs/2026-12-28-cross-repository-links.md#not-established-by-this-work) and of [.NET](specs/2026-12-28-dotnet-routes-and-requests.md#not-included).
+
 ## What to expect
 
 - A link in the map is almost always right: in the measured projects, 1 of 24,000 calls was wrong. A missing link proves nothing: the code can be called by a framework, through a value that is known only at run time, or in a way that the reader does not follow. The [measurements](reports/2026-12-28-source-map-measurement.md) have the numbers for each language.

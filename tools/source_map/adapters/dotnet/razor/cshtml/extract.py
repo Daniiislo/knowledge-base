@@ -34,6 +34,8 @@ class RazorReference:
 @dataclass
 class RazorFacts:
     page_directives: int = 0
+    # The text after each @page, which holds the address of the page.
+    pages: list[RazorReference] = field(default_factory=list)
     models: list[RazorReference] = field(default_factory=list)
     imports: set[str] = field(default_factory=set)
     references: list[RazorReference] = field(default_factory=list)
@@ -485,6 +487,7 @@ class _Reader:
             value = self.source[cursor:end].strip()
             if word == b"page":
                 self.data.page_directives += 1
+                self.data.pages.append(RazorReference("page", self.markup.position(pos), value.decode("utf-8")))
             elif word == b"model":
                 self.data.models.append(self.reference("view_model", self.markup.position(pos), value.decode("utf-8")))
             elif word == b"using" and _NAMESPACE.fullmatch(value) is not None:
@@ -517,6 +520,28 @@ class _Reader:
                 self.mark_bad(position)
                 break
         return FileFacts("razor_view", [], diagnostics=self.diagnostics, resolver_data=self.data)
+
+
+_PARAMETER = re.compile(r"\{(\*{0,2})([A-Za-z_]\w*)((?::[^{}/?=]+)*)(?:=[^{}/?]*)?(\??)\}")
+_ACCEPTS = {"int": "integer", "long": "integer", "guid": "guid", "bool": "boolean", "alpha": "letters"}
+
+
+def page_route(template: str) -> tuple[str, dict] | None:
+    """Write the template of a page as a route, in the form that the C# reader uses for a server."""
+    accepts = {}
+
+    def parameter(match: re.Match) -> str:
+        rest, name, rules, optional = match.groups()
+        if rules:
+            accepts[name] = _ACCEPTS.get(rules[1:], "other")
+        return f"\0{'*' if rest else ''}{name}{'?' if not rest and (optional or '=' in match[0]) else ''}\1"
+
+    address = "/" + "/".join(filter(None, _PARAMETER.sub(parameter, template).split("/")))
+    if re.search(r"[{}?#\s\x02-\x1f]", re.sub("\0[^\1]*\1", "", address)):
+        return None
+    # A page answers every method, and its code chooses the handler.
+    name = "ANY " + address.replace("\0", "{").replace("\1", "}")
+    return name, {"qualified_name": name, "ignore_case": True, **({"accepts": accepts} if accepts else {})}
 
 
 def read_file_facts(source: bytes) -> FileFacts:

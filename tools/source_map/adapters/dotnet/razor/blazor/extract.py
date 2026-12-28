@@ -4,10 +4,10 @@ from dataclasses import dataclass, field
 import re
 
 from tools.source_map.adapters.tree_sitter import Grammar, parse_root
-from tools.source_map.models import FileFacts
+from tools.source_map.models import Diagnostic, FileFacts
 from tools.source_map.adapters.dotnet.razor.cshtml.extract import _Reader as _RazorReader
 from tools.source_map.adapters.dotnet.razor.cshtml.extract import _RAW_TAGS, _TAG_NAME, _VOID
-from tools.source_map.adapters.dotnet.razor.cshtml.extract import _code_space, _line_end
+from tools.source_map.adapters.dotnet.razor.cshtml.extract import _code_space, _line_end, page_route
 
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -153,7 +153,16 @@ class _Reader(_RazorReader):
     def read(self) -> FileFacts:
         facts = super().read()
         self.components.malformed = self.data.malformed
-        return FileFacts("blazor", [], diagnostics=facts.diagnostics, resolver_data=self.components)
+        result = FileFacts("blazor", [], diagnostics=facts.diagnostics, resolver_data=self.components)
+        # A component can have several addresses. Each one leads to this file.
+        for page in self.data.pages:
+            written = re.fullmatch(r'"(/[^"]*)"', page.value)
+            if written is None or (route := page_route(written[1])) is None:
+                result.diagnostics.append(Diagnostic("dynamic_route", *page.location))
+                continue
+            result.metadata[len(result.declarations)] = {**route[1], "byte_column": page.location[1]}
+            result.declarations.append(("route", route[0], page.location[0]))
+        return result
 
 
 _TAG_END = re.compile(rb"\s*>")

@@ -143,7 +143,8 @@ class ContextDiscoveryTest(unittest.TestCase):
         self.put("proto/basket.proto", """syntax = "proto3";
 /* message Ignored { } */
 option csharp_namespace = "Shop.Grpc"; // message Ignored { }
-service Basket { rpc Get(Item) returns (Item) {} }
+package shop.v1;
+service Basket { rpc Get(Item) returns (Item) {} rpc Watch (stream Item) returns (stream Item); }
 message Item { string note = 1; message Part { int32 id = 1; } oneof kind { string a = 2; } }
 enum State { NONE = 0; }
 """)
@@ -162,6 +163,10 @@ enum State { NONE = 0; }
             "server": sorted([*shared, "Shop.Grpc.Basket.BasketBase"]),
             "client": sorted([*shared, "Shop.Grpc.Basket.BasketClient", "Shop.OrderList.Order"]),
             "checked": None, "outside": None})
+        # The address of a service comes from the package of the file, not from its C# namespace.
+        service = [{"name": "Shop.Grpc.Basket", "path": "shop.v1.Basket", "methods": ["Get", "Watch"]}]
+        self.assertEqual({row["name"]: row.get("grpc_services") for row in plan.projects},
+                         {"server": service, "client": service, "checked": None, "outside": None})
         self.assertEqual([entry for entry in plan.warnings if "proto" in entry], [
             "outside/outside.csproj: generated types of a .proto file outside the approved scope are not known"])
 
