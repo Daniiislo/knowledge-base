@@ -8,7 +8,7 @@ import unittest
 
 from kb_test_support import KnowledgeWorkspace
 from tools.knowledge_base.contracts import read_json
-from tools.knowledge_base.intake.plan import check_plan
+from tools.knowledge_base.intake.plan import check_plan, source_kind
 from tools.knowledge_base.publish.snapshots import plan_capabilities
 
 
@@ -96,6 +96,21 @@ class FileAccountingTest(PlanCase):
         self.assertEqual(result["excluded_code_in_use"], [
             {"path": "src/Shared/ScreenBase.cs", "used_by": 1, "examples": ["src/Billing/Page.cs"]}])
 
+    def test_only_a_separate_word_makes_a_file_a_test(self):
+        for path in ("src/GetLatest.cs", "src/Latest/Rate.cs", "src/Contest.cs", "src/aspect.cs", "src/Inspect.cs"):
+            with self.subTest(path):
+                self.assertEqual(source_kind(path), "code")
+        for path in ("src/OrderTests.cs", "src/order_test.go", "src/cart.spec.ts", "tests/a.cs", "Shop.Tests/a.cs", "Test.cs",
+                     "src/unittest/a.py", "UnitTests/a.cs", "APITest/a.cs", "src/test_order.py", "Order.UnitTests/a.cs"):
+            with self.subTest(path):
+                self.assertEqual(source_kind(path), "test")
+        for path, body in (("src/Rates/Latest.cs", "class Latest {}\n"), ("src/Billing/Invoice.cs", "class Invoice { Latest rate; }\n")):
+            (self.code / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.code / path).write_text(body, encoding="utf-8")
+        self.git("add", "--", "src/Rates")
+        self.plan["excluded"].append({"files": ["src/Rates"], "documents": [], "reason": "Looked like tests."})
+        self.assertEqual([row["path"] for row in check_plan(self.plan)["excluded_code_in_use"]], ["src/Rates/Latest.cs"])
+
     def test_star_stays_inside_one_folder(self):
         plan = {**self.plan, "excluded": [], "capabilities": [self.capability("all", ["src/*.cs"], ["*"])]}
         self.assertEqual(check_plan(plan)["capabilities"][0]["files"], 2)
@@ -128,6 +143,21 @@ class FileAccountingTest(PlanCase):
                 "excluded": []}
         result = check_plan(plan)
         self.assertEqual(result["unassigned"]["documents"], {"docs": ["rules.md"], "src": ["README.md"]})
+        self.assertNotIn("README.md", result["unassigned"]["files"]["src"])
+
+    def test_document_folder_around_the_repository_follows_the_same_rules(self):
+        for path in ("docs/rules.md", "docs/kb/index.md", "src/README.md", "private/plan.md"):
+            (self.code / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.code / path).write_text(f"# {path}\n", encoding="utf-8")
+        self.git("add", "--", "docs", "src/README.md", "private")
+        for path in ("docs/untracked.md", "node_modules/kit/README.md"):
+            (self.code / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.code / path).write_text("# Untracked\n", encoding="utf-8")
+        plan = {**self.plan, "document_root": str(self.root), "exclude": ["docs/kb", "private"], "capabilities": [], "excluded": []}
+        result = check_plan(plan)
+        # Files beside the repository have no Git rules, so all of them count.
+        self.assertEqual(result["unassigned"]["documents"], {
+            "code/docs": ["rules.md"], "code/src": ["README.md"], "documents": ["guide.txt", "rules.md"]})
         self.assertNotIn("README.md", result["unassigned"]["files"]["src"])
 
 

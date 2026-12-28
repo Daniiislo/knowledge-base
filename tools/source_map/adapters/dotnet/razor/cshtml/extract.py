@@ -140,7 +140,7 @@ def _skip_expression(source: bytes, word: bytes, cursor: int, *, depth: int) -> 
     return cursor
 
 
-def _control_end(source: bytes, word: bytes, cursor: int, *, depth: int = 0) -> int | None:
+def _control_end(source: bytes, word: bytes, cursor: int, *, depth: int = 0, seen: list | None = None) -> int | None:
     if depth >= 64:
         return None
     while True:
@@ -159,7 +159,7 @@ def _control_end(source: bytes, word: bytes, cursor: int, *, depth: int = 0) -> 
                 return None
         if cursor is None or source[cursor:cursor + 1] != b"{":
             return None
-        end = _balanced_end(source, cursor, allow_markup=True, depth=depth + 1)
+        end = _balanced_end(source, cursor, allow_markup=True, depth=depth + 1, seen=seen)
         if end is None:
             return None
         tail = _code_space(source, end)
@@ -223,8 +223,11 @@ def _razor_tag_end(source: bytes, cursor: int) -> int:
     return -1
 
 
-def _fragment_end(source: bytes, opening: int, *, depth: int) -> int | None:
-    """Skip HTML inside an opaque code region without counting literal HTML braces."""
+def _fragment_end(source: bytes, opening: int, *, depth: int, seen: list | None = None) -> int | None:
+    """Skip HTML inside an opaque code region without counting literal HTML braces.
+
+    `seen` collects (name, position, name of the tag around it) for a caller that needs the skipped tags.
+    """
     if depth >= 64:
         return None
     stack: list[str] = []
@@ -248,10 +251,10 @@ def _fragment_end(source: bytes, opening: int, *, depth: int) -> int | None:
             elif following == b":":
                 cursor = _line_end(source, pos + 2)
             elif following in {b"(", b"{"}:
-                cursor = _balanced_end(source, pos + 1, allow_markup=following == b"{", depth=depth + 1)
+                cursor = _balanced_end(source, pos + 1, allow_markup=following == b"{", depth=depth + 1, seen=seen)
             elif (word := _WORD.match(source, pos + 1)) is not None:
                 if word[0] in _NEED_HEADER or word[0] in _BLOCK_WORDS:
-                    cursor = _control_end(source, word[0], word.end(), depth=depth + 1)
+                    cursor = _control_end(source, word[0], word.end(), depth=depth + 1, seen=seen)
                 else:
                     cursor = _skip_expression(source, word[0], word.end(), depth=depth + 1)
             else:
@@ -270,16 +273,19 @@ def _fragment_end(source: bytes, opening: int, *, depth: int) -> int | None:
         if end == -1:
             return None
         cursor = end + 1
-        name = tag[0].decode("ascii").lower()
+        spelled = tag[0].decode("ascii")
+        name = spelled.lower()
+        if seen is not None and not closing:
+            seen.append((spelled, pos, stack[-1] if stack else None))
         if closing:
-            if not stack or stack.pop() != name:
+            if not stack or stack.pop().lower() != name:
                 return None
         elif name != "template" and name in _RAW_TAGS:
             cursor = _raw_region_end(source, cursor, name)
             if cursor is None:
                 return None
         elif name == "template" or (name not in _VOID and not source[tag.end():end].rstrip().endswith(b"/")):
-            stack.append(name)
+            stack.append(spelled)
         if not stack:
             return cursor
     return None
@@ -322,7 +328,8 @@ def _literal_end(source: bytes, start: int) -> int | None:
     return None
 
 
-def _balanced_end(source: bytes, opening: int, *, allow_markup: bool = False, depth: int = 0) -> int | None:
+def _balanced_end(source: bytes, opening: int, *, allow_markup: bool = False, depth: int = 0,
+                  seen: list | None = None) -> int | None:
     """Balance a limited code region, fencing nested strings/comments and known markup."""
     if depth >= 64:
         return None
@@ -365,7 +372,7 @@ def _balanced_end(source: bytes, opening: int, *, allow_markup: bool = False, de
         if allow_markup and source.startswith((b"<!", b"<?"), cursor):
             return None
         if allow_markup and char == ord("<") and _TAG_NAME.match(source, cursor + 1):
-            end = _fragment_end(source, cursor, depth=depth + 1)
+            end = _fragment_end(source, cursor, depth=depth + 1, seen=seen)
             if end is None:
                 return None
             cursor = end
@@ -386,6 +393,8 @@ class _Reader:
         self.source = source
         self.markup = _MarkupReader(self.source)
         self.data = RazorFacts()
+        # Tags inside code blocks. A view leaves them out, because a condition decides whether they apply.
+        self.embedded: list | None = None
         self.diagnostics: list[Diagnostic] = []
 
     def mark_bad(self, offset: int) -> None:
@@ -439,7 +448,7 @@ class _Reader:
 
 
     def read_code(self, start: int, *, layout: bool = False) -> int | None:
-        end = _balanced_end(self.source, start, allow_markup=self.source[start] == ord("{"))
+        end = _balanced_end(self.source, start, allow_markup=self.source[start] == ord("{"), seen=self.embedded)
         if end is None:
             return None
         body = self.source[start + 1:end - 1]
@@ -483,7 +492,7 @@ class _Reader:
             elif word in {b"removeTagHelper", b"tagHelperPrefix"}:
                 self.data.partial_tag_override = True
             elif word == b"using" and value.startswith(b"("):
-                end = _control_end(self.source, word, cursor)
+                end = _control_end(self.source, word, cursor, seen=self.embedded)
                 if end is not None and _LAYOUT_WORD.search(self.source, cursor, end):
                     self.data.layout_is_dynamic = True
                 return end
@@ -491,7 +500,7 @@ class _Reader:
                 self.data.model_context_uncertain = True
             return end
         if word in _NEED_HEADER or word in _BLOCK_WORDS:
-            end = _control_end(self.source, word, cursor)
+            end = _control_end(self.source, word, cursor, seen=self.embedded)
             if end is not None and _LAYOUT_WORD.search(self.source, cursor, end):
                 self.data.layout_is_dynamic = True
             return end

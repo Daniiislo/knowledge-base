@@ -207,6 +207,46 @@ class DiscoveryTest(ReferenceCase):
         self.assertEqual(self.names(draft), {"App": ["Shared.dll"], "Lib": []})
         self.assertIn("App/App.csproj: referenced project outside the approved source scope", draft.warnings)
 
+    def test_project_with_many_packages_gets_all_of_them(self):
+        count = 180
+        for number in range(count):
+            following = f'<dependency id="P{number + 1}" version="1.0.0" />' if number % 9 < 6 and number + 1 < count else ""
+            self.cached(f"P{number}", "1.0.0", following)
+        self.add("App", *(package(f"P{number}") for number in range(0, count, 9)),
+                 *(package(f"P{number}") for number in range(count) if number % 9 > 6))
+        draft = self.discover()
+        self.assertEqual((len(self.names(draft)["App"]), self.reasons(draft)), (count, set()))
+
+    def test_version_of_the_project_wins_over_the_range_of_a_dependency(self):
+        self.cached("Shared", "3.0.0")
+        self.cached("Uses", "1.0.0", '<dependency id="Shared" version="[2.0.0, 3.0.0)" />')
+        self.add("App", package("Uses"), package("Shared", 'Version="3.0.0"'))
+        draft = self.discover()
+        self.assertEqual((self.names(draft)["App"], self.reasons(draft)), (["Shared.dll", "Uses.dll"], set()))
+        self.assertEqual(draft.warnings, ("App/App.csproj: shared 3.0.0 is used as the project states, although "
+                                          "another package asks for [2.0.0, 3.0.0)",))
+
+    def test_global_usings_of_a_package_apply_to_the_project_that_names_it(self):
+        self.cached("Kit", "1.0.0")
+        build = self.nuget / "kit/1.0.0/build"
+        build.mkdir()
+        (build / "Kit.props").write_text(
+            """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Condition="'$(Language)' == 'C#' AND ('$(ImplicitUsings)' == 'true' or '$(ImplicitUsings)' == 'enable')">
+    <Using Include="Kit.Hosting" /><Using Include="Kit.Console" Static="true" /><Using Include="Kit.Unknown" Condition="$(Other)" />
+  </ItemGroup>
+  <Target Name="Never"><ItemGroup><Using Include="Kit.Target" /></ItemGroup></Target>
+</Project>""", encoding="utf-8")
+        implicit = "<PropertyGroup><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>"
+        self.add("App", package("Kit"))
+        self.put("Named/Named.csproj", project(package("Kit")).replace("</Project>", implicit + "</Project>"))
+        self.put("Named/Code.cs", "class Code { }")
+        usings = {row["name"]: [name for name in row["global_usings"] if name.startswith("Kit")]
+                  for row in self.discover().projects}
+        self.assertEqual(usings, {"App": [], "Named": ["Kit.Hosting"]})
+        (build / "Kit.props").write_text("<!DOCTYPE x><Project />", encoding="utf-8")
+        self.assertIn("Named/Named.csproj: global usings of package kit were not read", self.discover().warnings)
+
     def test_conflicting_or_inexact_versions_stay_unresolved(self):
         self.cached("Shared", "1.0.0")
         self.cached("Shared", "2.0.0")

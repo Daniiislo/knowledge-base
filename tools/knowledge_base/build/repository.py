@@ -20,7 +20,8 @@ from tools.knowledge_base.intake.plan import check_plan, source_kind
 from tools.knowledge_base.layout import CODE_MAP, KB_FOLDER, REVIEW_PAGE
 from tools.knowledge_base.maintain.freshness import confirm_status
 from tools.knowledge_base.publish.snapshots import (
-    activate_snapshot, build_snapshot, check_review, create_snapshot, index_digest, linked_snapshots, verify_snapshot,
+    activate_snapshot, build_snapshot, check_review, create_snapshot, index_digest, linked_snapshots, make_staging_dir,
+    verify_snapshot,
 )
 from tools.knowledge_base.read.review_page import render_review_page
 from tools.source_map.pipeline.inventory import list_tracked_paths
@@ -121,8 +122,15 @@ def start_build(plan: dict, work: Path, classification: str, context: dict | Non
         if graph is not None and any(source["kind"] != "document" for source in catalog["sources"]):
             catalog = record_map(catalog, graph)
         # Rename a finished folder into place, so an interrupted start never looks complete.
-        working = Path(tempfile.mkdtemp(prefix=".start-", dir=work))
+        working = make_staging_dir(work, ".start-")
         try:
+            if not catalog["sources"]:
+                # There is nothing to write about. The other capabilities go on, and the run report shows this one.
+                write_record(working / "skipped.json", {"schema": SCHEMA, "skipped": skipped})
+                write_record(working / "failed.json", {"reason": "None of its files has text that can be read"})
+                working.rename(folder)
+                results.append({"id": entry["id"], "status": "failed", "sources": 0, "skipped": len(skipped)})
+                continue
             (working / "extracts").mkdir()
             for source in catalog["sources"]:
                 if source["kind"] == "document":
@@ -296,9 +304,11 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
         except (OSError, ValueError):
             current = None
         progress = _progress(folder, current, settling)
-        if published and progress["next"] == "failed":
-            # Readers keep the reviewed page that they already have.
-            progress = {"next": "done", "settling_failed": progress["detail"]}
+        if published and progress["next"] in ("failed", "restart"):
+            # Readers keep the reviewed page that they already have. Its folder holds the records of that page, so the
+            # run never asks to start it again.
+            progress = {"next": "done", "settling_failed": progress["detail"] if progress["next"] == "failed" else
+                        "Its sources changed during the pass; update the page with the curate skill"}
         capabilities.append({"id": entry["id"], **published, **progress})
     remaining = [entry for entry in capabilities if entry["next"] not in ("done", "failed")]
     return {"schema": SCHEMA, "status": "unfinished" if remaining else "finished", "plan": checked["status"],

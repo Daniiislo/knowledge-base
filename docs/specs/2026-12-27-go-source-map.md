@@ -54,7 +54,7 @@ This shows that omitting third-party packages costs almost nothing on these two 
 - Emit functions, methods, structs, interfaces, other named types, type aliases, struct fields, interface methods, package-level variables and constants, each with its owner.
 - Emit a `calls` edge only when the type checker identifies a function or method declared in the approved files. A call through an interface points to the interface method.
 - Omit type conversions and built-in functions, because they are not calls to source code.
-- Keep every other call as unresolved with one reason: `external_target`, `dynamic_call`, `missing_type_information` or `outside_scope`.
+- Keep every other call as unresolved with one reason: `standard_library_target`, `external_target` for a package that was not loaded, `dynamic_call`, `missing_type_information` or `outside_scope`.
 - Attribute a call inside a function literal to the enclosing declaration. A call in a package-level initializer belongs to the variable, or to the file when there is no variable.
 - Emit `imports` as namespaces, as C# does.
 

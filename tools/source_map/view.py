@@ -10,6 +10,7 @@ import tempfile
 
 from tools.source_map.pipeline.inventory import list_tracked_paths
 from tools.source_map.pipeline.revision import checked_out, matches_blob
+from tools.source_map.resolution import OUTSIDE, summarize
 
 
 # Other declarations, such as a property or a callable variable, are drawn only when a call uses them.
@@ -43,7 +44,9 @@ LABELS = {
         "implementation": "Implemented by", "implements": "Implements", "through": "Called through {name}",
         "interface": "interface", "line": "line {line}", "see_line": "Show line {line}",
         "unresolved": "{count} more calls have no target in the map",
+        "resolution": "The code has {total} calls: {source} reach this source, {outside} leave it, {open} are not settled.",
         "call_at": "Calls {name} at line {lines}",
+        "pass_at": "Passes {name} to other code at line {lines}",
         "back": "Back", "start_here": "Start the network here", "open_target": "Open {name}",
         "open_more": "Open {count} more functions of {name}",
         "changed": "This file changed after the map was built, or it cannot be read. Build the map again to see its code.",
@@ -71,7 +74,9 @@ LABELS = {
         "implementation": "Code hiện thực", "implements": "Hiện thực", "through": "Gọi qua {name}",
         "interface": "interface", "line": "dòng {line}", "see_line": "Xem dòng {line}",
         "unresolved": "Còn {count} lời gọi không có đích trong map",
+        "resolution": "Trong mã có {total} lời gọi: {source} tới mã trong repo, {outside} ra ngoài, {open} chưa xác định.",
         "call_at": "Gọi {name} ở dòng {lines}",
+        "pass_at": "Đưa {name} cho code khác gọi, ở dòng {lines}",
         "back": "Quay lại", "start_here": "Xem mạng từ hàm này", "open_target": "Mở {name}",
         "open_more": "Mở thêm {count} hàm của {name}",
         "changed": "File này đã đổi sau khi tạo map, hoặc không đọc được. Hãy tạo lại map để xem code.",
@@ -164,8 +169,10 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
 
     # Mark a called name only where the source really holds it. The page counts UTF-16 units, the map counts bytes.
     called = {(site["path"], site["line"], site["byte_column"]): site["name"] for site in sites}
-    rows = []
+    rows, passed = [], []
     for edge in calls:
+        if edge.get("kind") == "method_reference":
+            passed.append(len(rows))
         start, column, length = edge.get("byte_column", 0) - 1, 0, 0
         name = called.get((edge["path"], edge["line"], start + 1), "")
         text = lines[edge["path"]][edge["line"] - 1] if edge["line"] <= len(lines[edge["path"]]) else b""
@@ -174,7 +181,7 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
             length = len(name.encode("utf-16-le")) // 2
         rows.append([number_of[shown[edge["source"]]], number_of[shown[edge["target"]]], edge["line"], column, length])
     implements = [[number_of[edge["source"]], number_of[edge["target"]]] for edge in graph["edges"]
-                  if edge["relation"] == "implements" and edge["source"] in named and edge["target"] in named]
+                  if edge["relation"] in ("implements", "overrides") and edge["source"] in named and edge["target"] in named]
 
     # A page that Git shares may quote only files that Git already shares.
     if shared and not set(paths) <= set(list_tracked_paths(root)):
@@ -187,9 +194,16 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
             raise ValueError("The page quotes source text that is not committed; write the page outside the repository")
     files = [{"path": path, "text": None if contents[path] is None else contents[path].decode("utf-8", "replace")}
              for path in paths]
+    summary = summarize(graph, set(nodes))
+    counted, resolution = summary["calls"], None
+    if counted["available"]:
+        outside = sum(counted["unresolved"].get(name, 0) for name in OUTSIDE)
+        resolution = {"total": counted["total"], "outside": outside,
+                      "source": counted["resolved_source"] + counted["resolved_declaration_only"],
+                      "open": sum(counted["unresolved"].values()) - outside}
     # An escaped "<" keeps source text from ending the data block. The page then shows it only as text.
     data = json.dumps({"labels": LABELS[language], "files": files, "functions": functions, "calls": rows,
-                       "implements": implements,
+                       "implements": implements, "passed": passed, "resolution": resolution,
                        "review_page": _REVIEW_PAGE if shared and (target.parent / _REVIEW_PAGE).is_file() else None}, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     page = page.replace("{{language}}", language).replace("{{data}}", data)
@@ -206,4 +220,5 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
         with output.open("x", encoding="utf-8", newline="\n") as created:
             created.write(page)
     return {"status": "created", "functions": len(functions), "calls": len(rows), "unresolved_calls": len(unresolved),
-            "files": len(files), "changed_files": sum(entry["text"] is None for entry in files)}
+            "files": len(files), "changed_files": sum(entry["text"] is None for entry in files),
+            "resolution_summary": summary}

@@ -14,7 +14,7 @@ Use this guide after the user approved the [capability list](repository-plan.md)
    kb start-build --plan "<approved plan>" --work "<work folder>" --classification private
    ```
 
-   Each capability gets `<work folder>/<id>/` with `catalog.json`, `packet.json`, and one extract per document in `extracts/`. `skipped.json` names files that could not be registered; tell the user when one of them matters. This replaces `start-catalog`, `register-source`, `ingest-document`, and `prepare` for these capabilities.
+   Each capability gets `<work folder>/<id>/` with `catalog.json`, `packet.json`, and one extract per document in `extracts/`. `skipped.json` names files that could not be registered; tell the user when one of them matters. A capability without any usable file is `failed` at once, and the others start. This replaces `start-catalog`, `register-source`, `ingest-document`, and `prepare` for these capabilities.
 
 ## The run
 
@@ -66,7 +66,7 @@ There is no third round. Author and reviewer may still disagree about a claim, a
    - `gaps.json`: only gaps that another page answers, or for which it names the file that does: `[{"capability_id": "<id>", "gap_id": "<id>", "look_at": "<page and claim, or file>"}]`. Leave out a gap about deployment, a library, or an owner's intention, and a gap whose author already searched the plan without a result.
 2. Settle these entries, once. Run `kb start-settling --plan "<approved plan>" --work "<work folder>" --kb-root "<kb root>" --conflicts "<work folder>/conflicts.json" --gaps "<work folder>/gaps.json"`. It opens `<work folder>/<id>/settling/` only for pages that an entry concerns. The others say `nothing_to_settle` and cost nothing more. A `refused` page says why; correct the list and run it again.
 
-   Then tell the user how many pages were opened and with how many entries, unless the approval of the run covered this step. The earlier form of this step opened every page, checked all of its claims again, and cost as much as the whole build. In one trial, this shorter form cost about 2 USD for each opened page. When it is approved, repeat the run above. `build-status` says `settle`, `review`, `correct`, and `publish` for these folders; readers keep the old page until the new one is reviewed. There is one pass and one correction. A page that fails keeps its last reviewed version, and `settling_failed` says why.
+   Then tell the user how many pages were opened and with how many entries, unless the approval of the run covered this step. The earlier form of this step opened every page, checked all of its claims again, and cost as much as the whole build. In one trial, this shorter form cost about 2 USD for each opened page. When it is approved, repeat the run above. `build-status` says `settle`, `review`, `correct`, and `publish` for these folders; readers keep the old page until the new one is reviewed. There is one pass and one correction. A page that fails, or whose sources change during the pass, keeps its last reviewed version, and `settling_failed` says why. Never rename or delete a capability folder that holds `published/`.
 
    Give the step `settle` to a fresh agent with `open.json`. It holds the listed gaps and conflicts of this page, the questions they belong to, and the claims they are about. These tasks are the whole step:
    - For each gap, open the place in `look_at`, then only the files that are needed to confirm the answer. Replace the gap with a claim that cites a file. Another page only shows where to look; it is not evidence.

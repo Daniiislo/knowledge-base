@@ -9,7 +9,7 @@ from unicodedata import normalize
 from unittest import mock
 import _winapi
 
-from kb_test_support import KnowledgeWorkspace, draft_for, map_for, review_for
+from kb_test_support import KnowledgeWorkspace, draft_for, inherits_windows_permissions, map_for, review_for
 from tools.knowledge_base.contracts import canonical_digest, snapshot_identity, unknown_provenance
 from tools.knowledge_base.intake.maps import record_map
 from tools.knowledge_base.publish import snapshots
@@ -448,29 +448,7 @@ class ActivationTest(SnapshotCase):
         self.assertFalse((self.kb / "index.md").exists())
 
     def test_snapshot_directory_preserves_windows_inherited_dacl(self):
-        # Python 3.13+ tempfile.mkdtemp sets SE_DACL_PROTECTED on Windows, stripping restricted-token sandbox SIDs.
-        import ctypes
-        import ctypes.wintypes as wt
-
-        result = self.create()
-        folder = str(self.folder(result))
-        advapi32 = ctypes.windll.advapi32
-        kernel32 = ctypes.windll.kernel32
-        sd = ctypes.c_void_p()
-        rc = advapi32.GetNamedSecurityInfoW(
-            folder, 1, 0x00000004, None, None, None, None, ctypes.byref(sd),
-        )
-        self.assertEqual(rc, 0)
-        try:
-            control = wt.WORD()
-            revision = wt.DWORD()
-            self.assertNotEqual(
-                advapi32.GetSecurityDescriptorControl(sd, ctypes.byref(control), ctypes.byref(revision)), 0,
-            )
-            # SE_DACL_PROTECTED (0x1000) must be clear so parent sandbox ACLs remain inherited.
-            self.assertEqual(control.value & 0x1000, 0)
-        finally:
-            kernel32.LocalFree(sd)
+        self.assertTrue(inherits_windows_permissions(self.folder(self.create())))
 
 
 class SnapshotCliTest(SnapshotCase):

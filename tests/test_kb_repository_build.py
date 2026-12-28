@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from kb_test_support import KnowledgeWorkspace, claim, investigation_for, review_for
+from kb_test_support import KnowledgeWorkspace, claim, inherits_windows_permissions, investigation_for, review_for
 from tools.knowledge_base.build.repository import add_sources, build_status, publish_ready, start_build
 from tools.knowledge_base.build.settling import shared_claims
 from tools.knowledge_base.contracts import canonical_digest, read_json
@@ -106,6 +106,26 @@ class StartTest(BuildCase):
         self.plan["capabilities"][0]["documents"] = []
         with self.assertRaisesRegex(ValueError, "not ready"):
             self.start()
+
+    def test_capability_without_a_usable_file_does_not_stop_the_others(self):
+        (self.code / "src/Rates.sql").write_bytes("select 1".encode("utf-16"))
+        subprocess.run(["git", "-C", str(self.code), "add", "--", "src"], check=True, capture_output=True)
+        self.plan["capabilities"].insert(0, {"id": "rates", "summary": "Rates.", "vocabulary": ["rate"],
+                                             "files": ["src/Rates.sql"], "documents": []})
+        started = {entry["id"]: entry for entry in self.start()}
+        self.assertEqual({name: entry["status"] for name, entry in started.items()},
+                         {"rates": "failed", ARCHIVE: "started", SHARE: "started"})
+        self.assertEqual([entry["path"] for entry in read_json(self.work / "rates/skipped.json")["skipped"]], ["src/Rates.sql"])
+        status = {entry["id"]: entry for entry in build_status(self.plan, self.work, self.kb)["capabilities"]}
+        self.assertEqual((status["rates"]["next"], status[ARCHIVE]["next"]), ("failed", "draft"))
+        # The reason can reach the user's report, so it does not name a path.
+        self.assertNotIn("Rates.sql", status["rates"]["detail"])
+        self.assertEqual({entry["status"] for entry in self.start()}, {"kept"})
+
+    @unittest.skipUnless(sys.platform == "win32", "Access rules are inherited on Windows only")
+    def test_folder_inherits_the_permissions_of_the_work_folder(self):
+        self.start()
+        self.assertTrue(inherits_windows_permissions(self.work / ARCHIVE))
 
     def test_work_folder_inside_the_repository_is_refused(self):
         with self.assertRaisesRegex(ValueError, "outside"):

@@ -202,7 +202,7 @@ function render() {
   document.getElementById("page").replaceChildren(
     el("header", { class: "top" },
       el("nav", { class: "pages" }, el("strong", {}, say("page_name")),
-        DATA.code_map && el("a", { href: DATA.code_map }, say("code_map"))),
+        DATA.code_map ? el("a", { href: DATA.code_map }, say("code_map")) : ""),
       el("nav", { class: "capabilities" }, DATA.capabilities.map((entry, number) =>
         el("a", { href: "#/" + [number, view].join("/"), "aria-current": entry === here ? "true" : undefined }, entry.id))),
       el("nav", {}, [["overview", say("view_overview")], ["rules", say("view_rules")], ["links", say("view_links")], ["sources", say("view_sources")]]

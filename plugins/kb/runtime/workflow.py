@@ -312,7 +312,8 @@ def _execute(mode, args, inputs, program):
         tracked_cs = list_tracked_csharp_paths(inputs.repo, exclude=inputs.exclude)
         return discover_project_context(inputs.repo, cs_paths, metadata,
                                         program / "dotnet/packs", Path.home() / ".nuget/packages", bundled,
-                                        references(), support_sources=approved_support, tracked_sources=tracked_cs)
+                                        references(), support_sources=approved_support, tracked_sources=tracked_cs,
+                                        protos=[path for path in source_paths if path.lower().endswith(".proto")])
 
     draft = infer_context(paths, selection, support_cs)
     if draft is not None:

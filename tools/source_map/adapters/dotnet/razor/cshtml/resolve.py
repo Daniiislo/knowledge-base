@@ -101,7 +101,19 @@ class _Resolver:
         if "." in value:
             candidates = self.types_by_name[root, value]
         else:
-            candidates = [type_node for namespace in sorted(facts.imports)
+            imports, folder = set(facts.imports), paths.dirname(source)
+            # Every _ViewImports.cshtml from this folder up to the project adds its namespaces.
+            while _under(root, folder + "/"):
+                shared = self.markup.get(paths.join(folder, "_ViewImports.cshtml"))
+                if shared is not None and shared.malformed:
+                    return None, "model_context_not_verified"
+                # An alias or another namespace rule there can change what a short name means, so it adds nothing.
+                if shared is not None and not shared.model_context_uncertain:
+                    imports |= shared.imports
+                if not folder or folder == root:
+                    break
+                folder = paths.dirname(folder)
+            candidates = [type_node for namespace in sorted(imports)
                           for type_node in self.types_by_name[root, namespace + "." + value]]
             if facts.page_directives == 1:
                 # Conventional PageModel corroboration is path- and declaration-exact.

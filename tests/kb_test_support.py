@@ -205,6 +205,24 @@ def investigation_for(draft, catalog, **changes):
     return base
 
 
+def inherits_windows_permissions(folder: Path) -> bool:
+    """Tell whether a folder still takes its access rules from its parent. It works on Windows only."""
+    # Python 3.13+ tempfile.mkdtemp sets SE_DACL_PROTECTED on Windows, stripping restricted-token sandbox SIDs.
+    import ctypes
+    import ctypes.wintypes as wt
+
+    advapi32, descriptor = ctypes.windll.advapi32, ctypes.c_void_p()
+    if advapi32.GetNamedSecurityInfoW(str(folder), 1, 0x00000004, None, None, None, None, ctypes.byref(descriptor)):
+        raise OSError("The access rules of the folder cannot be read")
+    try:
+        control, revision = wt.WORD(), wt.DWORD()
+        if not advapi32.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise OSError("The access rules of the folder cannot be read")
+        return not control.value & 0x1000
+    finally:
+        ctypes.windll.kernel32.LocalFree(descriptor)
+
+
 class KnowledgeWorkspace(unittest.TestCase):
     """Each test owns a code repository, a separate document root, and a private folder."""
 

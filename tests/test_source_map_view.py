@@ -133,13 +133,15 @@ class SourceMapViewTest(unittest.TestCase):
             [(0, 1, "method"), (2, 3, "defines"), (2, 4, "defines"), (2, 5, "method"), (2, 6, "method"), (2, 7, "defines")],
             [(6, "Save", 7, column["Save("], 5), (6, "Log", 7, column["Log("], None),
              (6, "Total", 7, column["Total"], 3), (6, "Order", 7, column["Order("], 4)])
-        # The C# adapter does not record this relation yet, but the page must show it for any language that does.
+        # An override also stands behind the method that a caller names, and a passed method is not a call.
         content = json.loads(graph.read_text(encoding="utf-8"))
         saves = [node["id"] for node in content["nodes"] if node["name"] == "Save"]
         kinds = {node["name"]: node["id"] for node in content["nodes"] if node["kind"] in ("class", "interface")}
         content["edges"] += [
             {"source": saves[1], "target": saves[0], "relation": "implements", "path": "Order.cs", "line": 6},
-            {"source": kinds["Order"], "target": kinds["IStore"], "relation": "implements", "path": "Order.cs", "line": 3}]
+            {"source": kinds["Order"], "target": kinds["IStore"], "relation": "implements", "path": "Order.cs", "line": 3},
+            {"source": saves[1], "target": saves[0], "relation": "overrides", "path": "Order.cs", "line": 6}]
+        next(edge for edge in content["edges"] if edge["relation"] == "calls" and edge["target"] == saves[1])["kind"] = "method_reference"
         graph.write_text(json.dumps(content), encoding="utf-8")
 
         data = self.view(graph)
@@ -152,7 +154,8 @@ class SourceMapViewTest(unittest.TestCase):
             ("Order.Pay", "new Order", 7, "Order")])
         names = [row["name"] for row in data["functions"]]
         self.assertEqual([(names[source], names[target]) for source, target in data["implements"]],
-                         [("Order.Save", "IStore.Save")])
+                         [("Order.Save", "IStore.Save"), ("Order.Save", "IStore.Save")])
+        self.assertEqual([names[data["calls"][row][1]] for row in data["passed"]], ["Order.Save"])
         self.assertEqual({row["name"]: row["unresolved"] for row in data["functions"]}["Order.Pay"], 1)
 
     def test_method_without_an_owner_edge_uses_its_qualified_name(self):

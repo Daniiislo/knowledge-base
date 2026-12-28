@@ -4,7 +4,6 @@ from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 import shutil
-import tempfile
 
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.build.repository import (
@@ -13,7 +12,7 @@ from tools.knowledge_base.build.repository import (
 from tools.knowledge_base.contracts import SCHEMA, parse_locator, read_json, validate
 from tools.knowledge_base.intake.catalog import load_catalog
 from tools.knowledge_base.intake.ingest import ingest_document
-from tools.knowledge_base.publish.snapshots import check_review
+from tools.knowledge_base.publish.snapshots import check_review, make_staging_dir
 
 
 def _reviewed(plan: dict, work: Path, kb_root: Path) -> Iterator[tuple[str, dict, dict]]:
@@ -147,7 +146,7 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
         questions = [entry for entry in draft["question_coverage"] if look_at.keys() & set(entry["gap_ids"])]
         concerned.update(claim for entry in questions for claim in entry["claim_ids"])
         listed = [{**gap, "look_at": look_at[gap["id"]]} for gap in draft["gaps"] if gap["id"] in look_at]
-        working = Path(tempfile.mkdtemp(prefix=".settling-", dir=work / name))
+        working = make_staging_dir(work / name, ".settling-")
         try:
             (working / "extracts").mkdir()
             for source in catalog["sources"]:

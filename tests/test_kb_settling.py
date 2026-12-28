@@ -2,9 +2,10 @@
 
 import json
 import subprocess
+import sys
 import unittest
 
-from kb_test_support import claim, investigation_for, map_for, review_for
+from kb_test_support import claim, inherits_windows_permissions, investigation_for, map_for, review_for
 from test_kb_repository_build import ARCHIVE, SHARE, BuildCase
 from tools.knowledge_base.build.repository import (
     add_sources, build_status, publish_ready, refresh_review_page, start_build,
@@ -184,6 +185,29 @@ class SettlingTest(SettlingCase):
         self.assertEqual(steps, ["correct", "correct", "done"])
         self.assertTrue(self.entry()["settling_failed"])
         self.assertEqual(self.pages(), before)
+
+    @unittest.skipUnless(sys.platform == "win32", "Access rules are inherited on Windows only")
+    def test_opened_folder_inherits_the_permissions_of_the_work_folder(self):
+        self.published()
+        self.settle()
+        self.assertTrue(inherits_windows_permissions(self.work / SHARE / "settling"))
+
+    def test_source_that_changes_during_the_pass_ends_it_and_keeps_the_records(self):
+        self.published()
+        before = self.pages()
+        self.settle()
+        policy = self.code / "src/Policy.cs"
+        original = policy.read_text(encoding="utf-8")
+        policy.write_text(original + "// changed\n", encoding="utf-8")
+        # Renaming the folder, as for a build that must restart, would take the records of the published page away.
+        entry = self.entry()
+        self.assertEqual((entry["next"], entry["snapshot_id"]), ("done", before[SHARE]))
+        self.assertIn("curate", entry["settling_failed"])
+        self.assertEqual(self.entry(ARCHIVE)["next"], "done")
+        self.assertEqual(self.pages(), before)
+        self.assertTrue((self.work / SHARE / "published" / before[SHARE] / "catalog.json").is_file())
+        policy.write_text(original, encoding="utf-8")
+        self.assertEqual(self.entry()["next"], "settle")
 
     def test_changed_source_must_be_updated_first(self):
         self.published()

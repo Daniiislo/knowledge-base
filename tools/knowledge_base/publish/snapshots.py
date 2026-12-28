@@ -423,7 +423,7 @@ def build_snapshot(draft: dict, catalog: dict, review: dict) -> tuple[dict, dict
     return manifest, encoded
 
 
-def _make_staging_dir(folder: Path, prefix: str) -> Path:
+def make_staging_dir(folder: Path, prefix: str) -> Path:
     """Create an exclusive sibling staging folder that preserves inherited Windows sandbox ACLs."""
     if os.name != "nt":
         return Path(tempfile.mkdtemp(prefix=prefix, dir=folder))
@@ -435,7 +435,7 @@ def _make_staging_dir(folder: Path, prefix: str) -> Path:
             return candidate
         except FileExistsError:
             continue
-    raise OSError("Could not create an exclusive snapshot staging directory")
+    raise OSError("Could not create an exclusive staging directory")
 
 
 def create_snapshot(draft: dict, catalog: dict, review: dict, destination: Path) -> dict:
@@ -447,7 +447,7 @@ def create_snapshot(draft: dict, catalog: dict, review: dict, destination: Path)
         raise ValueError("This snapshot already exists and will not be overwritten")
     folder.mkdir(parents=True, exist_ok=True)
     # Build beside the final path, then rename, so readers never see a partial snapshot.
-    working = _make_staging_dir(folder, ".snapshot-")
+    working = make_staging_dir(folder, ".snapshot-")
     try:
         for name, body in encoded.items():
             path = working / name

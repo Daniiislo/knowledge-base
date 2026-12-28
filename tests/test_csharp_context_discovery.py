@@ -29,10 +29,10 @@ class ContextDiscoveryTest(unittest.TestCase):
         if tracked:
             self.tracked.append(path)
 
-    def discover(self, *sources):
+    def discover(self, *sources, protos=()):
         for source in sources:
             self.put(source, "class Placeholder {}")
-        return discover_project_context(self.repo, sources, self.tracked, self.packs, self.cache)
+        return discover_project_context(self.repo, sources, self.tracked, self.packs, self.cache, protos=protos)
 
     def test_reviewed_root_import_context_and_shared_source(self):
         self.put("Directory.Build.targets", '<Project><Import Project="$(MSBuildThisFileDirectory)eng/Common.targets" /><ItemGroup><Using Include="System.Reflection" /></ItemGroup></Project>')
@@ -124,6 +124,46 @@ class ContextDiscoveryTest(unittest.TestCase):
                 self.assertIn("Synthetic.Platform", plan.projects[0]["global_usings"])
                 self.assertIn(chosen.split("-")[0].upper().replace(".", "_"), plan.projects[0]["defines"])
                 self.assertTrue(any("without the platform references" in warning for warning in plan.warnings))
+
+    def test_platform_framework_is_compatible_with_its_plain_versions(self):
+        for framework, expected in (("net8.0-windows", ["AT_LEAST_8"]), ("net9.0-android", ["AT_LEAST_8", "AT_LEAST_9"]),
+                                    ("net8.0", ["AT_LEAST_8"])):
+            with self.subTest(framework):
+                self.tracked.clear()
+                flags = "".join(
+                    f"""<PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', '{tested}'))">"""
+                    f"<DefineConstants>$(DefineConstants);{name}</DefineConstants></PropertyGroup>"
+                    for tested, name in (("net8.0", "AT_LEAST_8"), ("net9.0", "AT_LEAST_9"), ("net8.0-windows", "WINDOWS_ONLY")))
+                self.put("a/A.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                         f"<TargetFramework>{framework}</TargetFramework></PropertyGroup>{flags}</Project>")
+                plan = self.discover("a/Call.cs")
+                self.assertEqual([flag for flag in plan.projects[0]["defines"] if flag.startswith(("AT_", "WIN"))], expected)
+
+    def test_types_of_an_approved_proto_file_are_named_without_running_its_tool(self):
+        self.put("proto/basket.proto", """syntax = "proto3";
+/* message Ignored { } */
+option csharp_namespace = "Shop.Grpc"; // message Ignored { }
+service Basket { rpc Get(Item) returns (Item) {} }
+message Item { string note = 1; message Part { int32 id = 1; } oneof kind { string a = 2; } }
+enum State { NONE = 0; }
+""")
+        self.put("proto/plain.proto", 'syntax = "proto3";\npackage shop.order_list;\nmessage Order { string text = 1; }\n')
+        self.put("proto/hidden.proto", "message Hidden { }")
+        item = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>{}</ItemGroup></Project>'
+        rows = {"server": r'<Protobuf Include="..\proto\basket.proto" GrpcServices="Server" />',
+                "client": '<Protobuf Include="../proto/basket.proto" GrpcServices="Client" /><Protobuf Include="../proto/plain.proto" />',
+                "checked": '<Protobuf Include="../proto/basket.proto" CompileOutputs="false" />',
+                "outside": '<Protobuf Include="../proto/hidden.proto" /><Protobuf Include="../proto/*.proto" />'}
+        for name, body in rows.items():
+            self.put(f"{name}/{name}.csproj", item.format(body))
+        plan = self.discover(*(f"{name}/Call.cs" for name in rows), protos=("proto/basket.proto", "proto/plain.proto"))
+        shared = ["Shop.Grpc.Basket", "Shop.Grpc.Item", "Shop.Grpc.Item.Types", "Shop.Grpc.Item.Types.Part", "Shop.Grpc.State"]
+        self.assertEqual({row["name"]: row.get("generated_types") for row in plan.projects}, {
+            "server": sorted([*shared, "Shop.Grpc.Basket.BasketBase"]),
+            "client": sorted([*shared, "Shop.Grpc.Basket.BasketClient", "Shop.OrderList.Order"]),
+            "checked": None, "outside": None})
+        self.assertEqual([entry for entry in plan.warnings if "proto" in entry], [
+            "outside/outside.csproj: generated types of a .proto file outside the approved scope are not known"])
 
     def test_mobile_and_test_projects_do_not_stop_the_other_projects(self):
         self.project("a", "net8.0")

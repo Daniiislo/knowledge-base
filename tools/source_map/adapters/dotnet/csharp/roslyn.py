@@ -10,7 +10,9 @@ import subprocess
 from threading import Thread
 from time import monotonic
 
-from tools.source_map.models import BatchFileFacts, CallSite, CallTarget, CsharpMarkupFacts, Diagnostic, FileFacts
+from tools.source_map.models import (
+    BatchFileFacts, CallSite, CallTarget, CsharpMarkupFacts, DeclarationRelation, Diagnostic, FileFacts,
+)
 
 
 Transport = Callable[[bytes], bytes]
@@ -26,9 +28,16 @@ _DECLARATION_KINDS = frozenset({
     "field", "operator", "destructor", "accessor", "lambda",
 })
 _RELATIONS = frozenset({"method", "defines", "declares_local"})
-_CALL_KINDS = frozenset({"invocation", "constructor"})
+# A method reference names a method without calling it, for example to register it as a route handler.
+_CALL_KINDS = frozenset({"invocation", "constructor", "method_reference"})
 _CALL_TARGET_KINDS = frozenset({"method", "local_function", "constructor", "operator", "accessor"})
+# A type stands in for a constructor that it declares itself or that nobody wrote.
+_CREATED_KINDS = frozenset({"class", "struct", "record"})
+# Allowed source and target kinds for a relation between two declarations.
+_RELATED = {"implements": frozenset({*((kind, "interface") for kind in _CREATED_KINDS), ("method", "method")}),
+            "overrides": frozenset({("method", "method")})}
 _REASONS = frozenset({
+    "external_metadata_target", "implicit_member", "dynamic_call", "missing_type_information",
     "unresolved", "ambiguous_compiler_target", "inapplicable_compiler_candidate",
     "no_compiler_target", "external_or_implicit_target", "multiple_source_declarations",
     "outside_supplied_trees", "outside_output_scope", "target_declaration_not_indexed",
@@ -266,7 +275,7 @@ def _facts(row: dict, lines: list[bytes]) -> FileFacts:
     return facts
 
 
-def _calls(row: dict, lines: list[bytes], facts: FileFacts,
+def _calls(own_path: str, row: dict, lines: list[bytes], facts: FileFacts,
            inventory: dict[str, FileFacts]) -> BatchFileFacts:
     targets: list[CallTarget | None] = []
     reasons: list[str | None] = []
@@ -297,11 +306,25 @@ def _calls(row: dict, lines: list[bytes], facts: FileFacts,
             raise _bad("call target")
         declarations = inventory[path].declarations
         index = _index(index, len(declarations), "call target index")
-        if declarations[index][0] not in _CALL_TARGET_KINDS:
+        if declarations[index][0] not in (_CALL_TARGET_KINDS | _CREATED_KINDS if kind == "constructor"
+                                          else _CALL_TARGET_KINDS):
             raise _bad("call target kind")
         targets.append(CallTarget(path, index))
         reasons.append(None)
-    return BatchFileFacts(facts, tuple(targets), tuple(reasons))
+    relations = []
+    # Older helpers do not report relations.
+    for record in _items(row, "relations") if "relations" in row else ():
+        source = _index(record.get("source"), len(facts.declarations), "relation source")
+        path, relation = record.get("target_path"), record.get("relation")
+        if not isinstance(path, str) or path not in inventory:
+            raise _bad("relation target")
+        index = _index(record.get("target_index"), len(inventory[path].declarations), "relation target")
+        kinds = facts.declarations[source][0], inventory[path].declarations[index][0]
+        if not isinstance(relation, str) or kinds not in _RELATED.get(relation, ()):
+            raise _bad("relation")
+        relations.append(DeclarationRelation(CallTarget(own_path, source), CallTarget(path, index), relation,
+                                             facts.declarations[source][2]))
+    return BatchFileFacts(facts, tuple(targets), tuple(reasons), relations=tuple(relations))
 
 
 def extract_roslyn(sources: Mapping[str, bytes], *, transport: Transport,
@@ -339,7 +362,7 @@ def _extract(sources: Mapping[str, bytes], references: tuple[str, ...],
     lines = {path: [line.encode("utf-8") for line in _NEWLINE.split(body)]
              for path, body in decoded.items()}
     inventory = {path: _facts(rows[path], lines[path]) for path in decoded}
-    return {path: _calls(rows[path], lines[path], facts, inventory)
+    return {path: _calls(path, rows[path], lines[path], facts, inventory)
             for path, facts in inventory.items()}
 
 

@@ -143,8 +143,15 @@ def render_review_page(rules: list[tuple[dict, dict, dict | None]], language: st
                         "parent": headings[-2][1] if len(headings) > 1 and headings[-2][0] > 1 else "",
                         "text": "\n".join(lines[block["start"] - 1:block["end"]])}
 
+        claims, coverage = draft["claims"], draft["question_coverage"]
+        if review is not None:
+            approved = set(review["approved_claim_ids"])
+            claims = [{**claim, "conflicts_with": [name for name in claim["conflicts_with"] if name in approved]}
+                      for claim in claims if claim["id"] in approved]
+            coverage = review["reviewed_coverage"]
         registered = {entry["id"] for entry in catalog["sources"]}
-        cited = {reference for claim in draft["claims"] for reference in claim["locator_refs"]}
+        # A claim that the reviewer rejected covers nothing, so its paragraphs count as unused again.
+        cited = {reference for claim in claims for reference in claim["locator_refs"]}
         citations = {}
         for reference in cited:
             name, form, first, last = parse_locator(reference)
@@ -168,14 +175,8 @@ def render_review_page(rules: list[tuple[dict, dict, dict | None]], language: st
         if evidence.keys() == registered:
             result = validate_draft(draft, catalog)
             findings, status = result["findings"], result["status"]
-            unused = result["uncited_evidence"]["documents"]
+            unused = [name for name in passages if not name.endswith("P0") and name not in cited]
         gaps = {gap["id"]: gap["text"] for gap in draft["gaps"]}
-        claims, coverage = draft["claims"], draft["question_coverage"]
-        if review is not None:
-            approved = set(review["approved_claim_ids"])
-            claims = [{**claim, "conflicts_with": [name for name in claim["conflicts_with"] if name in approved]}
-                      for claim in claims if claim["id"] in approved]
-            coverage = review["reviewed_coverage"]
         # A long document covers many topics. Only a section that some rule cites is likely to hide a missed rule.
         sections = {reference.rsplit("P", 1)[0] for reference in cited if reference in passages}
         capabilities.append({

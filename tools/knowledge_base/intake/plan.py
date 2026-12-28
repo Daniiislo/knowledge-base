@@ -15,7 +15,9 @@ from tools.source_map.pipeline.inventory import list_source_paths, list_tracked_
 _LARGE_FILES, _LARGE_BYTES = 100, 1_000_000
 _CONFIGURATION = frozenset({".json", ".yml", ".yaml", ".xml", ".config", ".ini", ".toml", ".env", ".props", ".targets",
                             ".csproj", ".properties", ".resx"})
-_TEST = re.compile(r"(?:^|[a-z0-9._-])(?:[Tt]ests?|[Ss]pecs?)$|^(?:[Tt]ests?|[Ss]pecs?)[._-]")
+# The word must stand apart, by a separator or a capital letter. GetLatest, Contest and Inspect are ordinary names.
+_TEST = re.compile(r"(?:^|[._-])(?:(?:[Uu]nit)?[Tt]ests?|[Ss]pecs?)$|[A-Za-z0-9](?:Tests?|Specs?)$"
+                   r"|^(?:[Tt]ests?|[Ss]pecs?)[._-]")
 # Files that can hold behavior. Styles, images, and markup without code are not worth a question to the owner.
 _PROGRAM = frozenset({".c", ".cc", ".cpp", ".cs", ".cshtml", ".dart", ".fs", ".go", ".h", ".java", ".js", ".jsx", ".kt",
                       ".mjs", ".php", ".ps1", ".py", ".razor", ".rb", ".rs", ".scala", ".sh", ".sql", ".svelte", ".swift",
@@ -67,13 +69,15 @@ def _matcher(patterns: list[str]):
 
 def _documents(root: Path, code_root: Path, exclude: list[str]) -> set[str]:
     """List approved documents. Inside the repository, only tracked files outside the exclusions count."""
-    if root.is_relative_to(code_root):
-        prefix = "" if root == code_root else root.relative_to(code_root).as_posix() + "/"
-        paths = (path.removeprefix(prefix) for path in list_tracked_paths(code_root, exclude=tuple(exclude))
-                 if path.startswith(prefix))
-    else:
-        paths = (Path(folder, name).relative_to(root).as_posix()
-                 for folder, folders, names in os.walk(root) for name in names if not is_link(Path(folder, name)))
+    paths = set()
+    if root.is_relative_to(code_root) or code_root.is_relative_to(root):
+        tracked = (code_root / path for path in list_tracked_paths(code_root, exclude=tuple(exclude)))
+        paths = {path.relative_to(root).as_posix() for path in tracked if path.is_relative_to(root)}
+    if not root.is_relative_to(code_root):
+        for folder, folders, names in os.walk(root):
+            # The document folder can lie around the repository, whose files were just listed by their own rules.
+            folders[:] = [name for name in folders if Path(folder, name) != code_root]
+            paths |= {Path(folder, name).relative_to(root).as_posix() for name in names if not is_link(Path(folder, name))}
     return {path for path in paths if Path(path).suffix.lower() in DOCUMENT_SUFFIXES}
 
 
@@ -106,8 +110,8 @@ def check_plan(plan: dict) -> dict:
         roots["documents"] = approved_root(plan["document_root"])
         scope["documents"] = _documents(roots["documents"], code_root, plan["exclude"])
         # A document in the repository is evidence once, as a document.
-        scope["files"] -= {(roots["documents"] / path).relative_to(code_root).as_posix()
-                           for path in scope["documents"] if roots["documents"].is_relative_to(code_root)}
+        scope["files"] -= {location.relative_to(code_root).as_posix() for path in scope["documents"]
+                           if (location := roots["documents"] / path).is_relative_to(code_root)}
         # The knowledge base must not become evidence for itself.
         scope["documents"] = {path for path in scope["documents"]
                               if not (roots["documents"] / path).is_relative_to(code_root / KB_FOLDER)}

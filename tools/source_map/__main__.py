@@ -8,6 +8,7 @@ from subprocess import CalledProcessError
 from tools.source_map.adapters.catalog import PROFILES, load_batch_profiles
 from tools.source_map.navigation import find_nodes, walk
 from tools.source_map.pipeline.build import build_graph
+from tools.source_map.resolution import summarize
 from tools.source_map.view import LABELS, create_view
 
 
@@ -50,6 +51,8 @@ def _query(graph: dict, symbol: str, direction: str, relation: str | None) -> di
             "unresolved_call_sites": sum(
                 site.get("resolution") == "unresolved" for site in graph.get("call_sites", [])
             ),
+            # The number above mixes library calls with links that are missing, so say what it consists of.
+            "resolution_summary": summarize(graph),
         },
     }
 

@@ -60,11 +60,31 @@ SOURCES = {
 
 
 class BlazorNavigationTest(unittest.TestCase):
+    def test_markup_inside_a_code_block_keeps_its_component_tags(self) -> None:
+        from tools.source_map.adapters.dotnet.razor.blazor.extract import read_file_facts
+
+        source = b"""@if (show && 1 < Count)
+{
+    <p>{ not code</p>
+    <First Item="@(a < b ? 1 : 2)" />
+}
+else if (other) { foreach (var x in Items) { <div><Second /></div> } }
+@{ var text = "<Never />"; }
+@foreach (var x in Items) { <Panel><Third /></Panel> @* <Never /> *@ }
+<Outer>@if (show) { <Fourth /> }</Outer>
+@using (Resource()) { <Fifth/> }
+"""
+        facts = read_file_facts(source)
+        self.assertFalse(facts.diagnostics)
+        self.assertEqual([(tag.name, *tag.location, tag.reason) for tag in facts.resolver_data.tags], [
+            ("First", 4, 5, None), ("Second", 6, 51, None), ("Panel", 8, 29, None),
+            ("Third", 8, 36, "possible_named_child_content"), ("Outer", 9, 1, None),
+            ("Fourth", 9, 21, "possible_named_child_content"), ("Fifth", 10, 23, None)])
+
     def test_embedded_code_does_not_create_component_tags(self) -> None:
         from tools.source_map.adapters.dotnet.razor.blazor.extract import read_file_facts
 
         for source in (
-            b'@using (Resource()) { <Fake/> }\n<Real />',
             b'<div title="@Make("q > <Fake />")"><Real /></div>',
             b'<div title="@(Make("q > <Fake />"))"><Real /></div>',
         ):
@@ -133,6 +153,52 @@ class BlazorNavigationTest(unittest.TestCase):
                 project.write_bytes(raw)
                 self.assertEqual(_read_namespace(root, project.name), (None, None))
 
+    def links(self, files: dict[str, str]) -> tuple[list, dict]:
+        """Map the files and return the component links with every reason that kept a tag from one."""
+        with TemporaryDirectory() as folder:
+            root, output = Path(folder).resolve() / "repo", Path(folder).resolve() / "map.json"
+            for name, value in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(value, encoding="utf-8")
+            for args in (("init", "-q"), ("-c", "core.autocrlf=false", "add", ".")):
+                subprocess.run(("git", "-C", str(root), *args), check=True, capture_output=True)
+            allowed = [part for name in sorted({name.split("/")[0] for name in files}) for part in ("--allow", name)]
+            subprocess.run((sys.executable, "-B", "-m", "tools.source_map", "build", "--repo", str(root), *allowed,
+                            "--output", str(output)), check=True, capture_output=True)
+            graph = json.loads(output.read_text(encoding="utf-8"))
+        paths = {node["id"]: node.get("path") for node in graph["nodes"]}
+        return (sorted((edge["path"], paths[edge["target"]]) for edge in graph["edges"] if edge["relation"] == "uses_component"),
+                {(node["path"], entry["name"]): entry["reason"] for node in graph["nodes"]
+                 for entry in node.get("component_references", ()) if entry["resolution"] == "unresolved"})
+
+    def test_shared_build_file_blocks_names_only_when_it_can_change_them(self) -> None:
+        site = {"web/Shop.Web.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><RootNamespace>Shop.Web</RootNamespace>'
+                                       '</PropertyGroup></Project>',
+                "web/_Imports.razor": "@using static System.Math\n@using Shop.Web.Parts\n",
+                "web/Home.razor": "<Menu />", "web/Parts/Menu.razor": "<nav></nav>"}
+        linked = [("web/Home.razor", "web/Parts/Menu.razor")]
+        harmless = "<Project><PropertyGroup><Nullable>enable</Nullable></PropertyGroup></Project>"
+        self.assertEqual(self.links({**site, "Directory.Build.props": harmless})[0], linked)
+        for risky in ("<Project><PropertyGroup><RootNamespace>Other</RootNamespace></PropertyGroup></Project>",
+                      '<Project><Import Project="more.props" /></Project>', "<Project>"):
+            with self.subTest(risky):
+                self.assertEqual(self.links({**site, "Directory.Build.props": risky}),
+                                 ([], {("web/Home.razor", "Menu"): "component_not_in_scope"}))
+
+    def test_component_of_a_referenced_project_is_reached(self) -> None:
+        def project(*links: str) -> str:
+            return ('<Project Sdk="Microsoft.NET.Sdk.Razor"><ItemGroup>'
+                    + "".join(f'<ProjectReference Include="{link}" />' for link in links) + "</ItemGroup></Project>")
+
+        files = {"App/App.csproj": project("../Kit/Kit.csproj"), "App/Page.razor": "@using Base\n@using Kit\n<Card /><Icon /><Far />",
+                 "Kit/Kit.csproj": project("..\\Base\\Base.csproj"), "Kit/Card.razor": "<Icon />",
+                 "Base/Base.csproj": project(), "Base/Icon.razor": "<i></i>",
+                 "Far/Far.csproj": project(), "Far/Far.razor": "@namespace Kit\n<b></b>"}
+        self.assertEqual(self.links(files), (
+            [("App/Page.razor", "Base/Icon.razor"), ("App/Page.razor", "Kit/Card.razor")],
+            # A project that is not referenced stays out of reach, and Kit does not import the namespace of Base.
+            {("App/Page.razor", "Far"): "component_not_in_scope", ("Kit/Card.razor", "Icon"): "component_not_in_scope"}))
+
     def test_blazor_exact_graph(self) -> None:
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -170,6 +236,7 @@ class BlazorNavigationTest(unittest.TestCase):
             ("app/App.razor", 8, 1, "app/Panel.razor"),
             ("app/App.razor", 8, 23, "app/Shared/Toast.razor"),
             ("app/App.razor", 9, 1, "app/Panel.razor"),
+            ("app/App.razor", 14, 20, "app/Shared/Toast.razor"),
             ("app/Nested/Another.razor", 1, 1, "app/Nested/Another.razor"),
             ("app/Area/Nested/Case.razor", 1, 1, "app/Area/Nested/Chip.razor"),
             ("default/Index.razor", 1, 1, "default/Nav.razor"),

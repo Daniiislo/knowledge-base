@@ -2,11 +2,14 @@
 
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from tools.source_map.adapters.dotnet.csharp import roslyn
+from tools.source_map.pipeline.batch import BatchAdapter
+from tools.source_map.pipeline.build import build_graph
 
 
 def _file(path, *, declarations=(), members=(), calls=(), diagnostics=()):
@@ -64,6 +67,38 @@ class RoslynAdapterTest(unittest.TestCase):
         self.assertEqual(alpha.targets[1], None)
         self.assertEqual(alpha.reasons, (None, "external_or_implicit_target"))
         self.assertEqual(alpha.facts.diagnostics, [("syntax_error", 2, 1)])
+
+    def test_relations_and_method_references_reach_the_graph(self):
+        sources = {"Port.cs": b"interface IPort { void Open(); }\n", "Door.cs": b"class Door { void Open() {} void Map() { Use(Open); } }\n"}
+        port = _file("Port.cs", declarations=[_named("interface", "IPort"), _named("method", "Open")],
+                     members=[{"owner": 0, "member": 1, "relation": "method"}])
+        relations = [{"relation": "implements", "source": 0, "target_path": "Port.cs", "target_index": 0},
+                     {"relation": "implements", "source": 1, "target_path": "Port.cs", "target_index": 1}]
+        door = _file("Door.cs", declarations=[_named("class", "Door"), _named("method", "Open"), _named("method", "Map")],
+                     calls=[_call("Open", kind="method_reference", target_path="Door.cs", target_index=1) | {"caller": 2}])
+
+        def scan(rows):
+            return roslyn.extract_roslyn(sources, transport=lambda request: _response(port, {**door, "relations": rows}))
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name, body in sources.items():
+                (root / name).write_bytes(body)
+            for command in (["init", "-q"], ["add", "."]):
+                subprocess.run(["git", "-C", str(root), *command], check=True, capture_output=True)
+            graph = build_graph(root, allow=tuple(sources), batch_adapters=(
+                BatchAdapter("csharp", frozenset({".cs"}), lambda approved: scan(relations)),))
+        nodes = {node["id"]: f"{node['path']}:{node['name']}" for node in graph["nodes"]}
+        self.assertEqual([(edge["relation"], nodes[edge["source"]], nodes[edge["target"]], edge.get("kind"))
+                          for edge in graph["edges"] if edge["relation"] in ("calls", "implements")], [
+            ("calls", "Door.cs:Map", "Door.cs:Open", "method_reference"),
+            ("implements", "Door.cs:Door", "Port.cs:IPort", None), ("implements", "Door.cs:Open", "Port.cs:Open", None)])
+        for wrong in ({"relation": "replaces"}, {"relation": ["implements"]}, {"source": 9}, {"source": 2, "target_index": 0},
+                      {"target_path": "Gone.cs"}, {"target_index": -1}, {"relation": "overrides"}):
+            with self.subTest(wrong), self.assertRaisesRegex(roslyn.RoslynAdapterError, "relation"):
+                scan([{**relations[0], **wrong}])
+        # An older helper reports no relations, and its map stays valid.
+        self.assertEqual(roslyn.extract_roslyn(sources, transport=lambda request: _response(port, door))["Door.cs"].relations, ())
 
     def test_explicit_empty_defines_and_global_usings_cross_wire(self):
         def transport(payload):

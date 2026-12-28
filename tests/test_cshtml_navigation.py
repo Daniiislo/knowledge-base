@@ -108,6 +108,38 @@ class RazorViewNavigationTest(unittest.TestCase):
         self.assertTrue(malformed.diagnostics)
         self.assertFalse(malformed.resolver_data.references)
 
+    def test_imports_file_names_the_models_of_the_views_below_it(self) -> None:
+        from tools.source_map.models import BatchFileFacts, CsharpMarkupFacts, FileFacts
+        from tools.source_map.pipeline.batch import BatchAdapter
+        from tools.source_map.pipeline.build import build_graph
+
+        def extract(sources):
+            # The compiler helper is not available everywhere, so state what it reports for these two files.
+            return {path: BatchFileFacts(FileFacts(
+                "csharp", [("class", "Bill", 1)], metadata={0: {"qualified_name": f"{Path(path).stem}.Bill"}},
+                csharp_markup=CsharpMarkupFacts(True))) for path in sources}
+
+        files = {"app/App.csproj": "<Project />", "app/Shop.Orders.cs": "", "app/Shop.Archive.cs": "",
+                 "app/Views/_ViewImports.cshtml": "@using Shop.Orders\n@addTagHelper *, Some.Helpers\n",
+                 "app/Views/Pay/Index.cshtml": "@model Bill\n<p></p>", "app/Other/Index.cshtml": "@model Bill\n<p></p>",
+                 "app/Views/Old/_ViewImports.cshtml": "@using Shop.Archive\n", "app/Views/Old/Index.cshtml": "@model Bill\n<p></p>"}
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            for name, body in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(body, encoding="utf-8")
+            for args in (("init", "-q"), ("add", ".")):
+                subprocess.run(("git", "-C", str(root), *args), check=True, capture_output=True)
+            graph = build_graph(root, allow=("app",), batch_adapters=(BatchAdapter("csharp", frozenset({".cs"}), extract),))
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        self.assertEqual([(edge["path"], nodes[edge["target"]]["path"]) for edge in graph["edges"]
+                          if edge["relation"] == "view_model"], [("app/Views/Pay/Index.cshtml", "app/Shop.Orders.cs")])
+        # A folder outside Views does not inherit the line, and two imported classes of one name stay ambiguous.
+        self.assertEqual({node["path"]: node["markup_references"][0].get("reason") for node in nodes.values()
+                          if "markup_references" in node},
+                         {"app/Views/Pay/Index.cshtml": None, "app/Other/Index.cshtml": "model_not_verified",
+                          "app/Views/Old/Index.cshtml": "ambiguous_model"})
+
     @unittest.skipUnless(has_roslyn(), "Requires a trusted Roslyn helper and references")
     def test_cshtml_contract(self) -> None:
         with TemporaryDirectory() as temporary:
