@@ -726,7 +726,7 @@ function render() {
           called && el("button", { onclick: () => select(state.target) }, say("open_target", { name: called.name })))].filter(Boolean));
 
     source.replaceChildren();
-    if (file.text === null) source.append(el("p", { class: "quiet" }, say("changed")));
+    if (file.text === null) source.append(el("p", { class: "quiet" }, file.omitted ? say("omitted") : say("changed")));
     else {
       // Color the whole file at once, because a comment or a string can span lines.
       const ending = file.path.slice(file.path.lastIndexOf(".") + 1).toLowerCase(), family = FAMILY[ending] ?? "js";

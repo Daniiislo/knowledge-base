@@ -585,7 +585,11 @@ class LinkTest(unittest.TestCase):
         self.link({"web": project(calls=[]), "shop": project()}, [])
         web, shop = self.checkouts("web", "shop")
         (self.folder / "web/src/b.ts").write_text("export function changed() {}\n", encoding="utf-8")
-        shown = {entry["path"]: entry["text"] is not None for entry in self.page(web)["files"]}
+        files = self.page(web)["files"]
+        shown = {entry["path"]: entry["text"] is not None for entry in files}
+        # One file changed. The other repository was left out on purpose, which is something else.
+        self.assertEqual((self.result["changed_files"], self.result["files_without_folder"]), (1, len(PROJECT)))
+        self.assertEqual({entry["path"].split("/")[0] for entry in files if entry["omitted"]}, {"shop"})
         self.assertEqual(shown, {f"{name}/{path}": name == "web" and path != "src/b.ts" for name in ("web", "shop") for path in PROJECT})
         # A path that climbs from one repository into another one is not read, although the file is there.
         joined = self.folder / "joined.json"

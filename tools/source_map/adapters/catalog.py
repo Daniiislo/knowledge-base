@@ -165,7 +165,7 @@ def load_batch_profiles(name: str | None, pairs: list[str], *,
         return tuple(factory(options, repo_root) for factory in defaults.values())
     profile = PROFILES.get(name)
     if profile is None:
-        raise ValueError("Unknown batch adapter profile")
+        raise ValueError(f"Unknown batch adapter profile; use one of: {', '.join(PROFILES)}")
     if repo_root is not None:
         root = repo_root.resolve()
         for key in profile.external_path_options:

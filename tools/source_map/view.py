@@ -2,7 +2,6 @@
 
 from collections import Counter, defaultdict
 from fnmatch import fnmatch
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ import tempfile
 from tools.source_map.pipeline.inventory import list_tracked_paths
 from tools.source_map.pipeline.revision import checked_out, matches_blob
 from tools.source_map.resolution import OUTSIDE, summarize
+from tools.source_map.sources import open_repositories, read_mapped
 
 
 # Other declarations, such as a property or a callable variable, are drawn only when a call uses them.
@@ -55,6 +55,7 @@ LABELS = {
         "back": "Back", "start_here": "Start the network here", "open_target": "Open {name}",
         "open_more": "Open {count} more functions of {name}",
         "changed": "This file changed after the map was built, or it cannot be read. Build the map again to see its code.",
+        "omitted": "The folder of this repository was not given, so the page does not show its code.",
         "code": "Code",
     },
     "vi": {
@@ -90,6 +91,7 @@ LABELS = {
         "back": "Quay lại", "start_here": "Xem mạng từ hàm này", "open_target": "Mở {name}",
         "open_more": "Mở thêm {count} hàm của {name}",
         "changed": "File này đã đổi sau khi tạo map, hoặc không đọc được. Hãy tạo lại map để xem code.",
+        "omitted": "Chưa chỉ ra thư mục của repo này, nên trang không hiện code của nó.",
         "code": "Code",
     },
 }
@@ -97,16 +99,7 @@ LABELS = {
 
 def create_view(graph: dict, repos: list[str], output: Path, *, exclude: list[str], language: str) -> dict:
     """Turn the language-neutral map into page data. Nothing here depends on one language or adapter."""
-    # A joined map starts each path with the name of its repository.
-    joined = list((graph.get("provenance") or {}).get("repositories", ()))
-    roots = {}
-    for entry in repos:
-        name, separator, folder = entry.partition("=") if joined else ("", "=", entry)
-        if not separator or joined and name not in joined:
-            raise ValueError(f"A joined graph needs --repo NAME=FOLDER with one of these names: {', '.join(joined)}")
-        if name in roots:
-            raise ValueError(f"The repository {name} is named twice" if joined else "This graph describes one repository")
-        roots[name] = Path(folder).resolve(strict=True)
+    joined, roots = open_repositories(graph, repos)
     target = output.parent.resolve(strict=True) / output.name
     # A page that Git shares may quote only its own repository.
     shared = not joined and target == roots[""] / _SHARED_PAGE
@@ -126,19 +119,8 @@ def create_view(graph: dict, repos: list[str], output: Path, *, exclude: list[st
     if not named:
         raise ValueError("This map has no functions to draw")
 
-    # Positions belong to the mapped bytes, so a file that differs is drawn without its text.
-    recorded = (graph.get("provenance") or {}).get("sources", {})
-    contents: dict[str, bytes | None] = {}
-    for path in dict.fromkeys(node["path"] for node in nodes.values()):
-        name, _, relative = path.partition("/") if joined else ("", "", path)
-        root, data = roots.get(name), None
-        try:
-            if root and (root / relative).is_relative_to(root) and (root / relative).resolve(strict=True) == root / relative \
-                    and (root / relative).is_file():
-                data = (root / relative).read_bytes()
-        except OSError:
-            pass
-        contents[path] = data if data is not None and hashlib.sha256(data).hexdigest() == recorded.get(path) else None
+    # A file that differs from the mapped one is drawn without its text.
+    contents = {path: read_mapped(graph, joined, roots, path) for path in dict.fromkeys(node["path"] for node in nodes.values())}
     lines = {path: (data or b"").split(b"\n") for path, data in contents.items()}
 
     # The map does not say which function contains an unnamed one, such as a click handler. Walk up from its first
@@ -228,8 +210,8 @@ def create_view(graph: dict, repos: list[str], output: Path, *, exclude: list[st
         if blobs is None or any(path not in blobs or (contents[path] is not None
                 and not matches_blob(contents[path], blobs[path])) for path in paths):
             raise ValueError("The page quotes source text that is not committed; write the page outside the repository")
-    files = [{"path": path, "text": None if contents[path] is None else contents[path].decode("utf-8", "replace")}
-             for path in paths]
+    files = [{"path": path, "text": None if contents[path] is None else contents[path].decode("utf-8", "replace"),
+              "omitted": bool(joined) and path.partition("/")[0] not in roots} for path in paths]
     summary = summarize(graph, set(nodes))
     counted, resolution = summary["calls"], None
     if counted["available"]:
@@ -258,5 +240,6 @@ def create_view(graph: dict, repos: list[str], output: Path, *, exclude: list[st
             created.write(page)
     return {"status": "created", "functions": len(functions), "calls": len(rows) - len(requests), "unresolved_calls": len(unresolved),
             "requests": len(requests), "open_requests": len(open_requests),
-            "files": len(files), "changed_files": sum(entry["text"] is None for entry in files),
+            "files": len(files), "changed_files": sum(entry["text"] is None and not entry["omitted"] for entry in files),
+            "files_without_folder": sum(entry["omitted"] for entry in files),
             "resolution_summary": summary}
