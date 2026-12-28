@@ -1,6 +1,6 @@
 # Kế hoạch source map cho Go
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. Phần 1 và phần 2 đã xong; phần 3 và phần 4 chưa bắt đầu. Kế hoạch này thực hiện [spec source map cho Go](../specs/2026-12-27-go-source-map.vi.md). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn.
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. Phần 1 đến phần 3 đã xong; phần 4 chưa bắt đầu. Kế hoạch này thực hiện [spec source map cho Go](../specs/2026-12-27-go-source-map.vi.md). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn.
 
 Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để review. Dừng lại sau một phần nếu phần đó không qua kiểm tra.
 
@@ -84,5 +84,10 @@ Profile nhận `helper` và `goroot`, cùng các tùy chọn `goos`, `goarch` v�
 - Giới hạn đã biết: hai server báo 66 và 12 kiểu có nhúng một kiểu bị thiếu, phần lớn là model cơ sở dữ liệu. `query` in mọi chẩn đoán của map, nên đầu ra của nó dài thêm bấy nhiêu mục.
 - Bản sửa sau khi merge phần 1 theo review: file viết dở, chú thích `//line` đứng trước lỗi cú pháp hoặc đường dẫn module, import không dùng được không còn làm dừng lần quét. Khi chưa có phần 2, 38 test Go đã chạy trên Windows x64 với Go 1.26.12 và Python 3.14; ba test trong đó dùng chương trình giả kiểu POSIX nên bị bỏ qua ở đây.
 - Phần 2 sau lần merge đó: interface hoặc chữ ký method bị hỏng có thể khớp chỉ nhờ phần còn hợp lệ, ví dụ khi dấu xung đột của Git cắt ngang một interface. Nay các khai báo như vậy được báo lại thay vì đem so. Toàn bộ 56 test Go đạt trên macOS arm64, và map của hai server riêng tư không thay đổi.
-- Chưa chạy: phần 2 trên Windows hoặc Python 3.14, các phiên bản Go ngoài 1.26, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
-- Việc tiếp theo: chủ dự án xem diff của phần 2, sau đó làm phần 3.
+- Test phần 3: 69 test Go đạt trên macOS arm64 với Go 1.26.0 và Python 3.13, trong đó 13 test cho route. Làm hỏng bất kỳ quy tắc nào trong mười quy tắc về route đều khiến ít nhất một test không đạt. Bộ test có sẵn cho cùng danh sách lỗi như trước. 4.000 file route bị làm hỏng ngẫu nhiên không làm dừng chương trình phụ.
+- Phần 3 trên hai server riêng tư: 20 route mỗi server, được chọn và đọc bằng tay trước khi viết code, đều khớp về phương thức HTTP, đường dẫn đầy đủ và handler. Một bộ đọc riêng dựa trên văn bản tìm được 336 và 92 route. Map có đủ tất cả, cùng ba route nữa viết trên hai dòng và đã được xác nhận trong mã nguồn. Hai trong 431 route có handler viết tại chỗ.
+- Một server đăng ký 17 route từ một bảng trong vòng lặp. Map báo bốn dòng đăng ký là `dynamic_route` và không nêu tên route nào trong 17 route đó.
+- Số method controller chưa thấy ai gọi giảm từ 290 xuống 22 ở server lớn hơn: 17 handler trong bảng, bốn method của kiểu lỗi và một handler không có route. Kết quả của phần 1 và phần 2 không đổi, và thời gian quét vẫn như cũ.
+- Phần 3 đặt trên thay đổi [phân giải source map](2026-12-28-source-map-resolution.vi.md): toàn bộ 69 test Go đạt, và bộ test cho cùng danh sách lỗi như `main`. Map của hai server riêng tư chỉ đổi một điểm: lời gọi tới thư viện chuẩn nay mang lý do `standard_library_target`.
+- Chưa chạy: phần 2 và phần 3 trên Windows hoặc Python 3.14, các phiên bản Go ngoài 1.26, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
+- Việc tiếp theo: chủ dự án xem diff của phần 3, sau đó làm phần 4.
