@@ -1,6 +1,6 @@
 # Links between repositories
 
-Status: approved by the owner on 2026-12-28. Slice A is implemented; see the plan's checkpoint. [Vietnamese companion](2026-12-28-cross-repository-links.vi.md). [Plan](../plans/2026-12-28-cross-repository-links.md).
+Status: approved by the owner on 2026-12-28. Slices A and B are implemented; see the plan's checkpoint. [Vietnamese companion](2026-12-28-cross-repository-links.vi.md). [Plan](../plans/2026-12-28-cross-repository-links.md).
 
 This spec follows the [product architecture](../PRODUCT_DESIGN.md) and the [layout decision](../decisions/2026-12-18-source-map-layout.md). It builds on the routes of the [Go source map](2026-12-27-go-source-map.md).
 
@@ -82,11 +82,26 @@ Every request gets one outcome:
 - Facts, reasons and diagnostics of each map stay as they are. The original provenance of each map is kept under its name, and the digest of each input map is recorded.
 - The same inputs produce identical bytes. An existing file is never overwritten.
 
+### Page for the joined map
+
+`view` draws a joined map with the same three views. Name the folder of each repository whose code the page may show:
+
+```text
+view --graph joined.json --repo web=<folder> --repo orders=<folder> --output PAGE
+```
+
+- A repository without a folder is drawn without its code.
+- Each repository has its own area and color. A request between two functions has its own kind of line, and the reader can show only the requests.
+- Under a line that sends a request, the page names the route. Selecting it opens the server code. A request without a link says why, for example that no route receives it. These notes are not part of the source text.
+- The page for a map of one repository stays as it is.
+
 ## Safety limits
 
 - Read only the named maps. Never open a repository, a settings file or a network connection.
 - Drop queries, fragments and credentials from addresses.
 - The joined map is as private as its most private input. Keep it outside the repositories that not everybody may read.
+- The page of a joined map holds source text of several repositories, so it is refused inside each of them, also as the shared `docs/kb/code-map.html`.
+- Read a file only from the folder of its own repository, and show it only when its bytes match the digest in the map.
 
 ## Alternatives considered
 
@@ -99,7 +114,7 @@ Every request gets one outcome:
 
 ## Graphify reference check
 
-Reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`: `global_graph.py`, `cross_repo_calls.py`, `cross_repo_types.py`. This is a source review, not a runtime comparison.
+Reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`: `global_graph.py`, `cross_repo_calls.py`, `cross_repo_types.py`, `tree_html.py`. This is a source review, not a runtime comparison.
 
 | Topic | Graphify | This design |
 | --- | --- | --- |
@@ -110,19 +125,19 @@ Reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`
 | Link by type and method name, or by shared type | Yes | Not included; separate services share an address, not a type |
 | Link an HTTP request to a route | Not found in the reviewed files | Included |
 | Which repository answers | Decided by name | Stated by the maintainer |
+| Show several repositories | A tree with one root for each repository | One picture with one color for each, and the requests between them |
 
 ## Acceptance
 
 1. Synthetic projects cover each request form, wrapper, matching rule and outcome above.
 2. In two private user interfaces, 30 requests that were chosen at random and read by hand before the implementation have the expected outcome.
 3. No link in a random sample of the real result points to a wrong route.
-4. Following a route upwards reaches the screen that uses it, and a request reaches the code behind the route.
+4. Following a route upwards reaches the screen that uses it, and a request reaches the code behind the route, with `walk` and on the page.
 5. Maps of adapters that do not read requests stay byte for byte the same, apart from the tool version.
 6. The existing suite gives the same result as before.
 
 ## Later slices
 
-- **Page for several repositories:** the page of the [source map view](2026-12-27-source-map-view.md) draws the joined map.
 - **Server to server:** the Go adapter reads the requests that a server sends.
 - **Remaining addresses:** addresses that a component receives as a property, and routes that a server registers from a table.
 

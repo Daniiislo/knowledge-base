@@ -18,7 +18,7 @@ Trang chỉ hiển thị map. Nó không giải thích quy tắc và không ph�
 | --- | --- |
 | Đầu vào | Một map do `build` tạo ra, và repo mà map đó mô tả. |
 | Đầu ra | Một file HTML mới, không cần mạng và không cần máy chủ. |
-| Lệnh | `view --graph MAP --repo ROOT --output PAGE [--exclude PATTERN]... [--language en\|vi]` |
+| Lệnh | `view --graph MAP --repo ROOT --output PAGE [--exclude PATTERN]... [--language en\|vi]`. Map đã ghép nhận một `--repo NAME=ROOT` cho mỗi repo; xem [liên kết giữa các repo](2026-12-28-cross-repository-links.vi.md#trang-cho-map-đã-ghép). |
 | Không đổi | Định dạng map, mọi adapter và các lệnh hiện có. |
 
 ## Hành vi
@@ -91,5 +91,4 @@ Khi ô tìm kiếm trống, trang gợi ý các hàm gọi nhiều hàm khác nh
 - `implements` cho C# và TypeScript. Adapter của chúng chưa ghi quan hệ này giữa các method.
 - Các ngôn ngữ chưa có adapter, như Java, Python và PHP.
 - Liên kết chỉ giữa các file, như import của CSS hoặc Markdown.
-- Một trang cho nhiều repo.
 - Dùng từ plugin đã cài. Lệnh chạy từ repo này; phần chạy của plugin chưa có lệnh đó.

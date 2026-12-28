@@ -85,7 +85,9 @@ python -m tools.source_map link --config links.json --output joined.json
 ```
 
 The file `links.json` names the maps and says which repository answers at each
-server address. Start without `connections`: the command suggests them. See the
+server address. Start without `connections`: the command suggests them. To
+draw the joined map, name the folder of each repository, for example
+`view --graph joined.json --repo web=<folder> --repo orders=<folder>`. See the
 [design](docs/specs/2026-12-28-cross-repository-links.md) for the format and
 the limits.
 

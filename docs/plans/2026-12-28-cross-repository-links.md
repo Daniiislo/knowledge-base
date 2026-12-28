@@ -1,6 +1,6 @@
 # Links between repositories plan
 
-Status: approved by the owner on 2026-12-28. Slice A is done; slices B to D are not started. Implements the [spec](../specs/2026-12-28-cross-repository-links.md). [Vietnamese companion](2026-12-28-cross-repository-links.vi.md).
+Status: approved by the owner on 2026-12-28. Slices A and B are done; slices C and D are not started. Implements the [spec](../specs/2026-12-28-cross-repository-links.md). [Vietnamese companion](2026-12-28-cross-repository-links.vi.md).
 
 Each slice can be verified alone and ends with a reviewable diff.
 
@@ -42,4 +42,9 @@ Each slice can be verified alone and ends with a reviewable diff.
 - Nodes, edges and call sites of both user interface maps equal those of `main`. Two scans and two joins gave identical bytes. Without a connection file entry, the suggestion named the right server for each user interface.
 - Found while testing: a wide call tree stopped the scan, and an invisible character in a base made it fail. Both have a test. 1,440 randomly damaged source files did not stop the reader.
 - Not run: Windows, Python 3.14, other Node or TypeScript versions, a runtime comparison with Graphify, and the installed plugin.
-- Next action: owner reviews the slice A diff, then slice B.
+- Slice B tests: 4 new tests pass, and the existing suite has the same failures as `main`.
+- Slice B on the four private repositories: one page with 12,893 functions, 20,186 calls and 311 requests opened without errors on a wide and a narrow screen, in light and dark. In 78 networks no boxes overlap, and the slowest took 140 ms. All 273 requests in the checked files are named under the right line. Selecting a request opens its route, and Back returns.
+- The picture of a single repository keeps every position, color and label.
+- Found while looking at the page: line numbers left their column when a long line was scrolled sideways. All lines now have one width.
+- Not run for slice B: other browsers, and a keyboard or screen reader check of the new parts.
+- Next action: owner reviews the diff of slices A and B, then slice C.

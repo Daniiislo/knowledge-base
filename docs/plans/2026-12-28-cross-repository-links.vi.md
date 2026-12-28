@@ -1,6 +1,6 @@
 # Kế hoạch liên kết giữa các repo
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A đã xong; phần B đến phần D chưa bắt đầu. Kế hoạch này thực hiện [spec](../specs/2026-12-28-cross-repository-links.vi.md). [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn.
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A và phần B đã xong; phần C và phần D chưa bắt đầu. Kế hoạch này thực hiện [spec](../specs/2026-12-28-cross-repository-links.vi.md). [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn.
 
 Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để review.
 
@@ -42,4 +42,9 @@ Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để 
 - Node, cạnh và lời gọi trong map của cả hai giao diện giống hệt `main`. Hai lần quét và hai lần ghép cho byte giống hệt. Khi chưa khai báo kết nối, gợi ý nêu đúng server cho từng giao diện.
 - Phát hiện khi test: cây lời gọi rộng làm dừng lần quét, và ký tự vô hình trong base làm lần quét lỗi. Cả hai đã có test. 1.440 file nguồn bị làm hỏng ngẫu nhiên không làm dừng bộ đọc.
 - Chưa chạy: Windows, Python 3.14, các phiên bản Node hoặc TypeScript khác, so sánh khi chạy với Graphify, và plugin đã cài.
-- Việc tiếp theo: chủ dự án xem diff của phần A, sau đó làm phần B.
+- Test phần B: 4 test mới đạt, và bộ test có sẵn cho cùng danh sách lỗi như `main`.
+- Phần B trên bốn repo riêng tư: một trang với 12.893 hàm, 20.186 lời gọi và 311 yêu cầu mở được không lỗi trên màn hình rộng và hẹp, nền sáng và tối. Trong 78 mạng, không ô nào đè lên nhau, và mạng chậm nhất mất 140 ms. Cả 273 yêu cầu trong các file đã kiểm tra đều được nêu đúng dưới dòng của nó. Chọn một yêu cầu thì mở route của nó, và nút Quay lại đưa về chỗ cũ.
+- Hình của một repo đơn giữ nguyên mọi vị trí, màu và nhãn.
+- Phát hiện khi xem trang: số dòng rời khỏi cột của nó khi cuộn ngang một dòng dài. Nay mọi dòng có cùng độ rộng.
+- Chưa chạy cho phần B: trình duyệt khác, và kiểm tra các phần mới bằng bàn phím hoặc trình đọc màn hình.
+- Việc tiếp theo: chủ dự án xem diff của phần A và phần B, sau đó làm phần C.

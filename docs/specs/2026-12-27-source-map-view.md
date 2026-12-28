@@ -18,7 +18,7 @@ The page shows the map. It does not explain a rule and is not evidence of one.
 | --- | --- |
 | Input | A map from `build`, and the repository that it describes. |
 | Output | One new HTML file that needs no network and no server. |
-| Command | `view --graph MAP --repo ROOT --output PAGE [--exclude PATTERN]... [--language en\|vi]` |
+| Command | `view --graph MAP --repo ROOT --output PAGE [--exclude PATTERN]... [--language en\|vi]`. A joined map takes one `--repo NAME=ROOT` for each repository; see [links between repositories](2026-12-28-cross-repository-links.md#page-for-the-joined-map). |
 | Unchanged | The map format, every adapter and the existing commands. |
 
 ## Behavior
@@ -91,5 +91,4 @@ Reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`
 - `implements` for C# and TypeScript. Their adapters do not record it between methods.
 - Languages without an adapter, such as Java, Python and PHP.
 - Links between files only, such as CSS or Markdown imports.
-- One page for several repositories.
 - Use from the installed plugin. The command runs from this repository; the plugin runner does not offer it yet.

@@ -1,6 +1,6 @@
 # Liên kết giữa các repo
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A đã làm xong; xem điểm dừng trong kế hoạch. [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-28-cross-repository-links.vi.md).
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A và phần B đã làm xong; xem điểm dừng trong kế hoạch. [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-28-cross-repository-links.vi.md).
 
 Spec này theo [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md) và [quyết định về bố cục](../decisions/2026-12-18-source-map-layout.vi.md). Nó dựa trên các route của [source map cho Go](2026-12-27-go-source-map.vi.md).
 
@@ -82,11 +82,26 @@ Mỗi yêu cầu có đúng một kết quả:
 - Dữ kiện, lý do và chẩn đoán của từng map giữ nguyên. Provenance gốc của mỗi map được giữ dưới tên của nó, và digest của từng map đầu vào được ghi lại.
 - Cùng đầu vào cho ra byte giống hệt. File đã có không bao giờ bị ghi đè.
 
+### Trang cho map đã ghép
+
+`view` vẽ map đã ghép với đủ ba kiểu xem như cũ. Hãy nêu thư mục của từng repo mà trang được phép hiện code:
+
+```text
+view --graph joined.json --repo web=<thư mục> --repo orders=<thư mục> --output PAGE
+```
+
+- Repo không có thư mục vẫn được vẽ, nhưng không kèm code.
+- Mỗi repo có một vùng và một màu riêng. Yêu cầu giữa hai hàm có kiểu đường riêng, và người đọc có thể chỉ hiện các yêu cầu.
+- Ngay dưới dòng gửi yêu cầu, trang nêu tên route. Chọn nó thì mở code của server. Yêu cầu chưa có liên kết thì nêu lý do, chẳng hạn không có route nào nhận. Các ghi chú này không thuộc mã nguồn.
+- Trang cho map của một repo giữ nguyên như cũ.
+
 ## Giới hạn an toàn
 
 - Chỉ đọc các map được nêu tên. Không bao giờ mở repo, file thiết lập hay kết nối mạng.
 - Bỏ query, fragment và thông tin đăng nhập khỏi địa chỉ.
 - Map đã ghép riêng tư ngang với đầu vào riêng tư nhất. Giữ nó bên ngoài các repo mà không phải ai cũng được đọc.
+- Trang của map đã ghép chứa mã nguồn của nhiều repo, nên không được ghi vào bên trong repo nào trong số đó, kể cả dưới dạng `docs/kb/code-map.html` dùng chung.
+- Chỉ đọc một file từ thư mục của chính repo chứa nó, và chỉ hiện khi byte của nó khớp digest trong map.
 
 ## Các phương án đã cân nhắc
 
@@ -99,7 +114,7 @@ Mỗi yêu cầu có đúng một kết quả:
 
 ## Đối chiếu với Graphify
 
-Đã xem ở Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`: `global_graph.py`, `cross_repo_calls.py`, `cross_repo_types.py`. Đây là đọc mã nguồn, không phải so sánh khi chạy.
+Đã xem ở Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`: `global_graph.py`, `cross_repo_calls.py`, `cross_repo_types.py`, `tree_html.py`. Đây là đọc mã nguồn, không phải so sánh khi chạy.
 
 | Chủ đề | Graphify | Thiết kế này |
 | --- | --- | --- |
@@ -110,19 +125,19 @@ Mỗi yêu cầu có đúng một kết quả:
 | Liên kết theo tên kiểu và method, hoặc theo kiểu dùng chung | Có | Không có; các dịch vụ riêng dùng chung địa chỉ, không dùng chung kiểu |
 | Liên kết yêu cầu HTTP với route | Không thấy trong các file đã đọc | Có |
 | Repo nào trả lời | Xác định theo tên | Maintainer khai báo |
+| Hiện nhiều repo | Một cây có gốc riêng cho từng repo | Một hình với màu riêng cho từng repo, và các yêu cầu giữa chúng |
 
 ## Tiêu chí chấp nhận
 
 1. Các dự án mẫu phủ từng dạng yêu cầu, hàm bọc, quy tắc ghép và kết quả nêu trên.
 2. Trong hai giao diện riêng tư, 30 yêu cầu được chọn ngẫu nhiên và đọc bằng tay trước khi viết code có kết quả như dự kiến.
 3. Trong một mẫu ngẫu nhiên của kết quả thật, không liên kết nào chỉ tới sai route.
-4. Đi ngược từ một route tới được màn hình dùng nó, và một yêu cầu tới được code phía sau route.
+4. Đi ngược từ một route tới được màn hình dùng nó, và một yêu cầu tới được code phía sau route, bằng `walk` và trên trang.
 5. Map của các adapter không đọc yêu cầu giữ nguyên từng byte, trừ phiên bản công cụ.
 6. Bộ test có sẵn cho kết quả như trước.
 
 ## Các phần sau
 
-- **Trang cho nhiều repo:** trang của [source map view](2026-12-27-source-map-view.vi.md) vẽ map đã ghép.
 - **Server tới server:** adapter Go đọc các yêu cầu mà server gửi đi.
 - **Các địa chỉ còn lại:** địa chỉ mà component nhận qua thuộc tính, và route mà server đăng ký từ một bảng.
 

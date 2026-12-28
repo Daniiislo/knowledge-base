@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -209,20 +210,26 @@ again("/v1/b");
         self.assertNotIn("http_calls", scan({"a.ts": 'fetch("/v1/a");\n'}, profile=False))
 
 
+PROJECT = {"src/app.demo": "send() and send()\nand send()\n", "src/a.ts": 'import { b } from "./b";\nb();\n',
+           "src/b.ts": "export function b() {}\n"}
+
+
 def project(routes=(), calls=None):
-    """Build a map with routes and their handlers, and one function that sends the given requests."""
+    """Build a map of the same small project with routes and their handlers, and one function that sends the requests."""
     def extract(sources):
         declarations = [("function", "screen", 1), *(("route", name, 1) for name in routes),
                         *(("function", f"handle{number}", 1) for number, _ in enumerate(routes, 1))]
         sites = [CallSite(number, None, f"handle{number}", 1, 1, 1, "route_handler") for number, _ in enumerate(routes, 1)]
         facts = FileFacts("demo", declarations, call_sites=sites, diagnostics=[Diagnostic("note", 1, 1)],
                           http_calls=None if calls is None else [HttpCall(0, 1, 1, *call) for call in calls])
-        return {"src/app.demo": BatchFileFacts(facts, tuple(
-            CallTarget("src/app.demo", number + len(routes)) for number, _ in enumerate(routes, 1)), (None,) * len(routes))}
+        targets = tuple(CallTarget("src/app.demo", number + len(routes)) for number, _ in enumerate(routes, 1))
+        if calls:
+            # The source text at the place of the first request names a function of a library.
+            sites.append(CallSite(0, None, "send", 1, 1, 1))
+        extra = len(sites) - len(targets)
+        return {"src/app.demo": BatchFileFacts(facts, targets + (None,) * extra, (None,) * len(targets) + ("external_target",) * extra)}
 
-    return scan({"src/app.demo": "one line\n", "src/a.ts": 'import { b } from "./b";\nb();\n',
-                 "src/b.ts": "export function b() {}\n"}, profile=False,
-                adapters=(BatchAdapter("demo", frozenset({".demo"}), extract),))
+    return scan(PROJECT, profile=False, adapters=(BatchAdapter("demo", frozenset({".demo"}), extract),))
 
 
 class LinkTest(unittest.TestCase):
@@ -380,6 +387,80 @@ class LinkTest(unittest.TestCase):
                     self.link(maps, connections, **more)
                 self.assertIn(reason, errors.getvalue())
                 self.assertFalse((self.folder / "joined.json").exists())
+
+    def page(self, *repositories, name="page.html"):
+        """Draw the joined map and return the data inside the page."""
+        output = self.folder / name
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            main(["view", "--graph", str(self.folder / "joined.json"), "--output", str(output),
+                  *(part for entry in repositories for part in ("--repo", entry))])
+        self.result = json.loads(printed.getvalue())
+        return json.loads(re.search(r'id="data">(.*?)</script>', output.read_text(encoding="utf-8"), re.S)[1])
+
+    def checkouts(self, *names):
+        """Write the files of the mapped project once for each repository."""
+        for name in names:
+            for path, text in PROJECT.items():
+                (self.folder / name / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.folder / name / path).write_text(text, encoding="utf-8", newline="\n")
+        return [f"{name}={self.folder / name}" for name in names]
+
+    def test_page_draws_each_repository_and_the_requests_between_them(self):
+        calls = [("GET", "api", "/v1/a"), ("GET", "api", "/v1/{}"), (None, "api", "/v2"), ("GET", None, None), ("GET", "x", "/v1/a")]
+        self.link({"web": project(calls=calls), "shop": project(["GET /v1/a", "GET /v1/b"])},
+                  [{"from": "web", "base": "api", "to": "shop"}])
+        data = self.page(*self.checkouts("web", "shop"))
+        names = [f"{data['files'][entry['file']]['path'].split('/')[0]} {entry['name']}" for entry in data["functions"]]
+        sent = [data["calls"][number] for number in data["requests"]]
+        # The line is known, but the text at its start names the function that sends, not the route.
+        self.assertEqual([(names[source], names[target], *place) for source, target, *place in sent],
+                         [("web screen", "shop GET /v1/a", 1, 0, 0)])
+        self.assertIn(("shop GET /v1/a", "shop handle1"), {(names[source], names[target]) for source, target, *_ in data["calls"]})
+        self.assertEqual([(names[source], *rest) for source, *rest in data["open_requests"]], [
+            ("web screen", 1, "GET /v1/{}", "uncertain_route", 2), ("web screen", 1, "? /v2", "no_route", 0),
+            ("web screen", 1, "GET", "dynamic_address", 0), ("web screen", 1, "GET x/v1/a", "not_connected", 0)])
+        self.assertEqual(data["repositories"], ["shop", "web"])
+        self.assertEqual({entry["path"]: entry["text"] for entry in data["files"]},
+                         {f"{name}/{path}": PROJECT[path] for name in ("web", "shop") for path in PROJECT})
+        self.assertEqual((self.result["requests"], self.result["open_requests"], self.result["changed_files"]), (1, 4, 0))
+        self.assertEqual(self.result["calls"] + 1, len(data["calls"]))
+
+    def test_page_of_one_repository_has_no_requests(self):
+        (self.folder / "joined.json").write_text(json.dumps(project(["GET /v1/a"], calls=[("GET", "api", "/v1/a")])), encoding="utf-8")
+        data = self.page(self.checkouts("shop")[0].partition("=")[2])
+        self.assertEqual((data["repositories"], data["requests"], data["open_requests"]), ([], [], []))
+
+    def test_page_reads_a_file_only_from_its_own_repository(self):
+        self.link({"web": project(calls=[]), "shop": project()}, [])
+        web, shop = self.checkouts("web", "shop")
+        (self.folder / "web/src/b.ts").write_text("export function changed() {}\n", encoding="utf-8")
+        shown = {entry["path"]: entry["text"] is not None for entry in self.page(web)["files"]}
+        self.assertEqual(shown, {f"{name}/{path}": name == "web" and path != "src/b.ts" for name in ("web", "shop") for path in PROJECT})
+        # A path that climbs from one repository into another one is not read, although the file is there.
+        joined = self.folder / "joined.json"
+        joined.write_text(joined.read_text(encoding="utf-8").replace("web/src/a.ts", "web/../shop/src/a.ts"), encoding="utf-8")
+        self.assertNotIn(PROJECT["src/a.ts"], [entry["text"] for entry in self.page(web, name="second.html")["files"]])
+
+    def test_page_refuses_unclear_folders_and_places_inside_a_repository(self):
+        self.link({"web": project(calls=[]), "shop": project()}, [])
+        web, shop = self.checkouts("web", "shop")
+        (self.folder / "shop/docs/kb").mkdir(parents=True)
+        for reason, repositories, name in (
+                ("NAME=FOLDER", [web.partition("=")[2]], "page.html"), ("NAME=FOLDER", ["mail" + web[3:]], "page.html"),
+                ("twice", [web, web], "page.html"), ("outside", [web, shop], "shop/page.html"),
+                ("outside", [web, shop], "shop/docs/kb/code-map.html")):
+            with self.subTest(reason=reason, name=name):
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
+                    self.page(*repositories, name=name)
+                self.assertIn(reason, errors.getvalue())
+                self.assertFalse((self.folder / name).exists())
+        (self.folder / "joined.json").write_text(json.dumps(project()), encoding="utf-8")
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
+            self.page(web.partition("=")[2], shop.partition("=")[2])
+        self.assertIn("one repository", errors.getvalue())
 
 
 if __name__ == "__main__":

@@ -94,7 +94,8 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
 
     view = commands.add_parser("view", help="write one private page that draws the graph and shows each call in its source")
     view.add_argument("--graph", type=Path, required=True)
-    view.add_argument("--repo", type=Path, required=True, help="repository that the graph describes")
+    view.add_argument("--repo", action="append", required=True, metavar="FOLDER",
+                      help="repository that the graph describes; NAME=FOLDER for each repository of a joined graph")
     view.add_argument("--output", type=Path, required=True, help="new HTML file outside the repository, or its docs/kb/code-map.html")
     view.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
                       help="leave out matching paths, for example *_test.go; repeat as needed")
