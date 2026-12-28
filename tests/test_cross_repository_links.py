@@ -239,6 +239,25 @@ again("/v1/b");
 
 @unittest.skipUnless(GO_HELPER and GOROOT, "Provide KB_TEST_GO_HELPER and KB_TEST_GOROOT")
 class GoRequestTest(unittest.TestCase):
+    def test_fixed_addresses_use_the_standard_library_string_transforms(self):
+        self.assertEqual(self.sent('''func run() {
+http.Get(strings.TrimSpace(" https://api.example/v1/items "))
+http.Get(strings.TrimRight("https://api.example///", "/") + "/v1/items")
+http.Get("https://api.example/" + strings.TrimLeft("///v1/items", "/"))
+http.Get("https://api.example/v1/" + url.QueryEscape("a b+c"))
+http.Get("https://api.example/v1/" + url.PathEscape("a b+c"))
+http.Get(strings.TrimSuffix("https://api.example/v1/items//", "/"))
+http.Get(strings.TrimSpace(" " + "https://api.example/v1/items" + " "))
+}
+''', ("net/http", "strings", "net/url")), [
+            ("2", "GET", "https://api.example", "/v1/items"),
+            ("3", "GET", "https://api.example", "/v1/items"),
+            ("4", "GET", "https://api.example", "/v1/items"),
+            ("5", "GET", "https://api.example", "/v1/a+b%2Bc"),
+            ("6", "GET", "https://api.example", "/v1/a%20b+c"),
+            ("7", "GET", "https://api.example", "/v1/items/"),
+            ("8", "GET", "https://api.example", "/v1/items")])
+
     def sent(self, body, imports=("net/http",), **files):
         """Read the requests of one file. Line 1 is the first line of the body."""
         head = "package a; import (" + "; ".join(f'"{name}"' for name in imports) + "); "
@@ -525,7 +544,8 @@ class LinkTest(unittest.TestCase):
                  "GET /v1/both/", "GET /a/{x}/c", "GET /a/b/{y}", "GET /"]
         self.assertEqual(self.outcome(flows, "GET", "/a//c"), ("no_route",))
         for method, address, expected in (
-                ("GET", "/v1/flow/{}", "GET /v1/flow/{id}"), ("GET", "/v1/flow/dashboard", "GET /v1/flow/dashboard"),
+                ("GET", "/v1/flow/{}", ("uncertain_route", "GET /v1/flow/{id}", "GET /v1/flow/dashboard")),
+                ("GET", "/v1/flow/dashboard", "GET /v1/flow/dashboard"),
                 ("GET", "/v1/flow/new", "GET /v1/flow/{id}"), ("GET", "/v1/flow/x-{}", "GET /v1/flow/{id}"),
                 ("PUT", "/v1/logout", "ANY /v1/logout"), ("GET", "/v1/list", "GET /v1/list/"),
                 ("GET", "/v1/flow/dashboard/", "GET /v1/flow/dashboard"), ("GET", "/v1/both", "GET /v1/both"),

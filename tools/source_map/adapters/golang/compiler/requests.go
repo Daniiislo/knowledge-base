@@ -115,6 +115,24 @@ func join(groups ...[][]part) [][]part {
 	return values
 }
 
+// Trim across adjacent fixed parts, stopping at unknown text. Prefix/suffix remove only once.
+func trimBoundary(value []part, trim func(string) string, right, repeat bool) {
+	for step := range len(value) {
+		index := step
+		if right {
+			index = len(value) - 1 - step
+		}
+		if value[index].open {
+			return
+		}
+		before := value[index].text
+		value[index].text = trim(before)
+		if value[index].text != "" || !repeat && before != "" {
+			return
+		}
+	}
+}
+
 // text returns every text that an expression can have.
 func (r *requestReader) text(u *unit, expr ast.Expr, in *scope, depth int) [][]part {
 	expr = ast.Unparen(expr)
@@ -158,25 +176,26 @@ func (r *requestReader) text(u *unit, expr ast.Expr, in *scope, depth int) [][]p
 		}
 		if called != nil && len(expr.Args) > 0 && !expr.Ellipsis.IsValid() {
 			switch full := called.FullName(); full {
-			case "strings.TrimSpace":
-				return r.text(u, expr.Args[0], in, depth)
-			case "strings.TrimLeft", "strings.TrimPrefix", "strings.TrimRight", "strings.TrimSuffix":
-				if cut, ok := fixed(1); !ok || cut != "/" {
+			case "strings.TrimSpace", "strings.TrimLeft", "strings.TrimPrefix", "strings.TrimRight", "strings.TrimSuffix":
+				if cut, ok := fixed(1); full != "strings.TrimSpace" && (!ok || cut != "/") {
 					return unknown
 				}
 				values := r.text(u, expr.Args[0], in, depth)
 				for i, value := range values {
-					// Only fixed text can lose its slash here. A setting may or may not have one, which changes nothing.
-					value, end := slices.Clone(value), 0
-					if full == "strings.TrimRight" || full == "strings.TrimSuffix" {
-						end = len(value) - 1
-					}
-					if len(value) > 0 && !value[end].open {
-						if end == 0 && (full == "strings.TrimLeft" || full == "strings.TrimPrefix") {
-							value[end].text = strings.TrimPrefix(value[end].text, "/")
-						} else {
-							value[end].text = strings.TrimSuffix(value[end].text, "/")
-						}
+					value = slices.Clone(value)
+					// Apply transforms only at known boundaries; an open setting retains its identity.
+					switch full {
+					case "strings.TrimSpace":
+						trimBoundary(value, func(s string) string { return strings.TrimLeftFunc(s, unicode.IsSpace) }, false, true)
+						trimBoundary(value, func(s string) string { return strings.TrimRightFunc(s, unicode.IsSpace) }, true, true)
+					case "strings.TrimLeft":
+						trimBoundary(value, func(s string) string { return strings.TrimLeft(s, "/") }, false, true)
+					case "strings.TrimRight":
+						trimBoundary(value, func(s string) string { return strings.TrimRight(s, "/") }, true, true)
+					case "strings.TrimPrefix":
+						trimBoundary(value, func(s string) string { return strings.TrimPrefix(s, "/") }, false, false)
+					case "strings.TrimSuffix":
+						trimBoundary(value, func(s string) string { return strings.TrimSuffix(s, "/") }, true, false)
 					}
 					values[i] = value
 				}
@@ -190,7 +209,11 @@ func (r *requestReader) text(u *unit, expr ast.Expr, in *scope, depth int) [][]p
 						for _, piece := range value {
 							whole += piece.text
 						}
-						values[i] = []part{{text: url.PathEscape(whole)}}
+						escape := url.PathEscape
+						if full == "net/url.QueryEscape" {
+							escape = url.QueryEscape
+						}
+						values[i] = []part{{text: escape(whole)}}
 					case len(value) > 1:
 						values[i] = unknown[0]
 					}
