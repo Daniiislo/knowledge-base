@@ -90,4 +90,5 @@ Profile nhận `helper` và `goroot`, cùng các tùy chọn `goos`, `goarch` v�
 - Số method controller chưa thấy ai gọi giảm từ 290 xuống 22 ở server lớn hơn: 17 handler trong bảng, bốn method của kiểu lỗi và một handler không có route. Kết quả của phần 1 và phần 2 không đổi, và thời gian quét vẫn như cũ.
 - Phần 3 đặt trên thay đổi [phân giải source map](2026-12-28-source-map-resolution.vi.md): toàn bộ 69 test Go đạt, và bộ test cho cùng danh sách lỗi như `main`. Map của hai server riêng tư chỉ đổi một điểm: lời gọi tới thư viện chuẩn nay mang lý do `standard_library_target`.
 - Chưa chạy: phần 2 và phần 3 trên Windows hoặc Python 3.14, các phiên bản Go ngoài 1.26, so sánh với Graphify, đầu ra C# với Roslyn và kiểm tra plugin đã cài.
+- Một phần của phần 4 đã xong: [hướng dẫn sử dụng](../GUIDE.vi.md#go) giải thích cách build chương trình phụ và quét dự án Go, và [báo cáo đo](../reports/2026-12-28-source-map-measurement.vi.md) lặp lại các phép kiểm tra của cả ba phần trên mã cuối cùng.
 - Việc tiếp theo: chủ dự án xem diff của phần 3, sau đó làm phần 4.

@@ -90,4 +90,5 @@ The profile takes `helper` and `goroot`, with optional `goos`, `goarch` and `tag
 - Controller methods without a known caller fell from 290 to 22 on the larger server: the 17 table handlers, four methods of error types and one handler without a route. Results of slices 1 and 2 did not change, and the scan time stayed the same.
 - Slice 3 on top of the [source map resolution](2026-12-28-source-map-resolution.md) change: all 69 Go tests pass, and the suite has the same failures as `main`. In the maps of both private servers only one thing changed: library calls now use the reason `standard_library_target`.
 - Not run: slices 2 and 3 on Windows or Python 3.14, Go versions other than 1.26, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
+- Part of slice 4 is done: the [user guide](../GUIDE.md#go) explains how to build the helper and scan a Go project, and the [measurement](../reports/2026-12-28-source-map-measurement.md) repeats the checks of all three slices on the final code.
 - Next action: owner reviews the slice 3 diff, then slice 4.
