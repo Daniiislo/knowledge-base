@@ -1,0 +1,386 @@
+"""Requests that a user interface sends, and the join with the routes of the servers that answer them."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from tools.source_map.__main__ import main
+from tools.source_map.adapters import catalog
+from tools.source_map.models import BatchFileFacts, CallSite, CallTarget, Diagnostic, FileFacts, HttpCall
+from tools.source_map.pipeline.batch import BatchAdapter
+from tools.source_map.pipeline.build import build_graph
+
+
+NODE = os.environ.get("KB_TEST_JSX_NODE")
+COMPILER = os.environ.get("KB_TEST_JSX_COMPILER")
+
+CLIENT = """import axios from "axios";
+export const root = () => window.backendUrl;
+export const send = (url: string, method: "get" | "post" | "put" = "get", data?: unknown) => {
+  const config = { url, method, headers: {} };
+  config.headers = { a: 1 };
+  return axios(config).catch((error) => axios(error.config));
+};
+"""
+
+
+def scan(files, profile=True, adapters=()):
+    """Build a map of a small project with the real compiler, or with the given and the built-in readers."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", folder, "init", "-q"], check=True)
+        subprocess.run(["git", "-C", folder, "add", "."], check=True, capture_output=True)
+        adapters = catalog.load_batch_profiles(
+            "jsx-tsx-compiler", [f"node={NODE}", f"compiler={COMPILER}"], repo_root=root) if profile else adapters
+        return build_graph(root, allow=tuple({name.split("/")[0] for name in files}), batch_adapters=adapters)
+
+
+def requests(files):
+    """Show each request as (place, method, base, address). A trailing "?" marks one of several possible requests."""
+    return [(f"{call['path']}:{call['line']}" + ("?" if call.get("conditional") else ""),
+             call["method"], call["base"], call["address"]) for call in scan(files)["http_calls"]]
+
+
+@unittest.skipUnless(NODE and COMPILER, "Provide an approved TypeScript compiler and Node")
+class RequestTest(unittest.TestCase):
+    def test_fetch_and_axios_in_each_form(self):
+        self.assertEqual(requests({"a.ts": """import http from "axios";
+fetch("/v1/a");
+fetch(`/v1/b`, { method: "delete" });
+window.fetch("/v1/c", { method: "POST", body: "" });
+http.get("/v1/d");
+http.patch("/v1/e", {});
+http({ url: "/v1/f", method: "put" });
+http("/v1/g", { method: "post" });
+http.request({ url: "/v1/h" });
+http({ baseURL: window.api, url: "/v1/i" });
+"""}), [("a.ts:2", "GET", "", "/v1/a"), ("a.ts:3", "DELETE", "", "/v1/b"), ("a.ts:4", "POST", "", "/v1/c"),
+        ("a.ts:5", "GET", "", "/v1/d"), ("a.ts:6", "PATCH", "", "/v1/e"), ("a.ts:7", "PUT", "", "/v1/f"),
+        ("a.ts:8", "POST", "", "/v1/g"), ("a.ts:9", "GET", "", "/v1/h"), ("a.ts:10", "GET", "window.api", "/v1/i")])
+
+    def test_address_from_constants_and_functions_of_other_files(self):
+        self.assertEqual(requests({"src/client.ts": CLIENT, "src/a.ts": """import { root } from "./client";
+const ORDERS = "/v1/orders";
+const PATHS = { users: "/v1/users" } as const;
+const shop = (server: string, code: string) => `${server}/v1/shops/${encodeURIComponent(code)}`;
+function load(id: string, query: string) {
+  fetch(root() + ORDERS + "/" + id + "?full=1#top");
+  fetch(`${shop(root(), id)}/items?${query}`);
+  fetch(window.backendUrl + PATHS.users);
+  fetch("https://user:se@cret@Shop.example/v1/prices?key=abc");
+  fetch(`${window.backendUrl}/v1/orders/${id || ""}/lines${query ? "?a=1" : ""}`);
+}
+"""})[:5], [("src/a.ts:6", "GET", "window.backendUrl", "/v1/orders/{}"),
+            ("src/a.ts:7", "GET", "window.backendUrl", "/v1/shops/{}/items"),
+            ("src/a.ts:8", "GET", "window.backendUrl", "/v1/users"),
+            ("src/a.ts:9", "GET", "https://shop.example", "/v1/prices"),
+            ("src/a.ts:10", "GET", "window.backendUrl", "/v1/orders/{}/lines")])
+
+    def test_encoded_and_unusual_text(self):
+        self.assertEqual(requests({"a.ts": """fetch(`/v1/a/${encodeURIComponent("b/c d")}`);
+fetch(servers["\u200b"] + "/v1/b");
+"""}), [("a.ts:1", "GET", "", "/v1/a/b%2Fc%20d"), ("a.ts:2", "GET", None, None)])
+
+    def test_wrapper_is_recorded_at_the_caller_that_supplies_the_address(self):
+        files = {"src/client.ts": CLIENT, "src/billing.ts": """import { root, send } from "./client";
+async function change(path: string, method: "post" | "put") {
+  return send(`${root()}/v1/billing${path}`, method);
+}
+export const quote = () => change("/quote", "post");
+export const settle = () => change("/settle", "put");
+export const list = () => send(root() + "/v1/billing");
+"""}
+        self.assertEqual(requests(files), [
+            ("src/billing.ts:5", "POST", "window.backendUrl", "/v1/billing/quote"),
+            ("src/billing.ts:6", "PUT", "window.backendUrl", "/v1/billing/settle"),
+            ("src/billing.ts:7", "GET", "window.backendUrl", "/v1/billing"),
+            # The source does not show the address of a repeated request, so the retry stays open at its own line.
+            ("src/client.ts:6", None, None, None)])
+        graph = scan(files)
+        nodes = {node["id"]: node["name"] for node in graph["nodes"]}
+        self.assertEqual([nodes[call["caller"]] for call in graph["http_calls"][:3]], ["quote", "settle", "list"])
+
+    def test_request_stays_where_its_address_is_when_callers_only_add_run_time_values(self):
+        self.assertEqual(requests({"a.ts": """const show = (id: string) => fetch(`/v1/orders/${id}`);
+const open = (kind: string, id: string) => fetch(`/v1/${kind}/${id}`);
+export function first(id: string) { show(id); open("bills", id); }
+export function second(id: string) { show(id + id); open("notes", id); }
+"""}), [("a.ts:1", "GET", "", "/v1/orders/{}"), ("a.ts:3", "GET", "", "/v1/bills/{}"),
+        ("a.ts:4", "GET", "", "/v1/notes/{}")])
+
+    def test_one_condition_never_mixes_two_requests(self):
+        self.assertEqual(requests({"src/client.ts": CLIENT, "src/a.ts": """import { send } from "./client";
+export function save(id?: string) {
+  const url = id ? `/v1/flow/${id}` : "/v1/flow";
+  const method = !id ? "post" : "put";
+  send(url, method);
+}
+"""})[:2], [("src/a.ts:5?", "POST", "", "/v1/flow"), ("src/a.ts:5?", "PUT", "", "/v1/flow/{}")])
+
+    def test_value_with_a_few_fixed_texts_by_its_type(self):
+        self.assertEqual(requests({"a.ts": """const load = (kind: "stamp" | "table", id: string) =>
+  fetch(`/v1/${kind}s/${id}/${kind}`);
+export function run(kinds: ("stamp" | "table")[]) { kinds.forEach((kind) => load(kind, "7")); }
+"""}), [("a.ts:3?", "GET", "", "/v1/stamps/7/stamp"), ("a.ts:3?", "GET", "", "/v1/tables/7/table")])
+
+    def test_address_that_the_source_does_not_settle(self):
+        files = {"a.ts": """import axios from "axios";
+let url = "/v1/a";
+fetch(url);
+function reassigned(path: string) { path = "/v2" + path; return fetch(path); }
+reassigned("/b");
+export const card = (props: { uri: string }) => fetch(`${window.api}${props.uri}`);
+export const unused = (path: string) => fetch(path);
+const spread = (...all: string[]) => target(...all, "/v1/c");
+const target = (first: string, second: string) => fetch(second);
+const config = { url: "/v1/d", method: "get" };
+config.url = "/v1/e";
+axios(config);
+fetch(`${window.api}/${url}/${url}`);
+async function late() { return "/v1/f"; }
+fetch(late() as any);
+"""}
+        self.assertEqual(requests(files), [(f"a.ts:{line}", "GET", None, None) for line in (3, 4, 6, 7, 9, 12, 13, 15)])
+
+    def test_method_that_the_source_does_not_settle(self):
+        self.assertEqual(requests({"a.ts": """declare const options: any;
+fetch("/v1/a", options);
+fetch("/v1/b", { ...options });
+fetch("/v1/c", { method: "post", ...options });
+fetch("/v1/d", { ...options, method: "post" });
+fetch("/v1/e", { "method": "put" });
+fetch("/v1/f", { ["met" + "hod"]: "put" });
+"""}), [("a.ts:2", None, "", "/v1/a"), ("a.ts:3", None, "", "/v1/b"), ("a.ts:4", None, "", "/v1/c"),
+        ("a.ts:5", "POST", "", "/v1/d"), ("a.ts:6", "PUT", "", "/v1/e"), ("a.ts:7", None, "", "/v1/f")])
+
+    def test_other_functions_with_the_same_name_send_nothing(self):
+        self.assertEqual(requests({"a.ts": """const axios = { get: (url: string) => url };
+function fetch(url: string) { return url; }
+fetch("/v1/a");
+axios.get("/v1/b");
+declare const store: any;
+store.fetch("/v1/c");
+"""}), [])
+
+    def test_functions_that_call_themselves_do_not_stop_the_scan(self):
+        self.assertEqual(requests({"a.ts": """const path = (n: number): string => n ? path(n - 1) : "/v1/a";
+const retry = (url: string): any => fetch(url).catch(() => retry(url));
+const again = (url: string): any => fetch(url).catch(() => again(url + "/x"));
+retry(path(3));
+again("/v1/b");
+"""})[-4:], [("a.ts:4?", "GET", "", "/v1/a"), ("a.ts:4?", "GET", None, None), ("a.ts:5?", "GET", "", "/v1/b"), ("a.ts:5?", "GET", "", "/v1/b/x")])
+
+    def test_many_ways_to_one_request_do_not_stop_the_scan(self):
+        # Every function passes its value on 12 times, which makes 12 to the power of 9 ways to the last one.
+        layers = "".join(f"function f{n}(id: string) {{ {f'f{n + 1}(id); ' * 12}}}\n" for n in range(9))
+        # Each of these returns one of 12 results, which again lead to 12 others.
+        texts = "".join(f"const t{n} = (k: number): string => {'k ? ' + f't{n + 1}(k) : k ? ' * 5}t{n + 1}(1) : '/x';\n"
+                        for n in range(9))
+        found = requests({"a.ts": layers + "function f9(id: string) { fetch(`/v1/a/${id}`); }\n",
+                          "b.ts": texts + 'const t9 = (k: number) => "/v1/b";\nfetch(t0(1));\nfetch("/v1/c");\n'})
+        self.assertEqual((found[0], found[-1]), (("a.ts:10", "GET", "", "/v1/a/{}"), ("b.ts:12", "GET", "", "/v1/c")))
+
+    def test_tests_send_nothing_and_do_not_move_a_request(self):
+        show = "export const show = (id: string) => fetch(`/v1/orders/${id}`);\n"
+        check = 'import { show } from "../src/a";\nshow("order-1");\nfetch("/v1/b");\n'
+        self.assertEqual(requests({"src/a.ts": show, "src/a.test.ts": check, "src/a.spec.jsx": check,
+                                   "src/__tests__/b.ts": check, "src/latest.ts": show.replace("orders", "bills")}),
+                         [("src/a.ts:1", "GET", "", "/v1/orders/{}"), ("src/latest.ts:1", "GET", "", "/v1/bills/{}")])
+
+    def test_file_with_a_syntax_error_sends_nothing(self):
+        graph = scan({"a.ts": 'fetch("/v1/a");\nfunction ( {\n', "b.ts": 'fetch("/v1/b");\n'})
+        self.assertEqual([call["path"] for call in graph["http_calls"]], ["b.ts"])
+
+    def test_position_counts_bytes_and_points_at_the_call(self):
+        text = 'export function run() { const é = "😀"; return fetch("/v1/a"); }\n'
+        call = scan({"a.ts": text})["http_calls"][0]
+        self.assertEqual((call["line"], call["byte_column"]), (1, text.encode().index(b"fetch") + 1))
+
+    def test_map_says_whether_somebody_looked_for_requests(self):
+        self.assertEqual(scan({"a.ts": "export const a = 1;\n"})["http_calls"], [])
+        self.assertNotIn("http_calls", scan({"a.ts": 'fetch("/v1/a");\n'}, profile=False))
+
+
+def project(routes=(), calls=None):
+    """Build a map with routes and their handlers, and one function that sends the given requests."""
+    def extract(sources):
+        declarations = [("function", "screen", 1), *(("route", name, 1) for name in routes),
+                        *(("function", f"handle{number}", 1) for number, _ in enumerate(routes, 1))]
+        sites = [CallSite(number, None, f"handle{number}", 1, 1, 1, "route_handler") for number, _ in enumerate(routes, 1)]
+        facts = FileFacts("demo", declarations, call_sites=sites, diagnostics=[Diagnostic("note", 1, 1)],
+                          http_calls=None if calls is None else [HttpCall(0, 1, 1, *call) for call in calls])
+        return {"src/app.demo": BatchFileFacts(facts, tuple(
+            CallTarget("src/app.demo", number + len(routes)) for number, _ in enumerate(routes, 1)), (None,) * len(routes))}
+
+    return scan({"src/app.demo": "one line\n", "src/a.ts": 'import { b } from "./b";\nb();\n',
+                 "src/b.ts": "export function b() {}\n"}, profile=False,
+                adapters=(BatchAdapter("demo", frozenset({".demo"}), extract),))
+
+
+class LinkTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def link(self, maps, connections, **more):
+        """Run the command and return the joined map with the printed summary."""
+        for name, graph in maps.items():
+            (self.folder / f"{name}.json").write_text(json.dumps(graph), encoding="utf-8")
+        config = {"repositories": {name: f"{name}.json" for name in maps}, "connections": connections, **more}
+        (self.folder / "links.json").write_text(json.dumps(config), encoding="utf-8")
+        output = self.folder / "joined.json"
+        output.unlink(missing_ok=True)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            main(["link", "--config", str(self.folder / "links.json"), "--output", str(output)])
+        return json.loads(output.read_text(encoding="utf-8")), json.loads(printed.getvalue())
+
+    def outcome(self, routes, method, address, prefix=""):
+        """Link one request and name the route, or the reason with its candidates."""
+        graph, _ = self.link({"web": project(calls=[(method, "api", address)]), "shop": project(routes)},
+                             [{"from": "web", "base": "api", "to": "shop", "prefix": prefix}])
+        names = {node["id"]: node["name"] for node in graph["nodes"]}
+        linked = [names[edge["target"]] for edge in graph["edges"] if edge["relation"] == "requests"]
+        call, = graph["http_calls"]
+        self.assertEqual(call["resolution"], "resolved" if linked else "unresolved")
+        return linked[0] if linked else (call["reason"], *(names[name] for name in call.get("candidates", ())))
+
+    def test_request_reaches_the_code_behind_the_route(self):
+        web = project(calls=[("POST", "api", "/v1/orders/{}/pay")])
+        shop = project(["GET /v1/orders", "POST /v1/orders/{id}/pay"])
+        graph, summary = self.link({"web": web, "shop": shop}, [{"from": "web", "base": "api", "to": "shop"}])
+        output = str(self.folder / "joined.json")
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            main(["query", "--graph", output, "--symbol", "POST /v1/orders/{id}/pay", "--relation", "requests"])
+        found, = json.loads(printed.getvalue())["matches"]
+        sender, = found["incoming"]
+        self.assertEqual((sender["neighbor"]["name"], sender["neighbor"]["repository"], sender["edge"]["path"],
+                          sender["edge"]["line"], found["node"]["repository"]),
+                         ("screen", "web", "web/src/app.demo", 1, "shop"))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            main(["walk", "--graph", output, "--seed", sender["neighbor"]["id"], "--relation", "requests",
+                  "--relation", "calls"])
+        self.assertEqual([entry["node"]["name"] for entry in json.loads(printed.getvalue())["nodes"]],
+                         ["screen", "POST /v1/orders/{id}/pay", "handle2"])
+        self.assertEqual(summary["connections"], [
+            {"from": "web", "base": "api", "to": "shop", "prefix": "", "requests": 1, "linked": 1}])
+        self.assertEqual(summary["repositories"], {
+            "web": {"requests": 1, "routes": 0, "routes_requested": 0},
+            # Nobody looked for requests in this one, which differs from none.
+            "shop": {"requests": None, "routes": 2, "routes_requested": 1}})
+
+    def test_route_that_a_router_would_pick(self):
+        flows = ["GET /v1/flow/{id}", "GET /v1/flow/dashboard", "ANY /v1/logout", "GET /v1/list/", "GET /v1/both",
+                 "GET /v1/both/", "GET /a/{x}/c", "GET /a/b/{y}", "GET /"]
+        self.assertEqual(self.outcome(flows, "GET", "/a//c"), ("no_route",))
+        for method, address, expected in (
+                ("GET", "/v1/flow/{}", "GET /v1/flow/{id}"), ("GET", "/v1/flow/dashboard", "GET /v1/flow/dashboard"),
+                ("GET", "/v1/flow/new", "GET /v1/flow/{id}"), ("GET", "/v1/flow/x-{}", "GET /v1/flow/{id}"),
+                ("PUT", "/v1/logout", "ANY /v1/logout"), ("GET", "/v1/list", "GET /v1/list/"),
+                ("GET", "/v1/flow/dashboard/", "GET /v1/flow/dashboard"), ("GET", "/v1/both", "GET /v1/both"),
+                ("GET", "/v1/both/", "GET /v1/both/"), ("GET", "/a/b/c", "GET /a/b/{y}"),
+                ("POST", "/v1/flow/{}", ("no_route",)), ("GET", "/v1/flow", ("no_route",)),
+                ("GET", "/v1/flow/{}/x", ("no_route",)), ("GET", "/v1/flow//", ("no_route",))):
+            with self.subTest(f"{method} {address}"):
+                self.assertEqual(self.outcome(flows, method, address), expected)
+
+    def test_request_that_could_reach_several_routes_is_not_linked(self):
+        routes = ["GET /v1/doc/{id}/tables", "GET /v1/doc/{id}/stamps", "POST /v1/doc/{id}/tables", "GET /v1/a.b", "GET /v1/axb"]
+        tables, stamps, save, dotted, _ = routes
+        for method, address, expected in (
+                ("GET", "/v1/doc/{}/{}", ("uncertain_route", tables, stamps)),
+                ("GET", "/v1/doc/{}/{}s", ("uncertain_route", tables, stamps)),
+                ("GET", "/v1/doc/{}/t{}", ("uncertain_route", tables)), (None, "/v1/doc/7/tables", ("uncertain_route", tables, save)),
+                (None, "/v1/doc", ("no_route",)), ("GET", "/v1/{}c", ("no_route",)), ("GET", "/v1/a.{}", ("uncertain_route", dotted))):
+            with self.subTest(f"{method} {address}"):
+                self.assertEqual(self.outcome(routes, method, address), expected)
+        self.assertEqual(self.outcome(["GET /v1/a", "GET /v1/a"], "GET", "/v1/a"), ("uncertain_route", "GET /v1/a", "GET /v1/a"))
+
+    def test_prefix_that_the_server_address_already_contains(self):
+        self.assertEqual(self.outcome(["GET /v1/a"], "GET", "/a", "/v1"), "GET /v1/a")
+        self.assertEqual(self.outcome(["GET /v1/a"], "GET", "/v1/a", "/v1"), ("no_route",))
+
+    def test_every_request_has_one_outcome_and_missing_routes_are_listed(self):
+        calls = [("GET", "api", "/v1/a", True), ("GET", "api", "/v1/{}", True), ("GET", "api", "/v2/a"),
+                 (None, "api", "/v1/a"), ("GET", None, None), ("GET", "other", "/v1/a"), ("GET", "", "/v9")]
+        graph, summary = self.link({"web": project(calls=calls), "shop": project(["GET /v1/a", "GET /v1/b"])},
+                                   [{"from": "web", "base": "api", "to": "shop"}])
+        self.assertEqual([call.get("reason", "linked") for call in graph["http_calls"]], [
+            "linked", "uncertain_route", "no_route", "uncertain_route", "dynamic_address", "not_connected", "not_connected"])
+        self.assertEqual([edge.get("conditional") for edge in graph["edges"] if edge["relation"] == "requests"], [True])
+        self.assertEqual(summary["connections"], [{"from": "web", "base": "api", "to": "shop", "prefix": "", "requests": 4,
+                                                   "linked": 1, "no_route": 1, "uncertain_route": 2}])
+        self.assertEqual(summary["no_route"], [{"at": "web/src/app.demo:1", "request": "GET /v2/a", "to": "shop"}])
+        self.assertEqual(summary["dynamic_address"], {"web": 1})
+
+    def test_unknown_server_address_gets_a_suggestion_and_no_link(self):
+        calls = [("GET", "api", "/orders"), ("GET", "api", "/orders/{}"), ("GET", "api", "/v1/orders"), ("GET", "", "/zzz")]
+        graph, summary = self.link({"web": project(calls=calls), "shop": project(["GET /v1/orders", "GET /v1/orders/{id}"]),
+                                    "mail": project(["GET /v1/orders"])}, [])
+        self.assertEqual(summary["not_connected"], [
+            {"from": "web", "base": "api", "requests": 3, "suggestion": {"to": "shop", "prefix": "/v1", "would_link": 2}},
+            {"from": "web", "base": "", "requests": 1, "suggestion": None}])
+        self.assertEqual([edge for edge in graph["edges"] if edge["relation"] == "requests"], [])
+
+    def test_joined_map_keeps_every_fact_of_each_map_apart(self):
+        web, shop = project(calls=[]), project(["GET /v1/a"], calls=[])
+        graph, _ = self.link({"web": web, "shop": shop}, [])
+        for key in ("nodes", "edges", "call_sites", "diagnostics"):
+            self.assertEqual(len(graph[key]), len(web[key]) + len(shop[key]), key)
+        ids = [node["id"] for node in graph["nodes"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(all(edge[end] in set(ids) for edge in graph["edges"] for end in ("source", "target")))
+        self.assertTrue(all(site["caller"] in set(ids) for site in graph["call_sites"]))
+        self.assertEqual({node["path"].split("/")[0] for node in graph["nodes"]}, {"web", "shop"})
+        self.assertEqual({entry["path"] for entry in graph["diagnostics"]}, {"web/src/app.demo", "shop/src/app.demo"})
+        imports = [entry for node in graph["nodes"] for entry in node.get("module_references", ())]
+        self.assertEqual({entry["target_path"] for entry in imports}, {"web/src/b.ts", "shop/src/b.ts"})
+        kept = graph["provenance"]["repositories"]
+        self.assertEqual({name: entry["provenance"] for name, entry in kept.items()},
+                         {"web": web["provenance"], "shop": shop["provenance"]})
+        self.assertEqual(graph["provenance"]["sources"]["web/src/b.ts"], web["provenance"]["sources"]["src/b.ts"])
+
+    def test_same_maps_give_the_same_bytes_and_no_file_is_replaced(self):
+        maps = {"web": project(calls=[("GET", "api", "/v1/a")]), "shop": project(["GET /v1/a"])}
+        connections = [{"from": "web", "base": "api", "to": "shop"}]
+        self.link(maps, connections)
+        first = (self.folder / "joined.json").read_bytes()
+        self.link(maps, connections)
+        self.assertEqual((self.folder / "joined.json").read_bytes(), first)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main(["link", "--config", str(self.folder / "links.json"), "--output", str(self.folder / "joined.json")])
+        self.assertEqual((self.folder / "joined.json").read_bytes(), first)
+
+    def test_unusable_connection_files_are_refused(self):
+        maps = {"web": project(calls=[]), "shop": project(["GET /v1/a"])}
+        good = {"from": "web", "base": "api", "to": "shop"}
+        for reason, connections, more in (
+                ("unknown repository", [{**good, "to": "mail"}], {}), ("unknown repository", [{**good, "from": "mail"}], {}),
+                ("prefix", [{**good, "prefix": "v1"}], {}), ("prefix", [{**good, "prefix": "/v1/"}], {}),
+                ("connection", [{"from": "web", "to": "shop"}], {}), ("connection", [{**good, "url": "x"}], {}),
+                ("twice", [good, {**good, "prefix": "/v1"}], {}), ("connection", ["web"], {}),
+                ("repositories", [], {"repositories": {}}), ("repositories", [], {"repositories": {"a/b": "web.json"}}),
+                ("repositories", [], {"repositories": ["web.json"]}), ("only", [], {"other": 1}),
+                ("source map", [], {"repositories": {"web": "links.json"}}),
+                ("No such file", [], {"repositories": {"web": "none.json"}})):
+            with self.subTest(reason=reason, connections=connections, more=more):
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
+                    self.link(maps, connections, **more)
+                self.assertIn(reason, errors.getvalue())
+                self.assertFalse((self.folder / "joined.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -76,6 +76,19 @@ and its quoted content is committed in `HEAD` (allowing CRLF/LF checkout differe
 Add `--exclude "*_test.go"` to leave out files, or `--language vi` for
 Vietnamese labels.
 
+When a project has several repositories, build one map for each, then join
+them. A request that a user interface sends then leads to the route of the
+server that receives it, and the summary lists requests without a route.
+
+```text
+python -m tools.source_map link --config links.json --output joined.json
+```
+
+The file `links.json` names the maps and says which repository answers at each
+server address. Start without `connections`: the command suggests them. See the
+[design](docs/specs/2026-12-28-cross-repository-links.md) for the format and
+the limits.
+
 ## Try the unreleased knowledge workflow
 
 The repository contains a candidate for building and reading reviewed knowledge.

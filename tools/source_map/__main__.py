@@ -6,6 +6,7 @@ from pathlib import Path
 from subprocess import CalledProcessError
 
 from tools.source_map.adapters.catalog import PROFILES, load_batch_profiles
+from tools.source_map.link import link_maps
 from tools.source_map.navigation import find_nodes, walk
 from tools.source_map.pipeline.build import build_graph
 from tools.source_map.resolution import summarize
@@ -99,6 +100,11 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
                       help="leave out matching paths, for example *_test.go; repeat as needed")
     view.add_argument("--language", choices=sorted(LABELS), default="en", help="language of the page labels")
 
+    link = commands.add_parser("link", help="join the maps of several repositories by their HTTP requests and routes")
+    link.add_argument("--config", type=Path, required=True,
+                      help="JSON file with the map of each repository and the repository behind each server address")
+    link.add_argument("--output", type=Path, required=True, help="new JSON file; never overwritten")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
@@ -110,6 +116,11 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
             # Use exclusive creation so a generated snapshot cannot replace an existing file.
             with args.output.open("x", encoding="utf-8", newline="\n") as output:
                 output.write(_json(graph))
+        elif args.command == "link":
+            graph, result = link_maps(args.config)
+            with args.output.open("x", encoding="utf-8", newline="\n") as output:
+                output.write(_json(graph))
+            print(_json(result), end="")
         else:
             graph = _read_graph(args.graph)
             if args.command == "find":

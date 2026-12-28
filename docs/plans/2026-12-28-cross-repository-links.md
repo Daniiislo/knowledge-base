@@ -1,0 +1,45 @@
+# Links between repositories plan
+
+Status: approved by the owner on 2026-12-28. Slice A is done; slices B to D are not started. Implements the [spec](../specs/2026-12-28-cross-repository-links.md). [Vietnamese companion](2026-12-28-cross-repository-links.vi.md).
+
+Each slice can be verified alone and ends with a reviewable diff.
+
+| Slice | Surfaces | Done when |
+| --- | --- | --- |
+| A1. Requests in the map | `adapters/javascript/compiler/helper.cjs`, `adapter.py`, `models.py`, `pipeline/batch.py`, `pipeline/assemble.py` | Each request form and wrapper case passes. |
+| A2. Join | `tools/source_map/link.py`, `__main__.py` | Matching, outcomes, suggestions and invalid files pass, and acceptance items 2 to 6 have a result. |
+| B. Page | `view.py`, `view.html` | One page draws the joined map and follows a request into the other repository. |
+| C. Server to server | `adapters/golang/compiler` | Requests between the two private servers are linked. |
+| D. Remaining addresses | Both compiler helpers | Addresses passed as a component property and routes from a table are linked or reported. |
+
+- Write failing tests first. Test through `build`, `link` and `query`.
+- Keep single-use logic inline.
+- Slice A needs the routes of the [Go source map](2026-12-27-go-source-map.md), so it lands together with or after its slice 3.
+
+| Risk | Response |
+| --- | --- |
+| A request is linked to a wrong route. | Link only one clear match. List candidates otherwise. Check a random sample by hand. |
+| An address in the source looks fixed but changes at run time. | Follow constants only. A variable that can be assigned again counts as unknown. |
+| Different maps are from different versions. | Keep each provenance and describe `no_route` as a lead. |
+| Maintainers write a wrong connection. | Print how many requests each connection links and suggest a better one for a base without a connection. |
+
+## Checkpoint
+
+- Measured before the design with a throwaway script: 211 of 257 requests of one private user interface fit exactly one route of its server, and 52 of 74 in a second pair. 16 of 18 requests between two servers fit after adding the prefix that the setting contains.
+- Slice A tests: 25 new tests pass on macOS arm64 with Python 3.13, Node 22 and TypeScript 5.7. Breaking any of 29 rules makes at least one test fail. The existing suite, now with the TypeScript tests switched on, has the same failures as `main`, and the 69 Go tests pass.
+- Slice A on the private projects: all 30 requests that were read by hand before the implementation have the expected outcome, and 30 more random links are right.
+
+| Requests | First user interface | Second user interface |
+| --- | ---: | ---: |
+| Found | 288 | 85 |
+| Linked to one route | 247 | 64 |
+| `dynamic_address` | 16 | 12 |
+| `no_route` | 20 | 6 |
+| `uncertain_route` | 1 | 3 |
+| `not_connected` | 4 | 0 |
+
+- 18 of the 20 requests without a route use the routes that the server registers from a table. The other two and the 6 of the second interface have no route in the checked version of the server.
+- Nodes, edges and call sites of both user interface maps equal those of `main`. Two scans and two joins gave identical bytes. Without a connection file entry, the suggestion named the right server for each user interface.
+- Found while testing: a wide call tree stopped the scan, and an invisible character in a base made it fail. Both have a test. 1,440 randomly damaged source files did not stop the reader.
+- Not run: Windows, Python 3.14, other Node or TypeScript versions, a runtime comparison with Graphify, and the installed plugin.
+- Next action: owner reviews the slice A diff, then slice B.

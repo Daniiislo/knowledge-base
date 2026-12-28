@@ -143,6 +143,14 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
                 }
             )
 
+        # The list exists only when an adapter looked for requests, so a reader can tell "none" from "not read".
+        if facts.http_calls is not None:
+            graph.setdefault("http_calls", []).extend(
+                {"caller": file_id if call.caller_index is None else symbol_ids[call.caller_index], "path": relative,
+                 "line": call.line, "byte_column": call.byte_column, "method": call.method, "base": call.base,
+                 "address": call.address, **({"conditional": True} if call.conditional else {})}
+                for call in facts.http_calls)
+
         if isinstance(record, BatchFileFacts):
             batch_calls.extend(zip(
                 graph["call_sites"][first_call:], record.targets, record.reasons, strict=True,

@@ -1,0 +1,45 @@
+# Kế hoạch liên kết giữa các repo
+
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A đã xong; phần B đến phần D chưa bắt đầu. Kế hoạch này thực hiện [spec](../specs/2026-12-28-cross-repository-links.vi.md). [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn.
+
+Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để review.
+
+| Phần | Nơi thay đổi | Xong khi |
+| --- | --- | --- |
+| A1. Yêu cầu trong map | `adapters/javascript/compiler/helper.cjs`, `adapter.py`, `models.py`, `pipeline/batch.py`, `pipeline/assemble.py` | Mọi trường hợp về dạng yêu cầu và hàm bọc đều đạt. |
+| A2. Ghép | `tools/source_map/link.py`, `__main__.py` | Quy tắc ghép, kết quả, gợi ý và file không hợp lệ đều đạt, và tiêu chí chấp nhận 2 đến 6 có kết quả. |
+| B. Trang xem | `view.py`, `view.html` | Một trang vẽ map đã ghép và đi theo yêu cầu sang repo khác. |
+| C. Server tới server | `adapters/golang/compiler` | Các yêu cầu giữa hai server riêng tư được liên kết. |
+| D. Các địa chỉ còn lại | Cả hai chương trình phụ của compiler | Địa chỉ truyền qua thuộc tính của component và route từ bảng được liên kết hoặc được báo lại. |
+
+- Viết test không đạt trước. Test qua `build`, `link` và `query`.
+- Giữ logic chỉ dùng một lần tại chỗ.
+- Phần A cần các route của [source map cho Go](2026-12-27-go-source-map.vi.md), nên nó vào cùng lúc hoặc sau phần 3 của kế hoạch đó.
+
+| Rủi ro | Cách xử lý |
+| --- | --- |
+| Yêu cầu bị liên kết sai route. | Chỉ liên kết khi có một kết quả rõ ràng. Nếu không thì liệt kê ứng viên. Kiểm tra bằng tay một mẫu ngẫu nhiên. |
+| Địa chỉ trong mã nguồn trông cố định nhưng đổi lúc chạy. | Chỉ đi theo hằng. Biến có thể gán lại được tính là chưa biết. |
+| Các map thuộc phiên bản khác nhau. | Giữ provenance của từng map và mô tả `no_route` là đầu mối. |
+| Maintainer khai báo sai kết nối. | In số yêu cầu mà mỗi kết nối ghép được và gợi ý kết nối phù hợp hơn cho base chưa được kết nối. |
+
+## Điểm dừng
+
+- Đã đo trước khi thiết kế bằng một script dùng một lần: 211 trong 257 yêu cầu của một giao diện riêng tư khớp đúng một route của server, và 52 trong 74 ở cặp thứ hai. 16 trong 18 yêu cầu giữa hai server khớp sau khi thêm prefix nằm trong thiết lập.
+- Test phần A: 25 test mới đạt trên macOS arm64 với Python 3.13, Node 22 và TypeScript 5.7. Làm hỏng bất kỳ quy tắc nào trong 29 quy tắc đều khiến ít nhất một test không đạt. Bộ test có sẵn, nay bật thêm các test TypeScript, cho cùng danh sách lỗi như `main`, và 69 test Go đều đạt.
+- Phần A trên các dự án riêng tư: cả 30 yêu cầu được đọc bằng tay trước khi viết code đều có kết quả như dự kiến, và thêm 30 liên kết ngẫu nhiên đều đúng.
+
+| Yêu cầu | Giao diện thứ nhất | Giao diện thứ hai |
+| --- | ---: | ---: |
+| Tìm thấy | 288 | 85 |
+| Đã liên kết với một route | 247 | 64 |
+| `dynamic_address` | 16 | 12 |
+| `no_route` | 20 | 6 |
+| `uncertain_route` | 1 | 3 |
+| `not_connected` | 4 | 0 |
+
+- 18 trong 20 yêu cầu không có route dùng các route mà server đăng ký từ một bảng. Hai yêu cầu còn lại và 6 yêu cầu của giao diện thứ hai không có route trong phiên bản server đã kiểm tra.
+- Node, cạnh và lời gọi trong map của cả hai giao diện giống hệt `main`. Hai lần quét và hai lần ghép cho byte giống hệt. Khi chưa khai báo kết nối, gợi ý nêu đúng server cho từng giao diện.
+- Phát hiện khi test: cây lời gọi rộng làm dừng lần quét, và ký tự vô hình trong base làm lần quét lỗi. Cả hai đã có test. 1.440 file nguồn bị làm hỏng ngẫu nhiên không làm dừng bộ đọc.
+- Chưa chạy: Windows, Python 3.14, các phiên bản Node hoặc TypeScript khác, so sánh khi chạy với Graphify, và plugin đã cài.
+- Việc tiếp theo: chủ dự án xem diff của phần A, sau đó làm phần B.

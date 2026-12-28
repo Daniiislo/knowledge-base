@@ -77,6 +77,7 @@ def _validate(adapter: BatchAdapter, records: dict[str, BatchFileFacts]) -> None
             if not isinstance(ref, ModuleReference) or (ref.target_path is not None and ref.target_path not in records):
                 raise ValueError("Batch adapter returned a module reference outside its approved inputs")
         local_indexes = [site.caller_index for site in facts.call_sites if site.caller_index is not None]
+        local_indexes += [call.caller_index for call in facts.http_calls or () if call.caller_index is not None]
         local_indexes += [index for owner, member, _ in facts.relationships for index in (owner, member)]
         local_indexes += [index for _, _, indexes in facts.namespace_memberships for index in indexes]
         if any(not _index(index, count) for index in local_indexes):
