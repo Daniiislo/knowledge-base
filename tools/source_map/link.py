@@ -9,28 +9,50 @@ import re
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _PREFIX = re.compile(r"(?:/[^/?#{}]+)*")
+_PART = re.compile(r"[^/]+|(?<=/)(?=/)")
+# What a route parameter accepts. None stands for a rule that this command cannot check.
+_ACCEPTED = {"integer": r"[+-]?\d+", "boolean": "(?i:true|false)", "letters": "[A-Za-z]+", "version": r"\d[\w.-]*",
+             "guid": r"[{(]?[0-9A-Fa-f]{8}(?:-?[0-9A-Fa-f]{4}){3}-?[0-9A-Fa-f]{12}[)}]?", "other": None}
 
 
-def _receivers(routes: list[tuple[str, str, str]], method: str | None, address: str) -> tuple[list[str], bool]:
+def _receivers(routes: list[tuple[str, str, str, dict]], method: str | None, address: str) -> tuple[list[str], bool]:
     """Return the routes that can receive a request, and whether it is certain that the first one does."""
-    wanted = address.strip("/").split("/")
+    wanted = _PART.findall(address.strip("/"))
     certain, possible = [], []
-    for verb, pattern, name in routes:
-        parts = pattern.strip("/").split("/")
-        if len(parts) != len(wanted) or method is not None and verb not in (method, "ANY"):
+    for verb, pattern, name, rules in routes:
+        if method is not None and verb not in (method, "ANY"):
             continue
+        parts = _PART.findall(pattern.strip("/"))
+        # The last parts of a route can be optional, as in {id?}, or take the whole rest, as in {*path}.
+        rest = bool(parts) and parts[-1].startswith("{*")
+        parts = parts[:-1] if rest else parts
+        while len(parts) > len(wanted) and parts[-1].endswith("?}"):
+            parts = parts[:-1]
+        if len(parts) > len(wanted) or len(parts) < len(wanted) and not rest:
+            continue
+        flags = re.IGNORECASE if rules.get("ignore_case") else 0
         rank, sure = [], method is not None
         for have, want in zip(parts, wanted):
-            if have.startswith("{") and have.endswith("}") and want:
-                rank.append(1)
-            elif have == want:
-                rank.append(0)
-            elif "{}" in want and re.fullmatch(".*".join(map(re.escape, want.split("{}"))), have):
+            # The pieces of fixed text around the parameters. Without a parameter there is only one piece.
+            pieces = re.split(r"\{[^{}]*\}", have)
+            limits = [_ACCEPTED.get(rules["accepts"].get(key)) if key in rules.get("accepts", {}) else ".+"
+                      for key in re.findall(r"\{([^{}?]*)\??\}", have)]
+            shape = re.escape(pieces[0]) + "".join(f"({limit or '.+'})" + re.escape(piece) for limit, piece in zip(limits, pieces[1:]))
+            if not want:
+                break
+            if re.fullmatch(shape, want, flags) and "{}" not in want or re.fullmatch("{}".join(map(re.escape, pieces)), want, flags):
+                rank.append(0 if len(pieces) == 1 else 1 if any(pieces) else 2)
+                # Nobody checked this text against a rule that is not known.
+                sure = sure and (None not in limits or "{}" in want)
+            elif "{}" in want and (pieces == ["", ""] or re.fullmatch(".*".join(map(re.escape, want.split("{}"))), have, flags)):
                 # The run-time value can be this text, but nobody knows.
-                sure = False
+                rank.append(2)
+                sure = sure and limits == [".+"]
             else:
                 break
         else:
+            if rest:
+                rank.append(3)
             # A router prefers fixed text at the first difference. A slash at the end decides only between equals.
             rank.append(pattern.endswith("/") != address.endswith("/"))
             (certain if sure else possible).append((rank, name))
@@ -88,7 +110,7 @@ def link_maps(config_path: Path) -> tuple[dict, dict]:
             entries.extend(rename(graph.get(key, [])))
         for node in joined["nodes"][-len(graph["nodes"]):] if graph["nodes"] else ():
             node["repository"] = name
-        routes[name] = [(*node["name"].split(" ", 1), renamed[node["id"]]) for node in graph["nodes"] if node["kind"] == "route"]
+        routes[name] = [(*node["name"].split(" ", 1), renamed[node["id"]], node) for node in graph["nodes"] if node["kind"] == "route"]
         looked[name] = "http_calls" in graph
         provenance = graph.get("provenance")
         origin[name] = {"map": hashlib.sha256(data).hexdigest(), "provenance": provenance}
@@ -132,9 +154,9 @@ def link_maps(config_path: Path) -> tuple[dict, dict]:
     for (sender, base), calls in open_bases.items():
         best = None
         for receiver, known in routes.items():
-            patterns = {route: pattern for _, pattern, route in known}
+            patterns = {route: pattern for _, pattern, route, _ in known}
             prefixes = {""}
-            for _, pattern, _ in known:
+            for _, pattern, _, _ in known:
                 parts = pattern.split("/")
                 prefixes |= {"/".join(parts[:end]) for end in (2, 3) if end < len(parts) and "{" not in "".join(parts[:end])}
             for prefix in sorted(prefixes, key=lambda text: (len(text), text)):
@@ -143,7 +165,7 @@ def link_maps(config_path: Path) -> tuple[dict, dict]:
                     found, certain = _receivers(known, call["method"], prefix + call["address"])
                     # A route parameter accepts any text, so it is no sign that this is the right server.
                     start = f"{prefix}/{call['address'].split('/')[1]}"
-                    linked += certain and f"{patterns[found[0]]}/".startswith(f"{start}/")
+                    linked += certain and f"{patterns[found[0]]}/".casefold().startswith(f"{start}/".casefold())
                 if linked and (best is None or linked > best["would_link"]):
                     best = {"to": receiver, "prefix": prefix, "would_link": linked}
         suggestions.append({"from": sender, "base": base, "requests": len(calls), "suggestion": best})
@@ -152,7 +174,7 @@ def link_maps(config_path: Path) -> tuple[dict, dict]:
     summary = {
         "status": "created",
         "repositories": {name: {"requests": senders[name] if looked[name] else None, "routes": len(routes[name]),
-                                "routes_requested": sum(route in requested for _, _, route in routes[name])}
+                                "routes_requested": sum(route in requested for _, _, route, _ in routes[name])}
                          for name in repositories},
         "connections": [{"from": sender, "base": base, "to": connected[sender, base][0], "prefix": connected[sender, base][1],
                          "requests": 0, "linked": 0, **count} for (sender, base), count in counts.items()],

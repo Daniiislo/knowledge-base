@@ -411,6 +411,54 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(call["resolution"], "resolved" if linked else "unresolved")
         return linked[0] if linked else (call["reason"], *(names[name] for name in call.get("candidates", ())))
 
+    def test_rules_of_asp_net_decide_where_a_request_fits(self):
+        def fits(routes, address, **rules):
+            graph = project(routes)
+            for node in graph["nodes"]:
+                if node["kind"] == "route":
+                    node.update({"ignore_case": True, **rules})
+            joined, _ = self.link({"web": project(calls=[("GET", "api", address)]), "shop": graph},
+                                  [{"from": "web", "base": "api", "to": "shop"}])
+            names = {node["id"]: node["name"] for node in joined["nodes"]}
+            call, = joined["http_calls"]
+            return next((names[edge["target"]] for edge in joined["edges"] if edge["relation"] == "requests"), call.get("reason"))
+
+        # Upper and lower case are equal, but only for a server that says so.
+        self.assertEqual(fits(["GET /api/Orders/Open"], "/API/orders/open/"), "GET /api/Orders/Open")
+        self.assertEqual(self.outcome(["GET /api/Orders"], "GET", "/api/orders"), ("no_route",))
+        # The last parts can be left out.
+        for address in ("/Home/Index", "/home/index/{}", "/home/index/7"):
+            self.assertEqual(fits(["GET /Home/Index/{id?}"], address), "GET /Home/Index/{id?}")
+        self.assertEqual(fits(["GET /Home/Index/{id?}"], "/home"), "no_route")
+        self.assertEqual(fits(["GET /{id?}"], "/"), "GET /{id?}")
+        # A rest takes any number of parts, and every other route comes first.
+        several = ["GET /files/{*path}", "GET /files/{id}", "GET /files/v{version}", "GET /files/all"]
+        for address, route in (("/files", 0), ("/files/a/b", 0), ("/files/x", 1), ("/files/v2", 2), ("/files/v{}", 2), ("/files/all", 3)):
+            self.assertEqual(fits(several, address), several[route], address)
+        # A parameter can refuse a text.
+        for kind, good, bad in (("integer", "12", "new"), ("guid", "0f8fad5b-d9cb-469f-a165-70867728950e", "x"), ("boolean", "True", "1"),
+                                ("letters", "abc", "a1"), ("version", "1.0", "x")):
+            self.assertEqual(fits(["GET /a/{id}"], f"/a/{good}", accepts={"id": kind}), "GET /a/{id}", kind)
+            self.assertEqual(fits(["GET /a/{id}"], f"/a/{bad}", accepts={"id": kind}), "no_route", kind)
+        self.assertEqual(fits(["GET /a/{id}"], "/a/{}", accepts={"id": "integer"}), "GET /a/{id}")
+        self.assertEqual(fits(["GET /a/{id}"], "/a/x", accepts={"id": "other"}), "uncertain_route")
+        self.assertEqual(fits(["GET /a/{id}"], "/a/x-{}", accepts={"id": "integer"}), "uncertain_route")
+        self.assertEqual(fits(["GET /a/v{id}"], "/a/vx", accepts={"id": "version"}), "no_route")
+
+    def test_one_repository_can_hold_the_sender_and_the_server(self):
+        graph, summary = self.link({"shop": project(["GET /orders"], [("GET", "http://orders", "/orders")])},
+                                   [{"from": "shop", "base": "http://orders", "to": "shop"}])
+        names = {node["id"]: node["name"] for node in graph["nodes"]}
+        self.assertEqual([(names[edge["source"]], names[edge["target"]]) for edge in graph["edges"] if edge["relation"] == "requests"],
+                         [("screen", "GET /orders")])
+
+    def test_suggestion_ignores_case_where_the_server_does(self):
+        shop = project(["GET /api/Orders/{id}"])
+        for node in shop["nodes"]:
+            node["ignore_case"] = True
+        _, summary = self.link({"web": project(calls=[("GET", "api", "/orders/{}")]), "shop": shop}, [])
+        self.assertEqual(summary["not_connected"][0]["suggestion"], {"to": "shop", "prefix": "/api", "would_link": 1})
+
     def test_request_reaches_the_code_behind_the_route(self):
         web = project(calls=[("POST", "api", "/v1/orders/{}/pay")])
         shop = project(["GET /v1/orders", "POST /v1/orders/{id}/pay"])
