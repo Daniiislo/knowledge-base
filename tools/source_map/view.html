@@ -627,10 +627,10 @@ function buildNetwork() {
   }
   const clip = (text, length, fromEnd) => text.length <= length ? text : fromEnd ? "…" + text.slice(1 - length) : text.slice(0, length - 1) + "…";
   for (const number of level.keys()) {
-    const entry = FUNCTIONS[number], cut = entry.folder.indexOf("/");
+    const entry = FUNCTIONS[number], slash = entry.folder.indexOf("/");
     // The end of a route says the most. In a joined map the repository stays readable in front of a shortened folder.
     const [, method, address] = /^([A-Z]+ )(\/.*)$/.exec(entry.name) ?? [];
-    const repository = joined && cut > 0 ? entry.folder.slice(0, cut + 1) : "";
+    const repository = joined && slash > 0 ? entry.folder.slice(0, slash + 1) : "";
     const place = repository + clip(entry.folder.slice(repository.length), (entry.interface ? 25 : 36) - repository.length, true);
     const box = el("g", { transform: `translate(${x(number)} ${y.get(number)})`, role: "button", tabindex: 0,
       "aria-label": `${entry.name}, ${entry.folder}`, onclick: () => { if (!dragged) select(number); } },

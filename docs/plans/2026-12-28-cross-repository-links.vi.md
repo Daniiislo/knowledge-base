@@ -1,6 +1,6 @@
 # Kế hoạch liên kết giữa các repo
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A và phần B đã xong; phần C và phần D chưa bắt đầu. Kế hoạch này thực hiện [spec](../specs/2026-12-28-cross-repository-links.vi.md). [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn.
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A đến phần C đã xong; phần D chưa bắt đầu. Kế hoạch này thực hiện [spec](../specs/2026-12-28-cross-repository-links.vi.md). [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn.
 
 Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để review.
 
@@ -9,7 +9,7 @@ Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để 
 | A1. Yêu cầu trong map | `adapters/javascript/compiler/helper.cjs`, `adapter.py`, `models.py`, `pipeline/batch.py`, `pipeline/assemble.py` | Mọi trường hợp về dạng yêu cầu và hàm bọc đều đạt. |
 | A2. Ghép | `tools/source_map/link.py`, `__main__.py` | Quy tắc ghép, kết quả, gợi ý và file không hợp lệ đều đạt, và tiêu chí chấp nhận 2 đến 6 có kết quả. |
 | B. Trang xem | `view.py`, `view.html` | Một trang vẽ map đã ghép và đi theo yêu cầu sang repo khác. |
-| C. Server tới server | `adapters/golang/compiler` | Các yêu cầu giữa hai server riêng tư được liên kết. |
+| C. Server tới server | `adapters/golang/compiler/requests.go`, `main.go`, `adapters/golang/adapter.py`, `pipeline/batch.py` | Các yêu cầu giữa hai server riêng tư được liên kết. |
 | D. Các địa chỉ còn lại | Cả hai chương trình phụ của compiler | Địa chỉ truyền qua thuộc tính của component và route từ bảng được liên kết hoặc được báo lại. |
 
 - Viết test không đạt trước. Test qua `build`, `link` và `query`.
@@ -47,4 +47,10 @@ Mỗi phần kiểm tra được riêng và kết thúc bằng một diff để 
 - Hình của một repo đơn giữ nguyên mọi vị trí, màu và nhãn.
 - Phát hiện khi xem trang: số dòng rời khỏi cột của nó khi cuộn ngang một dòng dài. Nay mọi dòng có cùng độ rộng.
 - Chưa chạy cho phần B: trình duyệt khác, và kiểm tra các phần mới bằng bàn phím hoặc trình đọc màn hình.
-- Việc tiếp theo: chủ dự án xem diff của phần A và phần B, sau đó làm phần C.
+- Test phần C: 9 test Go mới đạt với Go 1.26.0. Làm hỏng bất kỳ quy tắc nào trong 20 quy tắc đều khiến một test không đạt hoặc quá thời gian. 69 test Go trước đó đều đạt, và bộ test cho cùng danh sách lỗi như `main`.
+- Phần C trên hai server riêng tư: map có đủ 45 yêu cầu đã được liệt kê bằng tay trước khi viết code, đúng cả method, base và địa chỉ. Map có thêm một yêu cầu đã đọc từ trước nhưng bị bỏ sót khỏi danh sách. Cả 18 yêu cầu từ server thứ nhất sang server thứ hai đều được liên kết, và cả 4 yêu cầu theo chiều ngược lại cũng vậy. Lệnh tự gợi ý được cả hai kết nối, gồm cả prefix.
+- 14 và 5 yêu cầu của hai server có địa chỉ lấy từ cơ sở dữ liệu, link lưu trữ đã ký hoặc một hàm mà bộ đọc không đi theo. 5 yêu cầu đi tới dịch vụ nằm ngoài bốn repo.
+- Node, cạnh và lời gọi trong map của hai server không đổi. Hai lần quét cho byte giống hệt. 1.080 file bị làm hỏng ngẫu nhiên không làm dừng chương trình phụ.
+- Phát hiện khi test phần C: nút +N của kiểu mạng đã biến mất từ phần B. Nút đã trở lại, và 114 mạng của một repo đơn giống hệt trước phần B, kể cả các nút.
+- Chưa chạy cho phần C: Windows, Python 3.14 và các phiên bản Go ngoài 1.26.
+- Việc tiếp theo: chủ dự án xem diff của phần A đến phần C, sau đó làm phần D.

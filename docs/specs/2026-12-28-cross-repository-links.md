@@ -1,6 +1,6 @@
 # Links between repositories
 
-Status: approved by the owner on 2026-12-28. Slices A and B are implemented; see the plan's checkpoint. [Vietnamese companion](2026-12-28-cross-repository-links.vi.md). [Plan](../plans/2026-12-28-cross-repository-links.md).
+Status: approved by the owner on 2026-12-28. Slices A to C are implemented; see the plan's checkpoint. [Vietnamese companion](2026-12-28-cross-repository-links.vi.md). [Plan](../plans/2026-12-28-cross-repository-links.md).
 
 This spec follows the [product architecture](../PRODUCT_DESIGN.md) and the [layout decision](../decisions/2026-12-18-source-map-layout.md). It builds on the routes of the [Go source map](2026-12-27-go-source-map.md).
 
@@ -29,19 +29,27 @@ The links locate code. They do not explain a rule and are not evidence of one.
 An adapter that reads HTTP requests adds the list `http_calls` to the map. A map without the list says that nobody looked, which differs from an empty list. Each entry has the calling function, the position, and:
 
 - `method`, or null when the source does not settle it;
-- `base`, the source text of the expression that holds the server address, such as `window.backendUrl`; the origin for a full address; empty for an address on the same server;
+- `base`, a name for the server address: the source text such as `window.backendUrl`, or the name of a setting in Go; the origin for a full address; empty for an address on the same server;
 - `address`, the path with `{}` for each part that is only known at run time, without query and fragment; null when the source does not settle it;
 - `conditional`, when the call can send different requests. Each one has its own entry.
 
-The first version reads `fetch` and `axios` with the TypeScript compiler:
+Two rules hold for every language:
+
+- A function that passes its own parameter on as the address or method is a wrapper. Record the request at the caller that supplies fixed text, not inside the wrapper. When callers add only run-time values, such as an ID, the request stays at the function that holds the address.
+- Test files and code with a syntax error send no requests. The number of definitions and callers that the reader follows is limited, so a wide call tree cannot stop a scan. What is left open counts as unknown.
+
+The TypeScript adapter reads `fetch` and `axios`:
 
 - Follow constants, templates, joined text and functions that return an address, across files.
-- A function that passes its own parameter on as the address or method is a wrapper. Record the request at the caller that supplies fixed text, not inside the wrapper. When callers add only run-time values, such as an ID, the request stays at the function that holds the address.
 - Evaluate a condition once, so `id ? put(a) : post(b)` never becomes `put(b)`.
 - When a value is one of a few fixed texts by its type, record one request for each.
 - A name counts as `axios` only when it is imported from that package, and as `fetch` only when the project does not declare it.
-- Test files and files with a syntax error send no requests. The map already reports the syntax error.
-- The number of definitions and callers that the reader follows is limited, so a wide call tree cannot stop a scan. What is left open counts as unknown.
+
+The Go adapter reads the package `net/http`: `NewRequest`, `NewRequestWithContext`, and `Get`, `Head`, `Post` and `PostForm` of the package and of `Client`:
+
+- Follow constants, joined text, `fmt.Sprintf`, trimmed slashes and functions with one result, across packages.
+- Follow a variable or a struct field only when the approved code gives it a value in exactly one place and never takes its address. Adding a query to an address does not count as a second value.
+- The base is the name of the setting when the code reads one with `GetString`, `Getenv` or `Env`, for example `ORDERS_URL`. Otherwise it is the full name of the field or variable, for example `orders.Client.BaseURL`, so two fields with the same short name stay apart.
 
 ### The connection file
 
@@ -130,7 +138,7 @@ Reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`
 ## Acceptance
 
 1. Synthetic projects cover each request form, wrapper, matching rule and outcome above.
-2. In two private user interfaces, 30 requests that were chosen at random and read by hand before the implementation have the expected outcome.
+2. In two private user interfaces, 30 requests that were chosen at random and read by hand before the implementation have the expected outcome. In two private servers, all requests were read by hand before, and the map has exactly those.
 3. No link in a random sample of the real result points to a wrong route.
 4. Following a route upwards reaches the screen that uses it, and a request reaches the code behind the route, with `walk` and on the page.
 5. Maps of adapters that do not read requests stay byte for byte the same, apart from the tool version.
@@ -138,13 +146,14 @@ Reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe9bc35a`
 
 ## Later slices
 
-- **Server to server:** the Go adapter reads the requests that a server sends.
 - **Remaining addresses:** addresses that a component receives as a property, and routes that a server registers from a table.
 
 ## Not established by this work
 
 - WebSocket, webhooks, queues, OpenAPI files and generated clients.
-- `axios.create` instances, other request libraries, and a proxy that removes a part of the path.
+- `axios.create` instances, other request libraries in both languages, and a proxy that removes a part of the path.
+- Go functions with several results, request addresses built with `net/url`, and calls through an interface. Such requests stay unknown or at the function that sends them.
+- In TypeScript, two variables with the same text count as one base.
 - Requests in Vue, Razor or plain JavaScript files that no TypeScript compiler reads.
 - Rules of the KB that span repositories. The KB is still built for one repository.
 - Use from the installed plugin.

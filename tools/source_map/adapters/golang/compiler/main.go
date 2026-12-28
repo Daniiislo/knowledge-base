@@ -33,6 +33,7 @@ type fileFacts struct {
 	Sites        [][]any `json:"sites"`
 	Relations    [][]any `json:"relations"`
 	Routes       [][]any `json:"routes"`
+	Requests     [][]any `json:"requests"`
 	Diagnostics  [][]any `json:"diagnostics"`
 }
 
@@ -148,7 +149,7 @@ func main() {
 	result := map[string]*fileFacts{}
 	for name := range approved.Files {
 		names = append(names, name)
-		result[name] = &fileFacts{[][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}}
+		result[name] = &fileFacts{[][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}}
 	}
 	sort.Strings(names)
 
@@ -791,6 +792,183 @@ func main() {
 		line, column := position(at)
 		facts := result[fset.File(at).Name()]
 		facts.Diagnostics = append(facts.Diagnostics, []any{"dynamic_route", line, column})
+	}
+
+	// Read the HTTP requests that the code sends. First learn who calls each function and where each variable and
+	// field gets its value. A test is not a place where the product sends a request.
+	requests := requestReader{functions: functions, parameters: map[*types.Var]parameter{}, assigned: map[*types.Var][]assignment{},
+		names: map[*types.Var]string{}, callers: map[*types.Func][]use{}, callersLeft: 200_000}
+	sent := []use{}
+	for _, folder := range folders {
+		for _, u := range units[folder] {
+			for _, file := range u.files {
+				var inside string // The function that contains the visited code, for the full name of its variables.
+				var owner token.Pos
+				damagedBody := false
+				assign := func(target ast.Expr, value ast.Expr, adds bool) {
+					name, _ := ast.Unparen(target).(*ast.Ident)
+					if selector, ok := ast.Unparen(target).(*ast.SelectorExpr); ok {
+						name = selector.Sel
+					}
+					if name == nil {
+						return
+					}
+					if variable, ok := u.info.ObjectOf(name).(*types.Var); ok {
+						variable = variable.Origin()
+						requests.assigned[variable] = append(requests.assigned[variable], assignment{u, value, adds})
+						if requests.names[variable] == "" && !variable.IsField() {
+							requests.names[variable] = inside + name.Name
+						}
+					}
+				}
+				visit := func(node ast.Node) bool {
+					switch node := node.(type) {
+					case *ast.AssignStmt:
+						for i, target := range node.Lhs {
+							var value ast.Expr
+							if len(node.Lhs) == len(node.Rhs) && slices.Contains([]token.Token{token.ASSIGN, token.DEFINE, token.ADD_ASSIGN}, node.Tok) {
+								value = node.Rhs[i]
+							}
+							assign(target, value, value != nil && node.Tok == token.ADD_ASSIGN)
+						}
+					case *ast.ValueSpec:
+						for i, name := range node.Names {
+							if len(node.Names) == len(node.Values) {
+								assign(name, node.Values[i], false)
+							} else if len(node.Values) > 0 {
+								assign(name, nil, false)
+							}
+						}
+					case *ast.RangeStmt:
+						assign(node.Key, nil, false)
+						assign(node.Value, nil, false)
+					case *ast.UnaryExpr:
+						// Code that holds the address can change the value.
+						if node.Op == token.AND {
+							assign(node.X, nil, false)
+						}
+					case *ast.CompositeLit:
+						kind := u.info.TypeOf(node)
+						if kind == nil {
+							break
+						}
+						if pointer, ok := kind.Underlying().(*types.Pointer); ok {
+							kind = pointer.Elem()
+						}
+						body, ok := kind.Underlying().(*types.Struct)
+						for i, element := range node.Elts {
+							if pair, named := element.(*ast.KeyValueExpr); named && ok {
+								assign(pair.Key, pair.Value, false)
+							} else if ok && i < body.NumFields() {
+								field := body.Field(i).Origin()
+								requests.assigned[field] = append(requests.assigned[field], assignment{u, element, false})
+							}
+						}
+					case *ast.CallExpr:
+						name, _ := ast.Unparen(node.Fun).(*ast.Ident)
+						if selector, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok && !u.info.Types[selector.X].IsType() {
+							name = selector.Sel
+						}
+						if name == nil || damagedBody {
+							break
+						}
+						if called, ok := u.info.Uses[name].(*types.Func); ok {
+							entry := use{node, name, u, owner, called.Origin()}
+							if sends, ok := senders[called.FullName()]; ok && max(sends.methodAt, sends.urlAt) < len(node.Args) {
+								sent = append(sent, entry)
+							} else if _, declared := functions[called.Origin().Pos()]; declared {
+								requests.callers[called.Origin()] = append(requests.callers[called.Origin()], entry)
+							}
+						}
+					}
+					return true
+				}
+				for _, item := range file.syntax.Decls {
+					switch item := item.(type) {
+					case *ast.FuncDecl:
+						object, ok := u.info.Defs[item.Name].(*types.Func)
+						if !ok || item.Body == nil {
+							continue
+						}
+						inside, owner, damagedBody = u.name+"."+item.Name.Name+".", item.Name.Pos(), functions[item.Name.Pos()].damaged
+						signature := object.Signature()
+						if receiver := signature.Recv(); receiver != nil {
+							kind := receiver.Type()
+							if pointer, ok := kind.(*types.Pointer); ok {
+								kind = pointer.Elem()
+							}
+							if named, ok := kind.(*types.Named); ok {
+								inside = u.name + "." + named.Obj().Name() + "." + item.Name.Name + "."
+							}
+						}
+						for i := range signature.Params().Len() {
+							variable := signature.Params().At(i)
+							requests.names[variable] = inside + variable.Name()
+							if !signature.Variadic() || i < signature.Params().Len()-1 {
+								requests.parameters[variable] = parameter{object, i}
+							}
+						}
+						ast.Inspect(item.Body, visit)
+					case *ast.GenDecl:
+						inside, damagedBody = u.name+".", false
+						for _, spec := range item.Specs {
+							switch spec := spec.(type) {
+							case *ast.ValueSpec:
+								owner = spec.Names[0].Pos()
+								ast.Inspect(spec, visit)
+							case *ast.TypeSpec:
+								body, ok := spec.Type.(*ast.StructType)
+								if !ok {
+									continue
+								}
+								for _, field := range body.Fields.List {
+									for _, name := range field.Names {
+										if variable, ok := u.info.Defs[name].(*types.Var); ok {
+											requests.names[variable] = inside + spec.Name.Name + "." + name.Name
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	places, found := []use{}, map[*ast.CallExpr][]request{}
+	for _, entry := range sent {
+		for _, settled := range requests.settle(senders[entry.callee.FullName()], []use{entry}) {
+			if found[settled.at.call] == nil {
+				places = append(places, settled.at)
+			}
+			for _, request := range settled.requests {
+				if !slices.Contains(found[settled.at.call], request) {
+					found[settled.at.call] = append(found[settled.at.call], request)
+				}
+			}
+		}
+	}
+	sort.SliceStable(places, func(i, j int) bool { return places[i].name.Pos() < places[j].name.Pos() })
+	for _, at := range places {
+		line, column := position(at.name.Pos())
+		facts := result[fset.File(at.name.Pos()).Name()]
+		var caller any // Null attributes the request to the file.
+		if declared, ok := declarations[at.owner]; ok {
+			caller = declared.index
+		}
+		slices.SortFunc(found[at.call], func(a, b request) int {
+			return strings.Compare(a.base+" "+a.address+" "+a.method, b.base+" "+b.address+" "+b.method)
+		})
+		for _, entry := range found[at.call] {
+			row := []any{caller, line, column, nil, nil, nil, len(found[at.call]) > 1}
+			if entry.method != "" {
+				row[3] = entry.method
+			}
+			if entry.address != "" {
+				row[4], row[5] = entry.base, entry.address
+			}
+			facts.Requests = append(facts.Requests, row)
+		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		os.Exit(1)

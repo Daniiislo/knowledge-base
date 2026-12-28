@@ -1,6 +1,6 @@
 # Links between repositories plan
 
-Status: approved by the owner on 2026-12-28. Slices A and B are done; slices C and D are not started. Implements the [spec](../specs/2026-12-28-cross-repository-links.md). [Vietnamese companion](2026-12-28-cross-repository-links.vi.md).
+Status: approved by the owner on 2026-12-28. Slices A to C are done; slice D is not started. Implements the [spec](../specs/2026-12-28-cross-repository-links.md). [Vietnamese companion](2026-12-28-cross-repository-links.vi.md).
 
 Each slice can be verified alone and ends with a reviewable diff.
 
@@ -9,7 +9,7 @@ Each slice can be verified alone and ends with a reviewable diff.
 | A1. Requests in the map | `adapters/javascript/compiler/helper.cjs`, `adapter.py`, `models.py`, `pipeline/batch.py`, `pipeline/assemble.py` | Each request form and wrapper case passes. |
 | A2. Join | `tools/source_map/link.py`, `__main__.py` | Matching, outcomes, suggestions and invalid files pass, and acceptance items 2 to 6 have a result. |
 | B. Page | `view.py`, `view.html` | One page draws the joined map and follows a request into the other repository. |
-| C. Server to server | `adapters/golang/compiler` | Requests between the two private servers are linked. |
+| C. Server to server | `adapters/golang/compiler/requests.go`, `main.go`, `adapters/golang/adapter.py`, `pipeline/batch.py` | Requests between the two private servers are linked. |
 | D. Remaining addresses | Both compiler helpers | Addresses passed as a component property and routes from a table are linked or reported. |
 
 - Write failing tests first. Test through `build`, `link` and `query`.
@@ -47,4 +47,10 @@ Each slice can be verified alone and ends with a reviewable diff.
 - The picture of a single repository keeps every position, color and label.
 - Found while looking at the page: line numbers left their column when a long line was scrolled sideways. All lines now have one width.
 - Not run for slice B: other browsers, and a keyboard or screen reader check of the new parts.
-- Next action: owner reviews the diff of slices A and B, then slice C.
+- Slice C tests: 9 new Go tests pass with Go 1.26.0. Breaking any of 20 rules makes a test fail or run out of time. The 69 earlier Go tests pass, and the suite has the same failures as `main`.
+- Slice C on the two private servers: the map has all 45 requests that were listed by hand before the implementation, with the same method, base and address. It has one more, which was read before but left out of the list by mistake. All 18 requests from the first server to the second are linked, and all 4 in the other direction. The command suggested both connections, including the prefix, by itself.
+- 14 and 5 requests of the servers have an address that comes from a database, a signed storage link or a function that the reader does not follow. 5 go to services outside the four repositories.
+- Nodes, edges and call sites of both server maps did not change. Two scans gave identical bytes. 1,080 randomly damaged files did not stop the helper.
+- Found while testing slice C: the +N button of the network had disappeared with slice B. It is back, and 114 networks of a single repository equal those from before slice B, buttons included.
+- Not run for slice C: Windows, Python 3.14 and Go versions other than 1.26.
+- Next action: owner reviews the diff of slices A to C, then slice D.

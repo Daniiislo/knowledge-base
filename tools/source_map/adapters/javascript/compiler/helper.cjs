@@ -424,7 +424,8 @@ function settle(values, call, chain) {
         // An address in the source can hold a password, which must not reach the map.
         const base = start === "\0" ? holes[0] : (start ?? "").replace(/\/\/.*@/, "//").toLowerCase();
         // An address needs some fixed text of its own, otherwise it would fit almost any route.
-        const known = base.length <= 200 && address?.length <= 2000 &&
+        // A person has to copy the base, so one with invisible characters is as good as unknown.
+        const known = base.length <= 200 && address?.length <= 2000 && !/\p{C}/u.test(base) &&
             address.split("/").some(part => part && !part.includes("{}"));
         const row = [VERBS.includes(verb) ? verb.toUpperCase() : null, known ? base : null, known ? address : null];
         rows.set(JSON.stringify(row), row);

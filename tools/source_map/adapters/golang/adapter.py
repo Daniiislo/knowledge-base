@@ -9,7 +9,7 @@ import re
 import subprocess
 
 from tools.source_map.models import (
-    BatchFileFacts, CallSite, CallTarget, DeclarationRelation, Diagnostic, FileFacts,
+    BatchFileFacts, CallSite, CallTarget, DeclarationRelation, Diagnostic, FileFacts, HttpCall,
 )
 from tools.source_map.pipeline.batch import BatchAdapter
 
@@ -84,7 +84,8 @@ def explicit_adapter(options: dict[str, str]) -> BatchAdapter:
             facts = {}
             for path, record in rows.items():
                 _require(isinstance(record, dict) and record.keys() == {
-                    "declarations", "members", "imports", "packages", "sites", "relations", "routes", "diagnostics"})
+                    "declarations", "members", "imports", "packages", "sites", "relations", "routes", "requests",
+                    "diagnostics"})
                 entry = facts[path] = FileFacts("go", [])
                 for index, (kind, name, qualified, line) in enumerate(record["declarations"]):
                     _require(kind in _KINDS and _text(name) and _text(qualified) and _integer(line, 1, len(lines[path])))
@@ -111,6 +112,10 @@ def explicit_adapter(options: dict[str, str]) -> BatchAdapter:
                     _require(reason in _DIAGNOSTICS and _integer(line, 1, len(lines[path]))
                              and _integer(column, 1, len(lines[path][line - 1]) + 1))
                     entry.diagnostics.append(Diagnostic(reason, line, column))
+                entry.http_calls = [HttpCall(*row) for row in record["requests"]]
+                for call in entry.http_calls:
+                    _require(_integer(call.line, 1, len(lines[path]))
+                             and _integer(call.byte_column, 1, len(lines[path][call.line - 1]) + 1))
 
             result = {}
             for path, record in rows.items():

@@ -19,6 +19,8 @@ from tools.source_map.pipeline.build import build_graph
 
 NODE = os.environ.get("KB_TEST_JSX_NODE")
 COMPILER = os.environ.get("KB_TEST_JSX_COMPILER")
+GO_HELPER = os.environ.get("KB_TEST_GO_HELPER")
+GOROOT = os.environ.get("KB_TEST_GOROOT")
 
 CLIENT = """import axios from "axios";
 export const root = () => window.backendUrl;
@@ -30,8 +32,10 @@ export const send = (url: string, method: "get" | "post" | "put" = "get", data?:
 """
 
 
-def scan(files, profile=True, adapters=()):
-    """Build a map of a small project with the real compiler, or with the given and the built-in readers."""
+def scan(files, profile="jsx-tsx-compiler", adapters=()):
+    """Build a map of a small project with a real compiler, or with the given and the built-in readers."""
+    options = {"jsx-tsx-compiler": [f"node={NODE}", f"compiler={COMPILER}"],
+               "go-types": [f"helper={GO_HELPER}", f"goroot={GOROOT}"]}
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
         for name, text in files.items():
@@ -39,15 +43,14 @@ def scan(files, profile=True, adapters=()):
             (root / name).write_text(text, encoding="utf-8")
         subprocess.run(["git", "-C", folder, "init", "-q"], check=True)
         subprocess.run(["git", "-C", folder, "add", "."], check=True, capture_output=True)
-        adapters = catalog.load_batch_profiles(
-            "jsx-tsx-compiler", [f"node={NODE}", f"compiler={COMPILER}"], repo_root=root) if profile else adapters
+        adapters = catalog.load_batch_profiles(profile, options[profile], repo_root=root) if profile else adapters
         return build_graph(root, allow=tuple({name.split("/")[0] for name in files}), batch_adapters=adapters)
 
 
-def requests(files):
+def requests(files, profile="jsx-tsx-compiler"):
     """Show each request as (place, method, base, address). A trailing "?" marks one of several possible requests."""
     return [(f"{call['path']}:{call['line']}" + ("?" if call.get("conditional") else ""),
-             call["method"], call["base"], call["address"]) for call in scan(files)["http_calls"]]
+             call["method"], call["base"], call["address"]) for call in scan(files, profile)["http_calls"]]
 
 
 @unittest.skipUnless(NODE and COMPILER, "Provide an approved TypeScript compiler and Node")
@@ -207,7 +210,154 @@ again("/v1/b");
 
     def test_map_says_whether_somebody_looked_for_requests(self):
         self.assertEqual(scan({"a.ts": "export const a = 1;\n"})["http_calls"], [])
-        self.assertNotIn("http_calls", scan({"a.ts": 'fetch("/v1/a");\n'}, profile=False))
+        self.assertNotIn("http_calls", scan({"a.ts": 'fetch("/v1/a");\n'}, profile=None))
+
+
+@unittest.skipUnless(GO_HELPER and GOROOT, "Provide KB_TEST_GO_HELPER and KB_TEST_GOROOT")
+class GoRequestTest(unittest.TestCase):
+    def sent(self, body, imports=("net/http",), **files):
+        """Read the requests of one file. Line 1 is the first line of the body."""
+        head = "package a; import (" + "; ".join(f'"{name}"' for name in imports) + "); "
+        project = {"go.mod": "module m\n\ngo 1.26\n", "a/a.go": head + body, **files}
+        return [(place.removeprefix("a/a.go:"), *rest) for place, *rest in requests(project, "go-types")]
+
+    def test_each_form_of_the_standard_package(self):
+        self.assertEqual(self.sent("""func run(client *http.Client, ctx context.Context) {
+	http.NewRequest("PUT", "/v1/a", nil)
+	http.NewRequestWithContext(ctx, http.MethodDelete, "http://User:pw@Shop.example/v1/b?key=1#x", nil)
+	http.Get("/v1/c")
+	http.Head("/v1/d")
+	http.Post("/v1/e", "text/plain", nil)
+	http.PostForm("/v1/f", nil)
+	client.Get("/v1/g")
+	http.DefaultClient.PostForm("/v1/h", nil)
+	http.NewRequest("", "/v1/i", nil)
+	http.NewRequest("TRACE", "/v1/j", nil)
+}
+""", ("context", "net/http")), [
+            ("2", "PUT", "", "/v1/a"), ("3", "DELETE", "http://shop.example", "/v1/b"), ("4", "GET", "", "/v1/c"),
+            ("5", "HEAD", "", "/v1/d"), ("6", "POST", "", "/v1/e"), ("7", "POST", "", "/v1/f"), ("8", "GET", "", "/v1/g"),
+            ("9", "POST", "", "/v1/h"), ("10", "GET", "", "/v1/i"), ("11", None, "", "/v1/j")])
+
+    def test_client_with_wrappers_and_a_setting(self):
+        files = {"b/b.go": """package b
+
+import "github.com/goravel/framework/facades"
+
+type Client struct{ BaseURL string }
+
+func New() *Client {
+	cfg := facades.Config()
+	return &Client{BaseURL: strings.TrimRight(strings.TrimSpace(cfg.GetString("ORDERS_URL", "")), "/")}
+}
+""".replace('import "g', 'import "strings"\nimport "g')}
+        found = self.sent("""type API struct { *b.Client }
+func (a API) do(method, path string) { http.NewRequest(method, a.BaseURL+path, nil) }
+func (a API) post(path string) { a.do(http.MethodPost, path) }
+func (a API) Pay() { a.post("/v1/pay") }
+func (a API) Show(id string) {
+	path := "/v1/orders"
+	if id != "" {
+		path += "?id=" + id
+	}
+	a.do("GET", path)
+	a.do("GET", "/v1/orders/"+url.PathEscape(id)+"?full="+id)
+}
+""", ("m/b", "net/http", "net/url"), **files)
+        self.assertEqual(found, [("4", "POST", "ORDERS_URL", "/v1/pay"), ("10", "GET", "ORDERS_URL", "/v1/orders"),
+                                 ("11", "GET", "ORDERS_URL", "/v1/orders/{}")])
+
+    def test_address_from_functions_formats_and_trimmed_text(self):
+        self.assertEqual(self.sent("""const root = "/v1"
+func server() string { return os.Getenv("SHOP_URL") }
+func at(path string) string {
+	base := strings.TrimSuffix(server(), "/")
+	if base == "" {
+		return ""
+	}
+	return base + "/" + strings.TrimLeft(path, "/")
+}
+func either(old bool) string { if old { return "/v1/old" }; return "/v1/new" }
+func run(id int, name string) {
+	http.Get(at("/v1/a"))
+	http.Get(fmt.Sprintf("%s%s/items/%d/%s?x=%v", server(), root, id, url.QueryEscape("b/c"), name))
+	http.Get(fmt.Sprintf("%s/v1/100%%/%05d", server(), 7))
+	http.Get(either(id > 1))
+	http.Get((root) + "/" + strconv.Itoa(id) + "/x")
+}
+""", ("fmt", "net/http", "net/url", "os", "strconv", "strings")), [
+            ("12", "GET", "SHOP_URL", "/v1/a"), ("13", "GET", "SHOP_URL", "/v1/items/{}/b%2Fc"), ("14", "GET", "SHOP_URL", "/v1/100%/{}"),
+            ("15?", "GET", "", "/v1/new"), ("15?", "GET", "", "/v1/old"), ("16", "GET", "", "/v1/{}/x")])
+
+    def test_base_names_keep_equal_fields_and_variables_apart(self):
+        self.assertEqual(self.sent("""type One struct{ URL string }
+type Two struct{ URL string }
+var Shop = os.Args[0]
+func (o One) A() { http.Get(o.URL + "/v1/a") }
+func (t *Two) B() { http.Get(t.URL + "/v1/b") }
+func C(base string) { http.Get(base + "/v1/c") }
+func D() { http.Get(Shop + "/v1/d") }
+""", ("net/http", "os")), [("4", "GET", "a.One.URL", "/v1/a"), ("5", "GET", "a.Two.URL", "/v1/b"), ("6", "GET", "a.C.base", "/v1/c"),
+                            ("7", "GET", "a.Shop", "/v1/d")])
+
+    def test_value_that_can_change_is_not_followed(self):
+        self.assertEqual([line for line, *rest in self.sent("""type C struct{ Path string }
+var fixed = "/v1/ok"
+func set(c *C) { c.Path = "/v1/x" }
+func again(c *C) { c.Path = "/v1/y" }
+func field(c *C) { http.Get(c.Path) }
+func twice(b bool) { path := "/v1/a"; if b { path = "/v1/b" }; http.Get(path) }
+func grown(b bool) { path := "/v1/a"; if b { path += "/more" }; http.Get(path) }
+func param(path string) { path = "/v2" + path; http.Get(path) }
+func pointer() { path := "/v1/a"; change(&path); http.Get(path) }
+func change(path *string) { *path = "/v1/z" }
+func pair() (string, error) { return "/v1/a", nil }
+func two() { path, _ := pair(); http.Get(path) }
+func each(all []string) { for _, path := range all { http.Get(path) } }
+func more(all ...string) { http.Get(all[0]) }
+func one(path string, rest ...string) { http.Get(path) }
+func spread(all []string) { param("/x"); one("/v1/ok", all...) }
+func good() { http.Get(fixed) }
+func looped(all []string) { path := "/v1/a"; for _, path = range all { }; http.Get(path) }
+type P struct{ Name, Path string }
+func placed() { p := P{"x", "/v1/ok"}; http.Get(p.Path) }
+func open(id string) { http.Get(fixed[:0] + "/" + id + "/" + id) }
+""") if rest == ["GET", None, None]], ["5", "6", "7", "8", "9", "12", "13", "14", "18", "21"])
+
+    def test_request_stays_where_its_address_is_when_callers_only_add_run_time_values(self):
+        graph = scan({"go.mod": "module m\n\ngo 1.26\n", "a.go": """package m
+import "net/http"
+type T struct{}
+func (T) show(id string) { http.Get("/v1/orders/" + id) }
+func open(kind, id string) { func() { http.Get("/v1/" + kind + "/" + id) }() }
+func first(id string) { T{}.show(id); open("bills", id) }
+func second(id string) { T{}.show(id + id); open("notes", id) }
+var start = send("/v1/start")
+func send(path string) error { _, err := http.Get(path); return err }
+"""}, "go-types")
+        names = {node["id"]: node["name"] for node in graph["nodes"]}
+        self.assertEqual([(names[call["caller"]], call["line"], call["address"]) for call in graph["http_calls"]], [
+            ("show", 4, "/v1/orders/{}"), ("first", 6, "/v1/bills/{}"), ("second", 7, "/v1/notes/{}"), ("start", 8, "/v1/start")])
+
+    def test_only_the_standard_package_counts(self):
+        self.assertEqual(self.sent("""type http struct{}
+func (http) Get(url string) {}
+func run() { http{}.Get("/v1/a"); web.Get("/v1/b"); api.New().Get("/v1/c") }
+""", ("example.com/web", "example.com/api")), [])
+
+    def test_tests_and_damaged_functions_send_nothing(self):
+        wrapper = "func show(id string) { http.Get(\"/v1/orders/\" + id) }\n"
+        self.assertEqual(self.sent(wrapper + "func broken() { http.Get(\"/v1/x\"); show(\"7\"); if { }\n}\n", **{
+            "a/a_test.go": 'package a\nimport "net/http"\nfunc check() { show("order-1"); http.Get("/v1/b") }\n'}),
+            [("1", "GET", "", "/v1/orders/{}")])
+
+    def test_many_ways_to_one_request_do_not_stop_the_scan(self):
+        layers = "".join(f"func f{n}(id string) {{ {f'f{n + 1}(id); ' * 12}}}\n" for n in range(9))
+        # Each of these returns one of 16 results, which again lead to 16 others, and many requests ask for them.
+        texts = "".join(f"func t{n}(k int) string {{ {f'if k > {n} {{ return t{n + 1}(k) }}; ' * 15}return t{n + 1}(k) }}\n" for n in range(12))
+        first, *others = self.sent(layers + 'func f9(id string) { http.Get("/v1/a/" + id) }\n' + texts
+                                   + f'func t12(k int) string {{ return "/v1/b" + t0(k) }}\nfunc run() {{ {"http.Get(t0(1)); " * 100} }}\n')
+        self.assertEqual((first, set(others), len(others)), (("10", "GET", "", "/v1/a/{}"), {("24", "GET", None, None)}, 100))
 
 
 PROJECT = {"src/app.demo": "send() and send()\nand send()\n", "src/a.ts": 'import { b } from "./b";\nb();\n',
@@ -229,7 +379,7 @@ def project(routes=(), calls=None):
         extra = len(sites) - len(targets)
         return {"src/app.demo": BatchFileFacts(facts, targets + (None,) * extra, (None,) * len(targets) + ("external_target",) * extra)}
 
-    return scan(PROJECT, profile=False, adapters=(BatchAdapter("demo", frozenset({".demo"}), extract),))
+    return scan(PROJECT, profile=None, adapters=(BatchAdapter("demo", frozenset({".demo"}), extract),))
 
 
 class LinkTest(unittest.TestCase):

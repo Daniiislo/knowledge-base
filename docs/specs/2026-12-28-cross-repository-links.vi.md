@@ -1,6 +1,6 @@
 # Liên kết giữa các repo
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A và phần B đã làm xong; xem điểm dừng trong kế hoạch. [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-28-cross-repository-links.vi.md).
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-28. Phần A đến phần C đã làm xong; xem điểm dừng trong kế hoạch. [Bản tiếng Anh](2026-12-28-cross-repository-links.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-28-cross-repository-links.vi.md).
 
 Spec này theo [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md) và [quyết định về bố cục](../decisions/2026-12-18-source-map-layout.vi.md). Nó dựa trên các route của [source map cho Go](2026-12-27-go-source-map.vi.md).
 
@@ -29,19 +29,27 @@ Các liên kết giúp định vị code. Chúng không giải thích quy tắc 
 Adapter nào đọc yêu cầu HTTP thì thêm danh sách `http_calls` vào map. Map không có danh sách này nghĩa là chưa ai tìm, khác với danh sách rỗng. Mỗi mục có hàm gọi, vị trí, và:
 
 - `method`, hoặc null khi mã nguồn không xác định được;
-- `base`, đoạn mã nguồn của biểu thức chứa địa chỉ server, chẳng hạn `window.backendUrl`; là origin nếu địa chỉ viết đầy đủ; rỗng nếu địa chỉ nằm trên cùng server;
+- `base`, tên gọi của địa chỉ server: đoạn mã nguồn như `window.backendUrl`, hoặc tên thiết lập trong Go; là origin nếu địa chỉ viết đầy đủ; rỗng nếu địa chỉ nằm trên cùng server;
 - `address`, đường dẫn với `{}` cho mỗi phần chỉ biết lúc chạy, bỏ query và fragment; null khi mã nguồn không xác định được;
 - `conditional`, khi lời gọi có thể gửi nhiều yêu cầu khác nhau. Mỗi yêu cầu là một mục riêng.
 
-Bản đầu đọc `fetch` và `axios` bằng compiler TypeScript:
+Hai quy tắc áp dụng cho mọi ngôn ngữ:
+
+- Hàm chuyển tiếp tham số của chính nó thành địa chỉ hoặc method là hàm bọc. Ghi yêu cầu tại nơi gọi đã truyền chuỗi viết sẵn, không ghi bên trong hàm bọc. Khi nơi gọi chỉ thêm giá trị lúc chạy, chẳng hạn một ID, yêu cầu ở lại hàm chứa địa chỉ.
+- File test và code có lỗi cú pháp không gửi yêu cầu nào. Số định nghĩa và số nơi gọi được dò có giới hạn, nên cây lời gọi rộng không làm dừng lần quét. Phần còn bỏ ngỏ được tính là chưa biết.
+
+Adapter TypeScript đọc `fetch` và `axios`:
 
 - Đi theo hằng, template, chuỗi nối và hàm trả về địa chỉ, kể cả khi nằm ở file khác.
-- Hàm chuyển tiếp tham số của chính nó thành địa chỉ hoặc method là hàm bọc. Ghi yêu cầu tại nơi gọi đã truyền chuỗi viết sẵn, không ghi bên trong hàm bọc. Khi nơi gọi chỉ thêm giá trị lúc chạy, chẳng hạn một ID, yêu cầu ở lại hàm chứa địa chỉ.
 - Mỗi điều kiện chỉ được tính một lần, nên `id ? put(a) : post(b)` không bao giờ thành `put(b)`.
 - Khi kiểu của một giá trị giới hạn nó trong vài chuỗi cố định, ghi một yêu cầu cho mỗi chuỗi.
 - Một tên chỉ được tính là `axios` khi nó được import từ gói đó, và chỉ là `fetch` khi dự án không tự khai báo nó.
-- File test và file có lỗi cú pháp không gửi yêu cầu nào. Map đã báo lỗi cú pháp.
-- Số định nghĩa và số nơi gọi được dò có giới hạn, nên cây lời gọi rộng không làm dừng lần quét. Phần còn bỏ ngỏ được tính là chưa biết.
+
+Adapter Go đọc gói `net/http`: `NewRequest`, `NewRequestWithContext`, cùng `Get`, `Head`, `Post` và `PostForm` của gói và của `Client`:
+
+- Đi theo hằng, chuỗi nối, `fmt.Sprintf`, việc cắt dấu gạch chéo và hàm có một kết quả, kể cả khi nằm ở package khác.
+- Chỉ đi theo một biến hoặc một field của struct khi code đã duyệt gán giá trị cho nó ở đúng một chỗ và không bao giờ lấy địa chỉ của nó. Việc nối thêm query vào địa chỉ không tính là giá trị thứ hai.
+- Base là tên của thiết lập khi code đọc thiết lập đó bằng `GetString`, `Getenv` hoặc `Env`, chẳng hạn `ORDERS_URL`. Nếu không thì base là tên đầy đủ của field hoặc biến, chẳng hạn `orders.Client.BaseURL`, nên hai field trùng tên ngắn vẫn tách biệt.
 
 ### File kết nối
 
@@ -130,7 +138,7 @@ view --graph joined.json --repo web=<thư mục> --repo orders=<thư mục> --ou
 ## Tiêu chí chấp nhận
 
 1. Các dự án mẫu phủ từng dạng yêu cầu, hàm bọc, quy tắc ghép và kết quả nêu trên.
-2. Trong hai giao diện riêng tư, 30 yêu cầu được chọn ngẫu nhiên và đọc bằng tay trước khi viết code có kết quả như dự kiến.
+2. Trong hai giao diện riêng tư, 30 yêu cầu được chọn ngẫu nhiên và đọc bằng tay trước khi viết code có kết quả như dự kiến. Trong hai server riêng tư, toàn bộ yêu cầu đã được đọc bằng tay từ trước, và map có đúng những yêu cầu đó.
 3. Trong một mẫu ngẫu nhiên của kết quả thật, không liên kết nào chỉ tới sai route.
 4. Đi ngược từ một route tới được màn hình dùng nó, và một yêu cầu tới được code phía sau route, bằng `walk` và trên trang.
 5. Map của các adapter không đọc yêu cầu giữ nguyên từng byte, trừ phiên bản công cụ.
@@ -138,13 +146,14 @@ view --graph joined.json --repo web=<thư mục> --repo orders=<thư mục> --ou
 
 ## Các phần sau
 
-- **Server tới server:** adapter Go đọc các yêu cầu mà server gửi đi.
 - **Các địa chỉ còn lại:** địa chỉ mà component nhận qua thuộc tính, và route mà server đăng ký từ một bảng.
 
 ## Chưa được xác lập
 
 - WebSocket, webhook, hàng đợi, file OpenAPI và client sinh tự động.
-- Instance của `axios.create`, thư viện gửi yêu cầu khác, và proxy bỏ bớt một phần đường dẫn.
+- Instance của `axios.create`, thư viện gửi yêu cầu khác ở cả hai ngôn ngữ, và proxy bỏ bớt một phần đường dẫn.
+- Hàm Go có nhiều kết quả, địa chỉ ghép bằng `net/url`, và lời gọi qua interface. Các yêu cầu đó được tính là chưa biết hoặc ở lại hàm gửi chúng.
+- Trong TypeScript, hai biến có cùng cách viết được tính là một base.
 - Yêu cầu trong file Vue, Razor hoặc JavaScript thường mà không có compiler TypeScript nào đọc.
 - Quy tắc KB trải trên nhiều repo. KB vẫn được dựng cho từng repo.
 - Dùng từ plugin đã cài.

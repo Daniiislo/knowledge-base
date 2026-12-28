@@ -870,7 +870,7 @@ class GoSafetyTest(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "The stand-in helper is a POSIX script")
     def test_invalid_helper_output_writes_no_graph(self):
         row = {"declarations": [["function", "a", "a.a", 3]], "members": [], "imports": [], "packages": [],
-               "sites": [], "relations": [], "routes": [], "diagnostics": []}
+               "sites": [], "relations": [], "routes": [], "requests": [], "diagnostics": []}
         broken = {
             "not JSON": "print('nope')",
             "failure": "sys.exit(3)",
@@ -902,7 +902,7 @@ class GoSafetyTest(unittest.TestCase):
         body = ("allowed = {'GOROOT', 'GOOS', 'GOARCH', 'CGO_ENABLED', 'GO111MODULE', 'GOTOOLCHAIN', 'GOPROXY',\n"
                 "           'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}\n"
                 "row = {'declarations': [], 'members': [], 'imports': [], 'packages': [], 'sites': [], 'relations': [],\n"
-                "       'routes': [], 'diagnostics': []}\n"
+                "       'routes': [], 'requests': [], 'diagnostics': []}\n"
                 "print(json.dumps({'a.go': row}) if set(os.environ) <= allowed else 'leak')")
         with mock.patch.dict(os.environ, {"GOFLAGS": "-toolexec=evil", "GOPATH": "/evil"}):
             self.assertEqual(len(self._scan_with_script(body)["nodes"]), 1)
