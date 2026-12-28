@@ -40,7 +40,7 @@ def scan(files, profile="jsx-tsx-compiler", adapters=()):
         root = Path(folder).resolve()
         for name, text in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(text, encoding="utf-8")
+            (root / name).write_text(text, encoding="utf-8", newline="\n")
         subprocess.run(["git", "-C", folder, "init", "-q"], check=True)
         subprocess.run(["git", "-C", folder, "add", "."], check=True, capture_output=True)
         adapters = catalog.load_batch_profiles(profile, options[profile], repo_root=root) if profile else adapters
@@ -55,6 +55,30 @@ def requests(files, profile="jsx-tsx-compiler"):
 
 @unittest.skipUnless(NODE and COMPILER, "Provide an approved TypeScript compiler and Node")
 class RequestTest(unittest.TestCase):
+    def test_bracket_assignment_does_not_keep_a_stale_address(self):
+        self.assertEqual(requests({"a.ts": '''import axios from "axios";
+const config = {url: "/v1/old", method: "GET"};
+config["url"] = "/v1/new";
+axios(config);
+'''}), [("a.ts:4", "GET", None, None)])
+
+    def test_axios_combines_base_and_url_at_the_request_boundary(self):
+        self.assertEqual(requests({"a.ts": '''import axios from "axios";
+axios.get("/v1/items", { baseURL: "https://api.example/" });
+axios.get("v1/items", { baseURL: "https://api.example" });
+axios.get("/items", { baseURL: "https://api.example/v1///" });
+axios.get("https://other.example/v1/items", { baseURL: window.api });
+const load = (url: string) => axios.get(url, { baseURL: "https://api.example/" });
+load("v1/items");
+const origin = "https://other.example";
+axios.get(`${origin}/v1/items`, { baseURL: "https://api.example" });
+'''}), [("a.ts:2", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:3", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:4", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:5", "GET", "https://other.example", "/v1/items"),
+         ("a.ts:7", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:9", "GET", "https://other.example", "/v1/items")])
+
     def test_fetch_and_axios_in_each_form(self):
         self.assertEqual(requests({"a.ts": """import http from "axios";
 fetch("/v1/a");
@@ -383,6 +407,17 @@ def project(routes=(), calls=None):
 
 
 class LinkTest(unittest.TestCase):
+    def test_aspnet_route_precedence_keeps_optional_segments_and_constraints(self):
+        from tools.source_map.link import _receivers
+        self.assertEqual(_receivers([
+            ("GET", "/x/{id?}", "optional", {"ignore_case": True}),
+            ("GET", "/x", "literal", {"ignore_case": True})], "GET", "/x"), (["literal"], True))
+        routes = [("GET", "/x/{id}", "integer", {"ignore_case": True, "accepts": {"id": "integer"}}),
+                  ("GET", "/x/{slug}", "unconstrained", {"ignore_case": True})]
+        self.assertEqual(_receivers(routes, "GET", "/x/1"), (["integer"], True))
+        self.assertEqual(_receivers(routes, "GET", "/x/new"), (["unconstrained"], True))
+        self.assertEqual(_receivers(routes, "GET", "/x/{}"), (["unconstrained", "integer"], False))
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -440,7 +475,7 @@ class LinkTest(unittest.TestCase):
                                 ("letters", "abc", "a1"), ("version", "1.0", "x")):
             self.assertEqual(fits(["GET /a/{id}"], f"/a/{good}", accepts={"id": kind}), "GET /a/{id}", kind)
             self.assertEqual(fits(["GET /a/{id}"], f"/a/{bad}", accepts={"id": kind}), "no_route", kind)
-        self.assertEqual(fits(["GET /a/{id}"], "/a/{}", accepts={"id": "integer"}), "GET /a/{id}")
+        self.assertEqual(fits(["GET /a/{id}"], "/a/{}", accepts={"id": "integer"}), "uncertain_route")
         self.assertEqual(fits(["GET /a/{id}"], "/a/x", accepts={"id": "other"}), "uncertain_route")
         self.assertEqual(fits(["GET /a/{id}"], "/a/x-{}", accepts={"id": "integer"}), "uncertain_route")
         self.assertEqual(fits(["GET /a/v{id}"], "/a/vx", accepts={"id": "version"}), "no_route")
@@ -511,6 +546,11 @@ class LinkTest(unittest.TestCase):
             with self.subTest(f"{method} {address}"):
                 self.assertEqual(self.outcome(routes, method, address), expected)
         self.assertEqual(self.outcome(["GET /v1/a", "GET /v1/a"], "GET", "/v1/a"), ("uncertain_route", "GET /v1/a", "GET /v1/a"))
+
+    def test_dynamic_route_candidates_respect_static_precedence(self):
+        routes = ["GET /a/{x}/c", "GET /a/b/{y}"]
+        self.assertEqual(self.outcome(routes, "GET", "/a/{}/c"), ("uncertain_route", *routes))
+        self.assertEqual(self.outcome(routes, "GET", "/a/b/{}"), routes[1])
 
     def test_prefix_that_the_server_address_already_contains(self):
         self.assertEqual(self.outcome(["GET /v1/a"], "GET", "/a", "/v1"), "GET /v1/a")

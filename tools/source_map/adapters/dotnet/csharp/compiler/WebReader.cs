@@ -696,6 +696,8 @@ internal sealed class WebReader
 
             ExpressionSyntax? verbAt = null, addressAt = null, client = null;
             string? fixedVerb = null;
+            var unknownVerb = false;
+            var unknownAddress = false;
             if (node is BaseObjectCreationExpressionSyntax message)
             {
                 if (Model(node).GetTypeInfo(node).Type?.ToDisplayString() != "System.Net.Http.HttpRequestMessage")
@@ -707,11 +709,29 @@ internal sealed class WebReader
                 var member = node.Ancestors().FirstOrDefault(item => item is MemberDeclarationSyntax or LocalFunctionStatementSyntax);
                 var later = held is null || member is null ? [] : member.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(item =>
                     item.Left is MemberAccessExpressionSyntax left && SymbolEqualityComparer.Default.Equals(Model(node).GetSymbolInfo(left.Expression).Symbol, held));
-                foreach (var set in (message.Initializer?.Expressions.OfType<AssignmentExpressionSyntax>() ?? []).Concat(later))
-                    if (set.Left.ToString().Split('.')[^1] is "Method")
+                foreach (var sets in (message.Initializer?.Expressions.OfType<AssignmentExpressionSyntax>() ?? []).Concat(later)
+                    .GroupBy(set => set.Left.ToString().Split('.')[^1]))
+                {
+                    if (sets.Key is not ("Method" or "RequestUri"))
+                        continue;
+                    var set = sets.First();
+                    // A message can be sent before a later write or changed on only one branch.
+                    // Follow only one unconditional initialization before any use; otherwise keep the value open.
+                    var usedBefore = held is not null && member is not null && member.DescendantNodes().OfType<IdentifierNameSyntax>()
+                        .Any(use => use.SpanStart > message.Span.End && use.SpanStart < set.SpanStart
+                            && SymbolEqualityComparer.Default.Equals(Model(use).GetSymbolInfo(use).Symbol, held));
+                    var uncertain = sets.Count() != 1 || Conditional(set) || usedBefore;
+                    if (sets.Key == "Method")
+                    {
+                        unknownVerb = verbAt is not null || uncertain;
                         verbAt = set.Right;
-                    else if (set.Left.ToString().Split('.')[^1] is "RequestUri")
+                    }
+                    else
+                    {
+                        unknownAddress = addressAt is not null || uncertain;
                         addressAt = set.Right;
+                    }
+                }
             }
             else
             {
@@ -733,9 +753,9 @@ internal sealed class WebReader
                     scopes.Add(new Scope(use, scopes[^1]));
                 var scope = scopes[^1];
                 stepsLeft = 500;
-                var addresses = addressAt is null ? [new(new Hole(""))] : Text(addressAt, scope, 0);
+                var addresses = unknownAddress || addressAt is null ? [new(new Hole(""))] : Text(addressAt, scope, 0);
                 // Without a method, a message is a GET.
-                var methods = fixedVerb is not null ? [new(fixedVerb)] : verbAt is null ? [new("GET")] : Text(verbAt, scope, 0);
+                var methods = unknownVerb ? [new(new Hole(""))] : fixedVerb is not null ? [new(fixedVerb)] : verbAt is null ? [new("GET")] : Text(verbAt, scope, 0);
                 if (methods.Count > 1 && addresses.Count > 1)
                     methods = [new(new Hole(""))]; // One condition can decide both, so not every pair exists.
                 var own = new List<(string? Method, string? Base, string? Address)>();
@@ -923,6 +943,16 @@ internal sealed class WebReader
                 files[tree].Report("dynamic_route", call.SpanStart);
                 continue;
             }
+            // Conventional controller endpoints inherit the route group of their registration.
+            if (flavor == Core)
+            {
+                if (Receiver(call) is not { } router || Text(router, null, 0) is not [{ Settled: true } head])
+                {
+                    files[tree].Report("dynamic_route", call.SpanStart);
+                    continue;
+                }
+                template = head.Text.TrimEnd('/') + "/" + template.TrimStart('/');
+            }
             var defaults = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             if (Argument(call, "defaults", settled is null ? 2 : 3) is { } given && Bare(given) is AnonymousObjectCreationExpressionSyntax values)
                 foreach (var entry in values.Initializers)
@@ -1030,8 +1060,18 @@ internal sealed class WebReader
                 if (Declared(root) is null || action.Name == "Dispose")
                     continue;
                 var marks = Marks(action, flavor);
-                for (var step = action.OverriddenMethod; step is not null && marks.Count == 0; step = step.OverriddenMethod)
-                    marks = Marks(step, flavor);
+                for (var step = action.OverriddenMethod; step is not null; step = step.OverriddenMethod)
+                {
+                    var inherited = Marks(step, flavor);
+                    // Route templates follow the nearest declaration with routing attributes. Other
+                    // attributes on an override must not suppress inherited NonAction or ActionName.
+                    bool Routing(string name) => name is "Route" or "Route*" or "AcceptVerbs" || Verb(name);
+                    if (!marks.Any(item => Routing(item.Name)))
+                        marks.AddRange(inherited.Where(item => Routing(item.Name)));
+                    foreach (var mark in inherited.Where(item => item.Name is "NonAction" or "ActionName"))
+                        if (!marks.Any(item => item.Name == mark.Name))
+                            marks.Add(mark);
+                }
                 if (marks.Any(item => item.Name == "NonAction"))
                     continue;
                 var called = marks.Where(item => item.Name == "ActionName").Select(item => Settled(item.Syntax, "Name")).FirstOrDefault()

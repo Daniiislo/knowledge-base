@@ -26,7 +26,9 @@ def _receivers(routes: list[tuple[str, str, str, dict]], method: str | None, add
         # The last parts of a route can be optional, as in {id?}, or take the whole rest, as in {*path}.
         rest = bool(parts) and parts[-1].startswith("{*")
         parts = parts[:-1] if rest else parts
+        omitted = []
         while len(parts) > len(wanted) and parts[-1].endswith("?}"):
+            omitted.insert(0, parts[-1])
             parts = parts[:-1]
         if len(parts) > len(wanted) or len(parts) < len(wanted) and not rest:
             continue
@@ -38,19 +40,22 @@ def _receivers(routes: list[tuple[str, str, str, dict]], method: str | None, add
             limits = [_ACCEPTED.get(rules["accepts"].get(key)) if key in rules.get("accepts", {}) else ".+"
                       for key in re.findall(r"\{([^{}?]*)\??\}", have)]
             shape = re.escape(pieces[0]) + "".join(f"({limit or '.+'})" + re.escape(piece) for limit, piece in zip(limits, pieces[1:]))
+            specificity = 0 if len(pieces) == 1 else 1 if any(pieces) or have.strip("{}?") in rules.get("accepts", {}) else 2
             if not want:
                 break
             if re.fullmatch(shape, want, flags) and "{}" not in want or re.fullmatch("{}".join(map(re.escape, pieces)), want, flags):
-                rank.append(0 if len(pieces) == 1 else 1 if any(pieces) else 2)
+                rank.append(specificity)
                 # Nobody checked this text against a rule that is not known.
-                sure = sure and (None not in limits or "{}" in want)
+                sure = sure and None not in limits and not ("{}" in want and any(limit != ".+" for limit in limits))
             elif "{}" in want and (pieces == ["", ""] or re.fullmatch(".*".join(map(re.escape, want.split("{}"))), have, flags)):
                 # The run-time value can be this text, but nobody knows.
-                rank.append(2)
+                rank.append(specificity)
                 sure = sure and limits == [".+"]
             else:
                 break
         else:
+            # ASP.NET ranks the original template, including segments omitted for this request.
+            rank.extend(1 if part.strip("{}?") in rules.get("accepts", {}) else 2 for part in omitted)
             if rest:
                 rank.append(3)
             # A router prefers fixed text at the first difference. A slash at the end decides only between equals.
@@ -60,7 +65,9 @@ def _receivers(routes: list[tuple[str, str, str, dict]], method: str | None, add
         return [name for _, name in possible], False
     best = min(rank for rank, _ in certain)
     names = [name for rank, name in certain if rank == best]
-    return names, len(names) == 1
+    # A dynamic value can pick a competing literal or constrained route at run time.
+    alternatives = [name for rank, name in possible if rank <= best]
+    return names + alternatives, len(names) == 1 and not alternatives
 
 
 def link_maps(config_path: Path) -> tuple[dict, dict]:

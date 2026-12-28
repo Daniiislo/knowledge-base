@@ -164,6 +164,18 @@ class MinimalApiTest(DotnetWebTest):
 
 
 class ControllerTest(DotnetWebTest):
+    def test_override_inherits_nonaction_and_routes_through_other_attributes(self):
+        self.assertEqual(self.names('''
+            public abstract class BaseController : ControllerBase {
+                [NonAction] public virtual string Hidden() => "";
+                [HttpGet("/items")] public virtual string Items() => "";
+            }
+            public class ShopController : BaseController {
+                [HttpGet("/hidden")] public override string Hidden() => "";
+                [Produces("application/json")] public override string Items() => "";
+            }
+            '''), ["GET /items"])
+
     def test_attributes_of_the_controller_and_the_action_are_joined(self):
         self.assertEqual(self.routes("""\
             [ApiController, Route("api/[controller]")]
@@ -231,6 +243,13 @@ class ControllerTest(DotnetWebTest):
 
 
 class DefaultRouteTest(DotnetWebTest):
+    def test_conventional_controller_routes_keep_their_group_prefix(self):
+        self.assertEqual(self.names('''
+            var app = WebApplication.Create();
+            app.MapGroup("/api").MapControllerRoute("default", "{controller}/{action}");
+            public class HomeController : ControllerBase { public string Index() => ""; }
+            '''), ["ANY /api/Home/Index"])
+
     def test_pattern_gives_each_action_its_addresses(self):
         self.assertEqual(self.routes("""\
             var app = WebApplication.Create();
@@ -331,6 +350,23 @@ class DefaultRouteTest(DotnetWebTest):
 
 
 class RequestTest(DotnetWebTest):
+    def test_prepared_message_mutations_do_not_settle_a_false_destination(self):
+        self.assertEqual(self.requests('''
+            class Api(HttpClient http) {
+                Task Late() {
+                    var message = new HttpRequestMessage(HttpMethod.Get, "http://shop/actual");
+                    var sent = http.SendAsync(message);
+                    message.RequestUri = new Uri("http://shop/never-sent");
+                    return sent;
+                }
+                Task Choice(bool other) {
+                    var message = new HttpRequestMessage(HttpMethod.Get, "http://shop/a");
+                    if (other) message.RequestUri = new Uri("http://shop/b");
+                    return http.SendAsync(message);
+                }
+            }
+            '''), [("Late", "GET", None, None), ("Choice", "GET", None, None)])
+
     def requests(self, files, **options):
         """Return each request as (sender, method, base, address), in the order of the source."""
         self.scan(files, **options)
