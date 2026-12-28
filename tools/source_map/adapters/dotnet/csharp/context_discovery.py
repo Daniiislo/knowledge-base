@@ -641,7 +641,7 @@ class _Planner:
         defines.extend(flag for flag in custom if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", flag))
         dependencies, extras, removed, friends = {}, set(), set(), set()
         support_extras, support_removed = set(), set()
-        generated = set()
+        generated, remote = set(), {}
         frameworks = {"Microsoft.NETCore.App"}
         if sdk == "Microsoft.NET.Sdk.Web":
             frameworks.add("Microsoft.AspNetCore.App")
@@ -683,13 +683,14 @@ class _Planner:
                 words = [word for word in _PROTO.findall(raw.decode("utf-8-sig", "replace"))
                          if not word.startswith(("//", "/*"))]
                 services = (_metadata(item, "GrpcServices") or "Both").casefold()
-                space, names, scopes = "", set(), []
+                space, package, names, scopes, methods = "", "", set(), [], {}
                 for place, word in enumerate(words):
                     following = words[place + 1:place + 3]
-                    if word == "package" and not scopes and following[1:] == [";"] and not space:
+                    if word == "package" and not scopes and following[1:] == [";"]:
+                        package = following[0]
                         # Without its own option, the C# namespace is the package in the C# spelling.
-                        space = ".".join("".join(part[:1].upper() + part[1:] for part in name.split("_"))
-                                         for name in following[0].split("."))
+                        space = space or ".".join("".join(part[:1].upper() + part[1:] for part in name.split("_"))
+                                                  for name in package.split("."))
                     elif word == "csharp_namespace" and following[:1] == ["="] and len(following) == 2:
                         space = following[1].strip("\"'")
                     elif word == "{":
@@ -702,11 +703,19 @@ class _Planner:
                             names.add(name := f"{parents[-1]}.Types.{before[1]}" if parents else before[1])
                             names.update(f"{name}.{before[1]}{suffix}" for role, suffix in (("server", "Base"), ("client", "Client"))
                                          if before[0] == "service" and services in {"both", role})
+                            if before[0] == "service":
+                                methods[name] = []
                         scopes.append(name if named else None)
                     elif word == "}" and scopes:
                         scopes.pop()
+                    elif word == "rpc" and scopes and scopes[-1] in methods and following and _LITERAL.fullmatch(following[0]):
+                        methods[scopes[-1]].append(following[0])
                 generated.update(name for name in (f"{space}.{name}".lstrip(".") for name in names)
                                  if _LITERAL.fullmatch(name))
+                # A client calls a method of a service at /package.Service/Method.
+                for service, called in methods.items():
+                    if _LITERAL.fullmatch(full := f"{space}.{service}".lstrip(".")):
+                        remote[full] = {"name": full, "path": f"{package}.{service}".lstrip("."), "methods": sorted(set(called))}
             elif label == "Using":
                 if not item.get("Alias") and not item.get("Static") and _LITERAL.fullmatch(include):
                     usings.add(include)
@@ -748,6 +757,8 @@ class _Planner:
                    "global_usings": sorted(usings), "friends": sorted(friends), "linked_paths": []}
         if generated:
             details["generated_types"] = sorted(generated)
+        if remote:
+            details["grpc_services"] = [remote[name] for name in sorted(remote)]
         if not _ASSEMBLY.fullmatch(details["name"]):
             raise ValueError("Unsupported assembly name in C# project context")
         return _Project(tfm, details, dependencies, props, extras, frameworks, self.packages(project, props, items, warn),

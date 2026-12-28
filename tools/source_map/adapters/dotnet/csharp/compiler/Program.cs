@@ -9,10 +9,12 @@ using Microsoft.CodeAnalysis.Text;
 return new Helper().Run();
 
 internal sealed record InputFile(string Path, string Text);
+internal sealed record GrpcService(string Name, string Path, string[] Methods);
 internal sealed record ProjectInput(string Name, string[] Paths, string[] Dependencies,
     string[]? References = null, string[]? Defines = null, string[]? GlobalUsings = null,
     string[]? Friends = null, string[]? LinkedPaths = null, string[]? SupportPaths = null,
-    string[]? LinkedSupportPaths = null, string[]? PrivateDependencies = null, string[]? GeneratedTypes = null);
+    string[]? LinkedSupportPaths = null, string[]? PrivateDependencies = null, string[]? GeneratedTypes = null,
+    GrpcService[]? GrpcServices = null);
 internal sealed record Request(InputFile[] Files, string[] References,
     string[]? Defines = null, string[]? GlobalUsings = null, ProjectInput[]? Projects = null,
     InputFile[]? SupportFiles = null);
@@ -42,7 +44,8 @@ internal sealed record DiagnosticOutput(string Reason, int Line, int ByteColumn)
 internal sealed record RelationOutput(string Relation, int Source, string TargetPath, int TargetIndex);
 internal sealed record FileOutput(
     string Path, List<Declaration> Declarations, List<Member> Members, List<Call> Calls,
-    List<RelationOutput> Relations, List<DiagnosticOutput> Diagnostics, bool ConfigurationKnown, bool SyntaxValid);
+    List<RelationOutput> Relations, List<DiagnosticOutput> Diagnostics, bool ConfigurationKnown, bool SyntaxValid,
+    List<RouteOutput> Routes, List<RequestOutput> Requests);
 
 internal sealed class Helper
 {
@@ -115,7 +118,7 @@ internal sealed class Helper
             var imports = string.Join("\n", usings.Select(name => $"global using global::{name};"));
             trees = trees.Append(CSharpSyntaxTree.ParseText(imports, options));
         }
-        var compilation = CSharpCompilation.Create("KnowledgeBaseAnalysis", trees, references,
+        var compilation = CSharpCompilation.Create(SourceFile.LooseAssembly, trees, references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var diagnostics = compilation.GetDiagnostics();
         var errorsByTree = diagnostics.Where(item =>
@@ -126,6 +129,10 @@ internal sealed class Helper
         var emptySupport = new HashSet<SyntaxTree>();
         foreach (var (tree, file) in files)
             file.ObserveCalls(compilation.GetSemanticModel(tree), files, errorsByTree[tree], emptySupport);
+        var web = new WebReader([compilation], files, files, emptySupport, []);
+        web.ReadRegistrations();
+        web.ReadControllers();
+        web.ReadRequests();
         return new Response(files.Values.Select(file => file.Output).ToArray());
     }
 
@@ -329,6 +336,12 @@ internal sealed class Helper
                 if (files.TryGetValue(tree, out var file))
                     file.ObserveCalls(compilation.GetSemanticModel(tree), targets, errors[tree], supportTrees);
         }
+        var remote = projects.SelectMany(project => project.GrpcServices ?? []).ToArray();
+        ValidateContext(remote.SelectMany(item => item.Methods.Append(item.Name).Append(item.Path)).Distinct().ToArray(), dotted: true, limit: 4096);
+        var web = new WebReader(compilations.Values, files, targets, supportTrees, remote);
+        web.ReadRegistrations();
+        web.ReadControllers();
+        web.ReadRequests();
         return new Response(
             files.Values.Select(file => file.Output).ToArray(),
             projects.Length,
@@ -378,8 +391,11 @@ internal sealed class SourceFile
     private readonly List<DiagnosticOutput> diagnostics = [];
     private readonly bool unknownConfiguration;
     public FileOutput Output { get; }
+    public SemanticModel? Model { get; private set; }
     // Not a virtual path, so it never names an approved file.
     public const string GeneratedPath = "<generated>";
+    // The name of the one compilation that holds all files when no project context is given.
+    public const string LooseAssembly = "KnowledgeBaseAnalysis";
 
     // Namespace-qualified compiler spellings are independent of source using/alias text.
     private static readonly SymbolDisplayFormat QualifiedTypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
@@ -402,7 +418,7 @@ internal sealed class SourceFile
             foreach (var directive in directives)
                 Report("unknown_build_configuration", directive.SpanStart);
         }
-        Output = new FileOutput(file.Path, [], [], calls, [], diagnostics, !unknownConfiguration, syntaxErrors.Length == 0);
+        Output = new FileOutput(file.Path, [], [], calls, [], diagnostics, !unknownConfiguration, syntaxErrors.Length == 0, [], []);
     }
 
     public void IndexDeclarations(SemanticModel model)
@@ -444,6 +460,7 @@ internal sealed class SourceFile
     public void ObserveCalls(SemanticModel model, Dictionary<SyntaxTree, SourceFile> files,
         IEnumerable<Microsoft.CodeAnalysis.Diagnostic> errors, HashSet<SyntaxTree> supportTrees)
     {
+        Model = model;
         foreach (var error in syntaxErrors)
             Report("syntax_error", error.Location.SourceSpan.Start);
         var semanticErrors = errors.Select(error => error.Location.SourceSpan).ToArray();
@@ -602,7 +619,7 @@ internal sealed class SourceFile
         return Locate(selected, files, supportTrees);
     }
 
-    private static (string? Path, int? Index, string? Reason) Locate(IMethodSymbol selected,
+    internal static (string? Path, int? Index, string? Reason) Locate(IMethodSymbol selected,
         Dictionary<SyntaxTree, SourceFile> files, HashSet<SyntaxTree> supportTrees)
     {
         // The variable that holds a delegate does not say which method it was given.
@@ -660,7 +677,7 @@ internal sealed class SourceFile
             || type is INamedTypeSymbol named && named.TypeArguments.Any(item => DependsOnUnknownType(item, visited));
     }
 
-    private int? FindIndex(SyntaxNode? node, bool callableOnly)
+    internal int? FindIndex(SyntaxNode? node, bool callableOnly)
     {
         // Parent traversal naturally keeps local functions and lambdas separate.
         while (node is not null)
@@ -675,18 +692,18 @@ internal sealed class SourceFile
 
     private static (int, int) Key(SyntaxNode node) => (node.SpanStart, node.RawKind);
 
-    private (int Line, int ByteColumn) Position(int offset)
+    internal (int Line, int ByteColumn) Position(int offset)
     {
         var line = tree.GetText().Lines.GetLineFromPosition(offset);
         return (line.LineNumber + 1, Encoding.UTF8.GetByteCount(source.AsSpan(line.Start, offset - line.Start)) + 1);
     }
 
     // Wire labels are bounded and single-line; multiline receiver text is optional.
-    private static string? SafeText(string? value) =>
+    internal static string? SafeText(string? value) =>
         value is { Length: > 0 and <= 4096 }
         && !value.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029') ? value : null;
 
-    private void Report(string reason, int offset)
+    internal void Report(string reason, int offset)
     {
         var (line, column) = Position(offset);
         diagnostics.Add(new DiagnosticOutput(reason, line, column));
