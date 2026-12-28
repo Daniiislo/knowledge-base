@@ -1,6 +1,6 @@
 # Go source map
 
-Status: approved by the owner on 2026-12-27, including both owner decisions. Slices 1 and 2 are implemented; see the plan's checkpoint. Slice 2 clarified the accepted text; see [Refinements from slice 2](#refinements-from-slice-2). [Vietnamese companion](2026-12-27-go-source-map.vi.md). [Plan](../plans/2026-12-27-go-source-map.md).
+Status: approved by the owner on 2026-12-27, including both owner decisions. Slices 1 to 3 are implemented; see the plan's checkpoint. Slices 2 and 3 clarified the accepted text; see [Refinements from slice 2](#refinements-from-slice-2) and [Refinements from slice 3](#refinements-from-slice-3). [Vietnamese companion](2026-12-27-go-source-map.vi.md). [Plan](../plans/2026-12-27-go-source-map.md).
 
 This spec follows the [product architecture](../PRODUCT_DESIGN.md), the [compiler adapter decision](../decisions/2026-12-18-source-map-compiler.md) and the [layout decision](../decisions/2026-12-18-source-map-layout.md).
 
@@ -105,6 +105,19 @@ The first three bullets above were accepted before the implementation. Slice 2 k
 - Accept string literals and constants. When a method, path or handler is computed, emit no route and report `dynamic_route`.
 - Middleware is recorded as call sites, not as an authorization rule.
 
+### Refinements from slice 3
+
+The five bullets above were accepted before the implementation. Slice 3 kept them. Details:
+
+- **How a path is found.** The helper follows the statements of each function in order and carries the prefix along. It also carries constants that a caller passes, so `register(router, false)` does not get the routes after `if !all { return }`. It never runs the code.
+- **Which router counts.** The router comes from `facades.Route()` of the framework, or from any value of the type `Route` in the contracts package, such as a project's own `facades.Route()`. A value of the type `Router` can already carry a prefix, so its routes stay unknown until a caller supplies it.
+- **Paths** follow the Gin driver of the framework: one slash between parts, repeated slashes removed and a slash at the end kept.
+- **Conditions.** A route inside a condition, a loop or a function value, or after an early return, is marked `conditional`.
+- **Handlers.** A handler written at the route has no declaration, so the route stays without a target and with the reason `inline_handler`, which the resolution summary counts as `adapter_limit`. A handler that was not loaded keeps its route and gets the reason of an unresolved call. A handler held by a variable or returned by a call is computed.
+- **`Resource`** becomes its six routes: `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `PATCH /{id}` and `DELETE /{id}`.
+- **A function with a syntax error** makes no routes, because the parser can move a statement into another group. Its registrations are reported as `dynamic_route`.
+- **Not covered.** Test files, static files and `Fallback` make no routes. A router passed to code outside the approved files is not followed and not reported. The map does not check that something calls the function that registers a route. It lists a middleware call under the function that contains it, not per route.
+
 ## Safety limits
 
 - Never run, build, restore, test or generate the inspected project, and never run its toolchain directive.
@@ -128,7 +141,7 @@ Source reviewed at Graphify v0.9.129, commit `10e7522ede1b4ddd1421bdc6c710988dfe
 | Interface that embeds an unknown interface, is empty or has a type set | Skipped | Same; the unknown one is also reported |
 | Recorded result | `dispatches_to` between methods only | `implements` between the types and between the methods |
 | Method values passed as arguments | Recorded as indirect calls | Only for route handlers in this version |
-| Goravel routes | None found in the reviewed files | Route declarations with full paths |
+| Goravel routes | An indirect call from the registering function to a method value such as `s.Handle`; no method or path | Route declarations with the method, the full path and the handler |
 
 ## Acceptance
 

@@ -1,6 +1,6 @@
 # Go source map plan
 
-Status: approved by the owner on 2026-12-27. Slices 1 and 2 are done; slices 3 and 4 are not started. Implements the [Go source map spec](../specs/2026-12-27-go-source-map.md). [Vietnamese companion](2026-12-27-go-source-map.vi.md).
+Status: approved by the owner on 2026-12-27. Slices 1 to 3 are done; slice 4 is not started. Implements the [Go source map spec](../specs/2026-12-27-go-source-map.md). [Vietnamese companion](2026-12-27-go-source-map.vi.md).
 
 Each slice can be verified alone and ends with a reviewable diff. Stop after a slice if its checks fail.
 
@@ -84,5 +84,11 @@ The profile takes `helper` and `goroot`, with optional `goos`, `goarch` and `tag
 - Known limits: the servers report 66 and 12 types that embed a missing type, mostly database models. `query` prints every diagnostic of the map, so its output grows by that number of entries.
 - Review fixes after the slice 1 merge: an unfinished file, a `//line` comment before a syntax error, or an unusable module or import path no longer stops the scan. Without slice 2, 38 Go tests run on Windows x64 with Go 1.26.12 and Python 3.14; three of them use a POSIX stand-in and are skipped there.
 - Slice 2 after that merge: a damaged interface or method signature could match on its valid part, for example when Git conflict markers cut an interface short. Such declarations are now reported instead of compared. All 56 Go tests pass on macOS arm64, and the maps of both private servers did not change.
-- Not run: slice 2 on Windows or Python 3.14, Go versions other than 1.26, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
-- Next action: owner reviews the slice 2 diff, then slice 3.
+- Slice 3 tests: 69 Go tests pass on macOS arm64 with Go 1.26.0 and Python 3.13, 13 of them for routes. Breaking any of ten route rules makes at least one test fail. The existing suite gives the same failures as before. 4,000 randomly damaged route files did not stop the helper.
+- Slice 3 on the private servers: the 20 routes per server that were chosen and read by hand before the implementation all match by method, full path and handler. A separate text-based reader found 336 and 92 routes. The map has all of them, and three more that are split over two lines and were confirmed in the source. Two of the 431 routes have an inline handler.
+- One server registers 17 routes from a table in a loop. The map reports the four registration lines as `dynamic_route` and names none of the 17.
+- Controller methods without a known caller fell from 290 to 22 on the larger server: the 17 table handlers, four methods of error types and one handler without a route. Results of slices 1 and 2 did not change, and the scan time stayed the same.
+- Slice 3 on top of the [source map resolution](2026-12-28-source-map-resolution.md) change: all 69 Go tests pass, and the suite has the same failures as `main`. In the maps of both private servers only one thing changed: library calls now use the reason `standard_library_target`.
+- Not run: slices 2 and 3 on Windows or Python 3.14, Go versions other than 1.26, the Graphify comparison, C# output with Roslyn and any installed-plugin check.
+- Part of slice 4 is done: the [user guide](../GUIDE.md#go) explains how to build the helper and scan a Go project, and the [measurement](../reports/2026-12-28-source-map-measurement.md) repeats the checks of all three slices on the final code.
+- Next action: owner reviews the slice 3 diff, then slice 4.

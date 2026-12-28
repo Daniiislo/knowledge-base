@@ -104,11 +104,14 @@ def _check_output(inputs):
 @contextmanager
 def _trusted_git(program, inputs):
     # Ignore checkout PATH entries and preexisting Git variables. Disable repo fsmonitor commands.
-    options = (program / "Git/cmd/git.exe", program / "Git/bin/git.exe")
+    # Outside Windows only the map commands get here, and the system folder takes the place of Program Files.
+    options = ((program / "Git/cmd/git.exe", program / "Git/bin/git.exe") if sys.platform == "win32"
+               else (Path("/usr/bin/git"),))
     git = next((item for item in options if item.resolve() == item and item.is_file()
                 and not item.is_relative_to(inputs.repo)), None)
     if git is None:
-        raise ValueError("Install trusted Git for Windows in Program Files before continuing")
+        raise ValueError("Install trusted Git for Windows in Program Files before continuing" if sys.platform == "win32"
+                         else "Install Git at /usr/bin/git before continuing")
     saved = {key: os.environ[key] for key in os.environ if key.upper().startswith("GIT_") or key.upper() == "PATH"}
     sandbox = {
         "PATH": str(git.parent), "GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_NOSYSTEM": "1",

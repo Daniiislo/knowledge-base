@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,37 @@ func (h *Handler) Pay(c web.Context, done func()) {
 SHOP = {"go.mod": "module example.com/shop\n\ngo 1.26\n", "order/order.go": ORDER, "handler/handler.go": HANDLER}
 
 
+CONTROLLERS = """package controllers
+
+import "github.com/goravel/framework/contracts/http"
+
+type OrderController struct{}
+
+func (c *OrderController) Index(ctx http.Context) http.Response { return nil }
+func (c *OrderController) Store(ctx http.Context) http.Response { return nil }
+func (c *OrderController) Show(ctx http.Context) http.Response { return nil }
+
+func Health(ctx http.Context) http.Response { return nil }
+"""
+
+ROUTE_IMPORTS = """package routes
+
+import (
+	"m/app/controllers"
+
+	"github.com/goravel/framework/contracts/http"
+	"github.com/goravel/framework/contracts/route"
+	"github.com/goravel/framework/facades"
+)
+
+var _ http.Context
+var _ route.Router
+var _ = facades.Route
+var _ controllers.OrderController
+
+"""
+
+
 @contextlib.contextmanager
 def repository(files):
     with tempfile.TemporaryDirectory() as folder:
@@ -117,6 +149,18 @@ def related(graph, relation):
     names = {node["id"]: node.get("qualified_name", node["name"]) for node in graph["nodes"]}
     return sorted((names[edge["source"]], names[edge["target"]])
                   for edge in graph["edges"] if edge["relation"] == relation)
+
+
+def routed(body, **files):
+    """Build a graph for one route file and return it with each route as (name, handler or reason, conditional)."""
+    graph = scan({"go.mod": "module m\n", "app/controllers/order.go": CONTROLLERS,
+                  "routes/api.go": ROUTE_IMPORTS + body, **{name.replace("__", "/") + ".go": text for name, text in files.items()}})
+    names = {node["id"]: node.get("qualified_name", node["name"]).removeprefix("m/app/") for node in graph["nodes"]}
+    targets = {(edge["source"], edge["line"], edge["byte_column"]): names[edge["target"]]
+               for edge in graph["edges"] if edge["relation"] == "calls"}
+    return graph, sorted(
+        (names[site["caller"]], targets.get((site["caller"], site["line"], site["byte_column"]), site.get("reason")),
+         site.get("conditional", False)) for site in graph["call_sites"] if site.get("kind") == "route_handler")
 
 
 def reasons(graph):
@@ -531,6 +575,183 @@ class GoInterfaceTest(unittest.TestCase):
 
 
 @NEEDS_GO
+class GoRouteTest(unittest.TestCase):
+    def test_route_joins_prefixes_and_points_to_its_handler(self):
+        graph, routes = routed(
+            'const base = "v1"\n\ntype set struct{ order *controllers.OrderController }\n\n'
+            "func Api(c set) {\n"
+            '\tfacades.Route().Get("/", controllers.Health)\n'
+            "\tfacades.Route().Prefix(base).Middleware(guard()).Group(func(router route.Router) {\n"
+            '\t\trouter.Get("/orders/{id}", (&controllers.OrderController{}).Show)\n'
+            '\t\trouter.Prefix("/admin/").Prefix("orders").Group(func(inner route.Router) {\n'
+            '\t\t\tinner.Middleware(guard()).\n\t\t\t\tPost("", c.order.Store).Name("store")\n'
+            '\t\t\tinner.WithoutMiddleware(guard()).Any("list", c.order.Index)\n'
+            '\t\t\trouter.Delete("/" + base, c.order.Store)\n'
+            "\t\t})\n\t})\n}\n\nfunc guard() http.Middleware { return nil }\n")
+        order = "controllers.OrderController"
+        self.assertEqual(routes, [
+            ("ANY /v1/admin/orders/list", f"{order}.Index", False), ("DELETE /v1/v1", f"{order}.Store", False),
+            ("GET /", "controllers.Health", False), ("GET /v1/orders/{id}", f"{order}.Show", False),
+            ("POST /v1/admin/orders", f"{order}.Store", False)])
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        store = next(node for node in graph["nodes"] if node["name"] == "POST /v1/admin/orders")
+        source = (ROUTE_IMPORTS).count("\n")
+        self.assertEqual((store["kind"], store["path"], store["line"] - source), ("route", "routes/api.go", 11))
+        site = next(site for site in graph["call_sites"] if nodes[site["caller"]] is store)
+        self.assertEqual({key: site[key] for key in ("kind", "receiver", "name", "resolution")},
+                         {"kind": "route_handler", "receiver": "c.order", "name": "Store", "resolution": "resolved"})
+        self.assertEqual((site["line"] - source, site["byte_column"]), (11, '\t\t\t\tPost("", c.order.Store)'.index("Store") + 1))
+        self.assertEqual(diagnostics(graph), [])
+
+    def test_function_that_receives_the_router_gets_one_route_per_prefix(self):
+        graph, routes = routed(
+            "type admin struct{}\n\nfunc Api() {\n"
+            '\tfacades.Route().Prefix("a").Group(func(r route.Router) { shared(r, true); admin{}.register(r) })\n'
+            '\tfacades.Route().Prefix("b").Group(func(r route.Router) { shared(r, false) })\n'
+            '\tfacades.Route().Prefix("c").Group(direct)\n'
+            '\tcontrollers.Register(facades.Route().Prefix("d"), "/x")\n}\n\n'
+            "func shared(router route.Router, all bool) {\n"
+            '\trouter.Get("/one", controllers.Health)\n\tif !all {\n\t\treturn\n\t}\n'
+            '\trouter.Get("/two", controllers.Health)\n}\n\n'
+            'func (admin) register(router route.Router) { router.Get("/three", controllers.Health) }\n\n'
+            'func direct(router route.Router) { router.Get("/four", controllers.Health) }\n',
+            app__controllers__register=("package controllers\n\nimport \"github.com/goravel/framework/contracts/route\"\n\n"
+                                        "func Register(router route.Router, path string) { router.Get(path+\"/five\", Health) }\n"))
+        self.assertEqual(routes, [(f"GET {path}", "controllers.Health", False) for path in (
+            "/a/one", "/a/three", "/a/two", "/b/one", "/c/four", "/d/x/five")])
+        self.assertEqual(diagnostics(graph), [])
+
+    def test_route_that_depends_on_a_condition_is_marked(self):
+        _, routes = routed(
+            'func Api(flags []string) {\n\tfacades.Route().Get("/always", controllers.Health)\n'
+            '\tif len(flags) > 0 {\n\t\tfacades.Route().Get("/if", controllers.Health)\n\t} else {\n'
+            '\t\tfacades.Route().Get("/else", controllers.Health)\n\t}\n'
+            '\tfor range flags {\n\t\tfacades.Route().Get("/loop", controllers.Health)\n\t}\n'
+            '\tswitch len(flags) {\n\tcase 1:\n\t\tfacades.Route().Get("/case", controllers.Health)\n\t}\n'
+            '\tfacades.Route().Get("/before", controllers.Health)\n\tif len(flags) > 1 {\n\t\treturn\n\t}\n'
+            '\tfacades.Route().Get("/after", controllers.Health)\n\tshared(facades.Route())\n}\n\n'
+            'func shared(router route.Router) { router.Get("/shared", controllers.Health) }\n')
+        self.assertEqual({name.split("/")[1]: conditional for name, _, conditional in routes},
+                         {"always": False, "if": True, "else": True, "loop": True, "case": True, "before": False, "after": True,
+                          "shared": True})
+
+    def test_computed_route_is_reported_instead_of_guessed(self):
+        body = (
+            'type row struct{ path string }\n\nvar rows = []row{{"/x"}}\n\n'
+            "func Api(name string, handler func(http.Context) http.Response) {\n"
+            '\tfacades.Route().Get("/"+name, controllers.Health)\n'
+            '\tfacades.Route().Get("/variable", handler)\n'
+            '\tfacades.Route().Get("/wrapped", wrap(controllers.Health))\n'
+            '\tfacades.Route().Prefix(name).Get("/prefix", controllers.Health)\n'
+            "\tfacades.Route().Group(func(router route.Router) {\n\t\tfor _, r := range rows {\n"
+            "\t\t\trouter.Get(r.path, controllers.Health)\n\t\t}\n\t})\n}\n\n"
+            "func wrap(h http.HandlerFunc) http.HandlerFunc { return h }\n\n"
+            'func nobodyCallsThis(router route.Router) { router.Get("/lost", controllers.Health) }\n\n'
+            'type holder struct{ router route.Router }\n\nfunc (h holder) add() { h.router.Get("/held", controllers.Health) }\n')
+        graph, routes = routed(body)
+        self.assertEqual(routes, [])
+        self.assertEqual({entry["reason"] for entry in graph["diagnostics"]}, {"dynamic_route"})
+        source = (ROUTE_IMPORTS + body).split("\n")
+        self.assertEqual([re.search(r"Get\((.*?)[,)]", source[entry["line"] - 1])[1] for entry in graph["diagnostics"]],
+                         ['"/"+name', '"/variable"', '"/wrapped"', '"/prefix"', "r.path", '"/lost"', '"/held"'])
+
+    def test_router_kept_in_a_variable_follows_its_assignments(self):
+        graph, routes = routed(
+            'func Api(flag bool) {\n\tapi := facades.Route().Prefix("v1")\n\tapi.Get("/a", controllers.Health)\n'
+            '\tapi = api.Prefix("x").Middleware()\n\tapi.Get("/b", controllers.Health)\n'
+            '\tvar other = facades.Route()\n\tother.Get("/c", controllers.Health)\n'
+            '\tif flag {\n\t\tother = other.Prefix("y")\n\t}\n\tother.Get("/d", controllers.Health)\n}\n')
+        self.assertEqual([name for name, *_ in routes], ["GET /c", "GET /v1/a", "GET /v1/x/b"])
+        # The last route has one of two prefixes, so the map names neither.
+        self.assertEqual(diagnostics(graph), [("routes/api.go", "dynamic_route")])
+
+    def test_only_the_goravel_router_makes_routes(self):
+        graph, routes = routed(
+            "type cache struct{}\n\nfunc (cache) Get(key string, load func(http.Context) http.Response) {}\n"
+            "func (cache) Prefix(key string) cache { return cache{} }\n\n"
+            "type Router interface{ Post(path string, h http.HandlerFunc) }\n\n"
+            'func Api(own Router, c cache) {\n\tc.Get("/x", controllers.Health)\n\tc.Prefix("a").Get("/y", controllers.Health)\n'
+            '\town.Post("/z", controllers.Health)\n\tfacades.Config().Get("/w", controllers.Health)\n}\n',
+            routes__other=('package routes\n\nimport (\n\t"m/app/controllers"\n\n\t"github.com/acme/facades"\n)\n\n'
+                           'func Other() { facades.Route().Prefix("v1").Get("/x", controllers.Health) }\n'))
+        self.assertEqual((routes, diagnostics(graph)), ([], []))
+
+    def test_handler_without_a_declaration_keeps_its_route(self):
+        graph, routes = routed(
+            "func Api() {\n"
+            '\tfacades.Route().Get("/inline", func(ctx http.Context) http.Response { return controllers.Health(ctx) })\n'
+            '\tfacades.Route().Get("/library", http.Ping)\n'
+            '\tfacades.Route().Get("/gone", controllers.Gone)\n}\n')
+        self.assertEqual(routes, [("GET /gone", "missing_type_information", False), ("GET /inline", "inline_handler", False),
+                                  ("GET /library", "external_target", False)])
+        self.assertIn(("m/routes.Api", "app/controllers/order.go", "m/app/controllers.Health"), calls(graph))
+
+    def test_resource_expands_to_the_methods_of_its_controller(self):
+        _, routes = routed('func Api() { facades.Route().Prefix("v1").Resource("/orders", &controllers.OrderController{}) }\n')
+        order = "controllers.OrderController"
+        self.assertEqual(routes, [
+            ("DELETE /v1/orders/{id}", "missing_type_information", False), ("GET /v1/orders", f"{order}.Index", False),
+            ("GET /v1/orders/{id}", f"{order}.Show", False), ("PATCH /v1/orders/{id}", "missing_type_information", False),
+            ("POST /v1/orders", f"{order}.Store", False), ("PUT /v1/orders/{id}", "missing_type_information", False)])
+
+    def test_project_facade_is_the_same_router(self):
+        # Newer Goravel projects keep their own facades package.
+        graph = scan({"go.mod": "module m\n", "app/controllers/order.go": CONTROLLERS,
+                      "app/facades/route.go": ('package facades\n\nimport "github.com/goravel/framework/contracts/route"\n\n'
+                                               "func Route() route.Route { return nil }\n"),
+                      "routes/api.go": ('package routes\n\nimport (\n\t"m/app/controllers"\n\t"m/app/facades"\n)\n\n'
+                                        'func Api() { facades.Route().Get("/x", controllers.Health) }\n')})
+        self.assertIn(("GET /x", "app/controllers/order.go", "m/app/controllers.Health"), calls(graph))
+
+    def test_routes_in_test_files_are_not_endpoints(self):
+        graph, routes = routed("", routes__api_test=(
+            'package routes\n\nimport (\n\t"m/app/controllers"\n\n\t"github.com/goravel/framework/facades"\n)\n\n'
+            'func setUp() { facades.Route().Get("/x", controllers.Health) }\n'))
+        self.assertEqual((routes, diagnostics(graph)), ([], []))
+
+    def test_function_with_a_syntax_error_makes_no_routes(self):
+        # Without its closing brace, the first group would also take the routes that follow it.
+        graph, routes = routed(
+            'func Other() { facades.Route().Get("/y", controllers.Health) }\n\n'
+            'func shared(r route.Router) { r.Get("/shared", controllers.Health) }\n\n'
+            'func Api() {\n\tfacades.Route().Prefix("a").Group(func(r route.Router) {\n\t\tif true {\n'
+            '\t\tr.Get("/x", controllers.Health)\n\t})\n\tfacades.Route().Prefix("b").Group(func(r route.Router) {\n'
+            '\t\tshared(r)\n\t})\n}\n')
+        self.assertEqual([name for name, *_ in routes], ["GET /y"])
+        self.assertEqual({entry["reason"] for entry in graph["diagnostics"]}, {"syntax_error", "dynamic_route"})
+
+    def test_function_that_calls_itself_ends(self):
+        graph, routes = routed(
+            'func Api() { nest(facades.Route()) }\n\n'
+            'func nest(router route.Router) {\n\trouter.Get("/x", controllers.Health)\n\tnest(router.Prefix("a"))\n}\n')
+        self.assertEqual(routes, [("GET /x", "controllers.Health", False)])
+
+    def test_walk_goes_from_a_route_to_the_code_behind_an_interface(self):
+        files = {**SHOP, "routes/api.go": (
+            'package routes\n\nimport (\n\t"example.com/shop/handler"\n\n\t"github.com/goravel/framework/facades"\n)\n\n'
+            'func Api() { facades.Route().Post("/orders/{id}/pay", (&handler.Handler{}).Pay) }\n'),
+            "db/db.go": ('package db\n\nimport "example.com/shop/order"\n\ntype Store struct{}\n\n'
+                         "func (s *Store) Save(o *order.Order) error { return nil }\n")}
+        with repository(files) as root, tempfile.TemporaryDirectory() as folder:
+            graph = Path(folder).resolve() / "kb.json"
+            self.assertEqual(main(["build", "--repo", str(root), *(part for name in ("go.mod", "order", "handler", "db", "routes")
+                                                                   for part in ("--allow", name)), "--adapter", "go-types",
+                                   *(part for option in OPTIONS for part in ("--adapter-option", option)), "--output", str(graph)]), 0)
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                main(["find", "--graph", str(graph), "--text", "POST orders pay"])
+            seed = json.loads(printed.getvalue())["matches"][0]["node"]
+            self.assertEqual((seed["kind"], seed["name"]), ("route", "POST /orders/{id}/pay"))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                main(["walk", "--graph", str(graph), "--seed", seed["id"], "--relation", "calls", "--depth", "3"])
+        reached = [entry["node"]["qualified_name"] for entry in json.loads(printed.getvalue())["nodes"]]
+        self.assertEqual(reached[:3], ["POST /orders/{id}/pay", "example.com/shop/handler.Handler.Pay",
+                                       "example.com/shop/order.Service.Pay"])
+        self.assertIn("example.com/shop/order.Store.Save", reached)
+
+
+@NEEDS_GO
 class GoModuleTest(unittest.TestCase):
     def test_two_modules_with_one_path_never_mix(self):
         lib = "package lib\n\nfunc Run() {}\n"
@@ -649,7 +870,7 @@ class GoSafetyTest(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "The stand-in helper is a POSIX script")
     def test_invalid_helper_output_writes_no_graph(self):
         row = {"declarations": [["function", "a", "a.a", 3]], "members": [], "imports": [], "packages": [],
-               "sites": [], "relations": [], "diagnostics": []}
+               "sites": [], "relations": [], "routes": [], "requests": [], "diagnostics": []}
         broken = {
             "not JSON": "print('nope')",
             "failure": "sys.exit(3)",
@@ -664,6 +885,10 @@ class GoSafetyTest(unittest.TestCase):
                                 f"{dict(row, relations=[['resembles', ['a.go', 0], ['a.go', 0], 3]])!r}}}))",
             "function that implements": "print(json.dumps({'a.go': "
                                         f"{dict(row, relations=[['implements', ['a.go', 0], ['a.go', 0], 3]])!r}}}))",
+            "route without a method": "print(json.dumps({'a.go': "
+                                      f"{dict(row, routes=[['/x', 3, None, 'a', 3, 1, ['a.go', 0], None, False]])!r}}}))",
+            "route handler outside the scope": "print(json.dumps({'a.go': "
+                                               f"{dict(row, routes=[['GET /x', 3, None, 'b', 3, 1, ['b.go', 0], None, False]])!r}}}))",
             "unknown reason": "print(json.dumps({'a.go': "
                               f"{dict(row, sites=[[0, None, 'b', 3, 1, 0, None, 'because']])!r}}}))",
         }
@@ -677,7 +902,7 @@ class GoSafetyTest(unittest.TestCase):
         body = ("allowed = {'GOROOT', 'GOOS', 'GOARCH', 'CGO_ENABLED', 'GO111MODULE', 'GOTOOLCHAIN', 'GOPROXY',\n"
                 "           'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}\n"
                 "row = {'declarations': [], 'members': [], 'imports': [], 'packages': [], 'sites': [], 'relations': [],\n"
-                "       'diagnostics': []}\n"
+                "       'routes': [], 'requests': [], 'diagnostics': []}\n"
                 "print(json.dumps({'a.go': row}) if set(os.environ) <= allowed else 'leak')")
         with mock.patch.dict(os.environ, {"GOFLAGS": "-toolexec=evil", "GOPATH": "/evil"}):
             self.assertEqual(len(self._scan_with_script(body)["nodes"]), 1)

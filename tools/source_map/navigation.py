@@ -84,7 +84,7 @@ def find_nodes(graph: dict, text: str, limit: int = 20) -> dict:
 
 
 def walk(graph: dict, seeds: list[str], direction: str, relations: list[str], depth: int = 3,
-         max_nodes: int = 100, max_edges: int = 200) -> dict:
+         max_nodes: int = 100, max_edges: int = 200, behind_interfaces: bool = False) -> dict:
     """Breadth-first traversal that reports every cap, unresolved call, and missing endpoint."""
     _positive(depth=depth, max_nodes=max_nodes, max_edges=max_edges)
     if direction not in ("in", "out", "both"):
@@ -97,11 +97,15 @@ def walk(graph: dict, seeds: list[str], direction: str, relations: list[str], de
     # Edge positions keep parallel evidence apart while preventing repeats inside a cycle.
     adjacent: dict[str, list[tuple[int, str]]] = {}
     for position, edge in enumerate(graph["edges"]):
-        if relations and edge["relation"] not in relations:
+        forward, backward = direction != "in", direction != "out"
+        if behind_interfaces and edge["relation"] in ("implements", "overrides"):
+            # The edge starts at the code that runs, but a caller names the interface and reaches that code from there.
+            forward, backward = backward, forward
+        elif relations and edge["relation"] not in relations:
             continue
-        if direction != "in":
+        if forward:
             adjacent.setdefault(edge["source"], []).append((position, edge["target"]))
-        if direction != "out":
+        if backward:
             adjacent.setdefault(edge["target"], []).append((position, edge["source"]))
 
     depths = {seed: 0 for seed in seeds[:max_nodes]}

@@ -125,6 +125,103 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
                             and nodes[e["target"]]["name"] == "getFiles" for e in graph["edges"]))
         self.assertEqual(graph["call_sites"][0]["target_evidence"], "declaration_only")
 
+    def _calls(self, files):
+        """Map a few files without any installed package and name each call as (line, caller, target)."""
+        import os
+        import subprocess
+        import tempfile
+        from tools.source_map.pipeline.build import build_graph
+        node = os.environ.get("KB_TEST_JSX_NODE")
+        compiler = os.environ.get("KB_TEST_JSX_COMPILER")
+        if not (node and compiler):
+            self.skipTest("Provide an approved TypeScript compiler and Node")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for name, body in files.items():
+                (repo / name).write_text(body, encoding="utf-8")
+            subprocess.run(["git", "-C", directory, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", directory, "add", "."], check=True, capture_output=True)
+            profiles = catalog.load_batch_profiles("jsx-tsx-compiler", ["node=" + node, "compiler=" + compiler], repo_root=repo)
+            graph = build_graph(repo, allow=tuple(files), batch_adapters=profiles)
+        nodes = {entry["id"]: entry for entry in graph["nodes"]}
+        self.sites = {(site["line"], site["name"]): site.get("reason") for site in graph["call_sites"] if site["path"] == "a.tsx"}
+        return sorted((edge["line"], nodes[edge["target"]]["path"], nodes[edge["target"]]["name"], nodes[edge["target"]]["line"])
+                      for edge in graph["edges"] if edge["relation"] == "calls" and edge["path"] == "a.tsx")
+
+    def test_component_with_content_is_linked_without_the_types_of_react(self):
+        calls = self._calls({"panel.tsx": 'import type { ReactNode } from "react";\n'
+                                          "export function Panel(props: { title: string; children: ReactNode }) { return <p>{props.children}</p>; }\n",
+                             "a.tsx": 'import { Panel } from "./panel";\n'
+                                      "const Box = ({ children }: { children: string[] }) => <div>{children}</div>;\n"
+                                      "export const page = () => <Panel title=\"x\"><b>1</b><b>2</b></Panel>;\n"
+                                      "export const wrong = () => <Panel title={1} other />;\n"
+                                      "export const box = () => <Box>text</Box>;\n"
+                                      "export const none = () => <Missing>text</Missing>;\n"})
+        self.assertEqual(calls, [(3, "panel.tsx", "Panel", 2), (4, "panel.tsx", "Panel", 2), (5, "a.tsx", "Box", 2)])
+
+    def test_syntax_error_still_leaves_a_component_open(self):
+        for page in ("<Box..x>text</Box>", "<Box>text"):
+            with self.subTest(page=page):
+                self.assertEqual(self._calls({"a.tsx": f"function Box() {{ return null; }}\nexport const page = () => {page};\n"}), [])
+
+    def test_function_kept_by_use_callback_is_linked_to_its_name(self):
+        calls = self._calls({"modal.ts": 'import * as React from "react";\n'
+                                         "export function useModal() {\n"
+                                         "  const openModal = React.useCallback(() => {}, []);\n"
+                                         "  const closeModal = React.useCallback(() => {}, []);\n"
+                                         "  return { openModal, close: closeModal, toggle: () => {} };\n"
+                                         "}\n",
+                             "a.tsx": 'import { useCallback, useCallback as keep, useMemo } from "react";\n'
+                                      'import { useModal } from "./modal";\n'
+                                      "export function Page() {\n"
+                                      "  function plain() {}\n"
+                                      "  const load = useCallback(async (id: string) => { plain(); }, []);\n"
+                                      "  const named = keep(plain, []);\n"
+                                      "  const { openModal: open, close, toggle } = useModal();\n"
+                                      "  const modal = useModal();\n"
+                                      '  load("1");\n'
+                                      "  named();\n"
+                                      "  open();\n"
+                                      "  close();\n"
+                                      "  toggle();\n"
+                                      "  modal.openModal();\n"
+                                      "}\n"})
+        self.assertEqual(calls, [
+            (5, "a.tsx", "plain", 4), (7, "modal.ts", "useModal", 2), (8, "modal.ts", "useModal", 2), (9, "a.tsx", "load", 5),
+            (10, "a.tsx", "plain", 4), (11, "modal.ts", "openModal", 3), (12, "modal.ts", "closeModal", 4), (13, "modal.ts", "toggle", 5),
+            (14, "modal.ts", "openModal", 3)])
+
+    def test_other_functions_and_values_that_can_change_stay_open(self):
+        calls = self._calls({"a.tsx": 'import { useMemo, useCallback } from "react";\n'
+                                      'import { debounce } from "lodash";\n'
+                                      "function useLocal(run: () => void) { return run; }\n"
+                                      "export function Page(props: { onSave: () => void; start?: () => void }) {\n"
+                                      "  const made = useMemo(() => () => {}, []);\n"
+                                      "  const later = debounce(() => {}, 5);\n"
+                                      "  let changing = useCallback(() => {}, []);\n"
+                                      "  changing = props.onSave;\n"
+                                      "  const given = useCallback(props.onSave, []);\n"
+                                      "  const { start = given } = props;\n"
+                                      "  made(); later(); changing(); given(); start(); props.onSave();\n"
+                                      "}\n"
+                                      "export function Own() {\n"
+                                      "  const useCallback = (run: () => void) => () => {};\n"
+                                      "  const mine = useCallback(() => {});\n"
+                                      "  mine();\n"
+                                      "}\n"})
+        self.assertEqual([call for call in calls if call[0] == 11], [])
+        self.assertNotIn((16, "a.tsx", "mine", 15), calls)
+        calls = self._calls({"a.tsx": 'import { useCallback } from "react";\n'
+                                      'import { useCallback as other } from "elsewhere";\n'
+                                      "function useKept() { const run = useCallback(() => {}, []); return { run }; }\n"
+                                      "export function Page(props: { run: () => void }) {\n"
+                                      "  const { run = props.run } = useKept();\n"
+                                      "  const foreign = other(() => {}, []);\n"
+                                      "  run();\n"
+                                      "  foreign();\n"
+                                      "}\n"})
+        self.assertEqual(calls, [(5, "a.tsx", "useKept", 3)])
+
     def test_js_ts_only_bundle_runs_without_roslyn_or_node_on_path(self):
         import json
         import os

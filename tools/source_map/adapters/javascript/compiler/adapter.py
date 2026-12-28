@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import subprocess
 
-from tools.source_map.models import BatchFileFacts, CallSite, CallTarget, Diagnostic, FileFacts, ModuleReference
+from tools.source_map.models import (
+    BatchFileFacts, CallSite, CallTarget, Diagnostic, FileFacts, HttpCall, ModuleReference,
+)
 from tools.source_map.pipeline.batch import BatchAdapter
 
 SUFFIXES = frozenset({".jsx", ".tsx", ".js", ".ts", ".mjs", ".mts", ".cjs", ".cts"})
@@ -42,7 +44,7 @@ def _read_results(raw: bytes, sources: Mapping[str, bytes]) -> dict[str, BatchFi
     result = {}
     for path, record in rows.items():
         _require(isinstance(record, dict)
-                 and set(record) == {"language", "declarations", "members", "sites", "diagnostics", "modules"})
+                 and set(record) == {"language", "declarations", "members", "sites", "diagnostics", "modules", "requests"})
         language = "typescript" if Path(path).suffix.lower() in {".ts", ".tsx", ".cts", ".mts"} else "javascript"
         _require(record["language"] == language)
         lines = re.split(rb"\r\n|\r|\n|\xe2\x80[\xa8\xa9]", sources[path])
@@ -92,9 +94,12 @@ def _read_results(raw: bytes, sources: Mapping[str, bytes]) -> dict[str, BatchFi
                      and kind in {"import", "reexport"} and isinstance(type_only, bool))
             _require(target is None or isinstance(target, str) and target in sources)
             modules.append(ModuleReference(spelling, line, column, kind, target, type_only))
+        requests = [HttpCall(*row) for row in record["requests"]]
+        for request in requests:
+            location(request.line, request.byte_column)
         result[path] = BatchFileFacts(
             FileFacts(language, declarations, relationships=members,
-                      call_sites=sites, diagnostics=diagnostics),
+                      call_sites=sites, diagnostics=diagnostics, http_calls=requests),
             tuple(targets), tuple(reasons), tuple(modules),
         )
     return result
@@ -123,8 +128,9 @@ def explicit_adapter(options: dict[str, str]) -> BatchAdapter:
         # The target repo cannot inject a Node preload, module path, or working directory.
         env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ}
         try:
+            # The limit is enough for the largest batch that is accepted; 28 MB of source used half of it.
             result = subprocess.run(
-                [str(node), "--max-old-space-size=768", str(helper), str(compiler)],
+                [str(node), "--max-old-space-size=3072", str(helper), str(compiler)],
                 input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 env=env, cwd=helper.parent, timeout=180, check=False,
             )

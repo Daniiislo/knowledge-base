@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import stat
 from types import MappingProxyType
 
@@ -11,6 +12,7 @@ from tools.source_map.models import (
 )
 
 
+_METHODS = frozenset({None, "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"})
 _REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 
@@ -77,10 +79,18 @@ def _validate(adapter: BatchAdapter, records: dict[str, BatchFileFacts]) -> None
             if not isinstance(ref, ModuleReference) or (ref.target_path is not None and ref.target_path not in records):
                 raise ValueError("Batch adapter returned a module reference outside its approved inputs")
         local_indexes = [site.caller_index for site in facts.call_sites if site.caller_index is not None]
+        local_indexes += [call.caller_index for call in facts.http_calls or () if call.caller_index is not None]
         local_indexes += [index for owner, member, _ in facts.relationships for index in (owner, member)]
         local_indexes += [index for _, _, indexes in facts.namespace_memberships for index in indexes]
         if any(not _index(index, count) for index in local_indexes):
             raise ValueError("Batch adapter returned an invalid local declaration index")
+        for call in facts.http_calls or ():
+            known = isinstance(call.base, str) and len(call.base) <= 200 and isinstance(call.address, str) \
+                and re.fullmatch(r"/[^?#]{0,1999}", call.address)
+            if (call.method not in _METHODS or type(call.conditional) is not bool or type(call.line) is not int
+                    or type(call.byte_column) is not int or min(call.line, call.byte_column) < 1
+                    or not known and (call.base, call.address) != (None, None)):
+                raise ValueError("Batch adapter returned an invalid HTTP request")
         for target, reason in zip(record.targets, record.reasons, strict=True):
             if target is None:
                 if not isinstance(reason, str) or not reason or not reason.isascii() or not reason.replace("_", "").isalnum():

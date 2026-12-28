@@ -1,6 +1,6 @@
 # Source map cho Go
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-27, gồm cả hai quyết định. Phần 1 và phần 2 đã làm xong; xem điểm dừng trong kế hoạch. Phần 2 có làm rõ thêm nội dung đã duyệt; xem [Điểm làm rõ từ phần 2](#điểm-làm-rõ-từ-phần-2). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-go-source-map.vi.md).
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27, gồm cả hai quyết định. Phần 1 đến phần 3 đã làm xong; xem điểm dừng trong kế hoạch. Phần 2 và phần 3 có làm rõ thêm nội dung đã duyệt; xem [Điểm làm rõ từ phần 2](#điểm-làm-rõ-từ-phần-2) và [Điểm làm rõ từ phần 3](#điểm-làm-rõ-từ-phần-3). [Bản tiếng Anh](2026-12-27-go-source-map.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-go-source-map.vi.md).
 
 Spec này theo [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md), [quyết định về adapter dùng compiler](../decisions/2026-12-18-source-map-compiler.vi.md) và [quyết định về bố cục](../decisions/2026-12-18-source-map-layout.vi.md).
 
@@ -105,6 +105,19 @@ Ba gạch đầu dòng đầu tiên ở trên đã được duyệt trước khi
 - Chấp nhận chuỗi viết sẵn và hằng. Khi method, đường dẫn hoặc handler được tính lúc chạy, không tạo route và báo `dynamic_route`.
 - Middleware được ghi dưới dạng lời gọi, không phải quy tắc phân quyền.
 
+### Điểm làm rõ từ phần 3
+
+Năm gạch đầu dòng ở trên đã được duyệt trước khi viết code. Phần 3 giữ nguyên chúng. Chi tiết:
+
+- **Cách tìm đường dẫn.** Chương trình phụ đi theo từng câu lệnh của mỗi hàm và mang theo prefix. Nó cũng mang theo hằng số mà nơi gọi truyền vào, nên `register(router, false)` không nhận các route đứng sau `if !all { return }`. Nó không bao giờ chạy code.
+- **Router nào được tính.** Router lấy từ `facades.Route()` của framework, hoặc từ mọi giá trị có kiểu `Route` trong gói contracts, chẳng hạn `facades.Route()` riêng của dự án. Giá trị có kiểu `Router` có thể đã mang sẵn prefix, nên route của nó chưa xác định cho tới khi có nơi gọi truyền router vào.
+- **Đường dẫn** theo driver Gin của framework: một dấu gạch chéo giữa các phần, bỏ dấu lặp và giữ dấu ở cuối.
+- **Điều kiện.** Route nằm trong điều kiện, vòng lặp hoặc hàm dạng giá trị, hoặc đứng sau một lệnh return sớm, được đánh dấu `conditional`.
+- **Handler.** Handler viết ngay tại route không có khai báo, nên route không có đích và mang lý do `inline_handler`, được bảng tổng kết phân giải tính vào `adapter_limit`. Handler chưa được nạp vẫn giữ route và nhận lý do của lời gọi chưa phân giải. Handler nằm trong biến hoặc do một lời gọi trả về được coi là tính lúc chạy.
+- **`Resource`** trở thành sáu route: `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `PATCH /{id}` và `DELETE /{id}`.
+- **Hàm có lỗi cú pháp** không tạo route nào, vì bộ phân tích có thể đẩy một câu lệnh sang group khác. Các chỗ đăng ký trong đó được báo là `dynamic_route`.
+- **Chưa bao gồm.** File test, file tĩnh và `Fallback` không tạo route. Router truyền cho code nằm ngoài các file đã duyệt không được lần theo và không được báo. Map không kiểm tra xem có ai gọi hàm đăng ký route hay không. Lời gọi middleware được ghi dưới hàm chứa nó, không ghi theo từng route.
+
 ## Giới hạn an toàn
 
 - Không bao giờ chạy, build, restore, test hay sinh code cho dự án được quét, và không chạy chỉ thị toolchain của nó.
@@ -128,7 +141,7 @@ Ba gạch đầu dòng đầu tiên ở trên đã được duyệt trước khi
 | Interface nhúng interface chưa biết, rỗng hoặc có tập kiểu | Bỏ qua | Giống; interface nhúng phần chưa biết còn được báo lại |
 | Kết quả ghi lại | `dispatches_to`, chỉ giữa các method | `implements` giữa các kiểu và giữa các method |
 | Method truyền làm tham số | Ghi là lời gọi gián tiếp | Chỉ xử lý handler của route trong bản này |
-| Route của Goravel | Không thấy trong các file đã đọc | Khai báo route với đường dẫn đầy đủ |
+| Route của Goravel | Lời gọi gián tiếp từ hàm đăng ký tới một method dạng giá trị như `s.Handle`; không có phương thức HTTP hay đường dẫn | Khai báo route với phương thức HTTP, đường dẫn đầy đủ và handler |
 
 ## Tiêu chí chấp nhận
 

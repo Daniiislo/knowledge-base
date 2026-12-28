@@ -14,6 +14,7 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -31,6 +32,8 @@ type fileFacts struct {
 	Packages     [][]any `json:"packages"`
 	Sites        [][]any `json:"sites"`
 	Relations    [][]any `json:"relations"`
+	Routes       [][]any `json:"routes"`
+	Requests     [][]any `json:"requests"`
 	Diagnostics  [][]any `json:"diagnostics"`
 }
 
@@ -87,7 +90,8 @@ func (m *module) check(importPath string, files []*source) (*types.Package, *typ
 	for i, file := range files {
 		syntax[i] = file.syntax
 	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
+		Uses: map[*ast.Ident]types.Object{}}
 	config := types.Config{Importer: m, Error: func(error) {}}
 	checked, _ := config.Check(importPath, m.fset, syntax, info)
 	return checked, info
@@ -145,7 +149,7 @@ func main() {
 	result := map[string]*fileFacts{}
 	for name := range approved.Files {
 		names = append(names, name)
-		result[name] = &fileFacts{[][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}}
+		result[name] = &fileFacts{[][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}, [][]any{}}
 	}
 	sort.Strings(names)
 
@@ -223,7 +227,8 @@ func main() {
 		index int
 	}
 	declarations := map[token.Pos]declaration{}
-	damaged := map[token.Pos]bool{} // Types and method signatures that contain a syntax error.
+	functions := map[token.Pos]function{} // Production functions that a route can pass its router to.
+	damaged := map[token.Pos]bool{}       // Types and method signatures that contain a syntax error.
 	for _, name := range names {
 		if !strings.HasSuffix(strings.ToLower(name), ".go") {
 			continue
@@ -317,7 +322,7 @@ func main() {
 			declarations[ident.Pos()] = declaration{name, index}
 			return index
 		}
-		// Keep the names of types that methods, structs and interfaces take from other packages. All unknown types
+		// Keep the names of types that signatures, structs and interfaces take from other packages. All unknown types
 		// compare as equal, so without a name two unrelated signatures would match. An empty interface claims the
 		// least about the real type, so the checker still reads every call inside a value of it.
 		keepNames := func(node ast.Node) bool {
@@ -331,12 +336,18 @@ func main() {
 			}
 			return true
 		}
+		ast.Inspect(syntax, func(node ast.Node) bool {
+			if signature, ok := node.(*ast.FuncType); ok {
+				ast.Inspect(signature, keepNames)
+			}
+			return true
+		})
 		// The parser leaves out what it cannot read, so a declaration around an error can look complete when it is not.
 		// It ends an unfinished list at the error itself, so the end position counts as inside.
-		noteDamage := func(ident *ast.Ident, from, to token.Pos) {
+		hasError := func(from, to token.Pos) bool {
 			text := fset.File(from)
 			first, last := text.Offset(from), text.Offset(to)
-			damaged[ident.Pos()] = slices.ContainsFunc(broken, func(at int) bool { return first <= at && at <= last })
+			return slices.ContainsFunc(broken, func(at int) bool { return first <= at && at <= last })
 		}
 		top := []int{}
 		owners := map[string]int{}
@@ -344,14 +355,16 @@ func main() {
 		for _, item := range syntax.Decls {
 			switch item := item.(type) {
 			case *ast.FuncDecl:
+				if item.Body != nil && !strings.HasSuffix(base, "_test.go") {
+					functions[item.Name.Pos()] = function{u, item, hasError(item.Pos(), item.End())}
+				}
 				if item.Recv == nil || len(item.Recv.List) == 0 {
 					if item.Name.Name != "_" {
 						top = append(top, add("function", item.Name, ""))
 					}
 					continue
 				}
-				ast.Inspect(item.Type, keepNames)
-				noteDamage(item.Name, item.Pos(), item.Type.End()) // An error in the body does not change the signature.
+				damaged[item.Name.Pos()] = hasError(item.Pos(), item.Type.End()) // An error in the body does not change the signature.
 				// Reduce *Box[T] to Box, the name of the declared type.
 				receiver := ast.Unparen(item.Recv.List[0].Type)
 				if star, ok := receiver.(*ast.StarExpr); ok {
@@ -384,7 +397,7 @@ func main() {
 							continue
 						}
 						ast.Inspect(spec.Type, keepNames)
-						noteDamage(spec.Name, spec.Pos(), spec.End())
+						damaged[spec.Name.Pos()] = hasError(spec.Pos(), spec.End())
 						kind, relation := "type", ""
 						var members *ast.FieldList
 						switch body := spec.Type.(type) {
@@ -425,6 +438,45 @@ func main() {
 		facts.Packages = append(facts.Packages, []any{qualifier, line, top})
 	}
 
+	// Find the approved declaration of a function. Without one, say why.
+	locate := func(object types.Object) (target, reason any) {
+		if found, ok := declarations[object.(*types.Func).Origin().Pos()]; ok {
+			return []any{found.file, found.index}, nil
+		}
+		if at := fset.File(object.Pos()); at != nil && result[at.Name()] != nil {
+			// The method belongs to an unnamed interface, which has no declaration to point to.
+			return nil, "dynamic_call"
+		}
+		// Packages that were not loaded are empty, so a known function outside the approved files is a standard one.
+		return nil, "standard_library_target"
+	}
+	// Find what the name of a called or passed function refers to.
+	resolve := func(u *unit, info *types.Info, name ast.Expr) (ident *ast.Ident, receiver, target, reason any) {
+		reason = "missing_type_information"
+		switch name := name.(type) {
+		case *ast.Ident:
+			ident = name
+		case *ast.SelectorExpr:
+			ident, receiver = name.Sel, types.ExprString(name.X)
+			if left, ok := name.X.(*ast.Ident); ok {
+				if imported, ok := info.Uses[left].(*types.PkgName); ok {
+					if found, inside := u.module.local(imported.Imported().Path()); !inside {
+						reason = "external_target"
+					} else if found == nil {
+						reason = "outside_scope"
+					}
+				}
+			}
+		}
+		switch object := info.Uses[ident].(type) {
+		case *types.Func:
+			target, reason = locate(object)
+		case *types.Var:
+			reason = "dynamic_call"
+		}
+		return ident, receiver, target, reason
+	}
+
 	// Record every call. A target is set only when the type checker names an approved declaration.
 	record := func(u *unit, file *source, info *types.Info, root ast.Node, caller token.Pos) {
 		var owner any // Null attributes the call to the file.
@@ -449,33 +501,9 @@ func main() {
 			}
 			ident := &ast.Ident{NamePos: call.Pos(), Name: "<expression>"}
 			var receiver, target, reason any = nil, nil, "dynamic_call"
-			switch callee := callee.(type) {
-			case *ast.Ident:
-				ident, reason = callee, "missing_type_information"
-			case *ast.SelectorExpr:
-				ident, reason, receiver = callee.Sel, "missing_type_information", types.ExprString(callee.X)
-				if left, ok := callee.X.(*ast.Ident); ok {
-					if imported, ok := info.Uses[left].(*types.PkgName); ok {
-						if found, inside := u.module.local(imported.Imported().Path()); !inside {
-							reason = "external_target"
-						} else if found == nil {
-							reason = "outside_scope"
-						}
-					}
-				}
-			}
-			switch object := info.Uses[ident].(type) {
-			case *types.Func:
-				// Packages that were not loaded are empty, so a known function outside the approved files is a standard one.
-				reason = "standard_library_target"
-				if found, ok := declarations[object.Origin().Pos()]; ok {
-					target, reason = []any{found.file, found.index}, nil
-				} else if at := fset.File(object.Pos()); at != nil && result[at.Name()] != nil {
-					// The method belongs to an unnamed interface, which has no declaration to point to.
-					reason = "dynamic_call"
-				}
-			case *types.Var:
-				reason = "dynamic_call"
+			switch callee.(type) {
+			case *ast.Ident, *ast.SelectorExpr:
+				ident, receiver, target, reason = resolve(u, info, callee)
 			}
 			line, column := position(ident.Pos())
 			file.facts.Sites = append(file.facts.Sites,
@@ -725,6 +753,221 @@ func main() {
 					}
 				}
 			}
+		}
+	}
+
+	// Read the routes last, when every package is checked. Tests register routes too, but those are not endpoints.
+	reader := routeReader{functions: functions, resolve: resolve, locate: locate,
+		followed: map[string]bool{}, unclear: map[token.Pos]bool{}}
+	for _, folder := range folders {
+		for _, u := range units[folder] {
+			for _, file := range u.files {
+				for _, item := range file.syntax.Decls {
+					start := &place{unit: u, values: map[types.Object]any{}}
+					switch item := item.(type) {
+					case *ast.FuncDecl:
+						if item.Body != nil {
+							start.inside, start.damaged = []token.Pos{item.Name.Pos()}, functions[item.Name.Pos()].damaged
+							reader.visit(start, item.Body, false)
+						}
+					case *ast.GenDecl:
+						reader.visit(start, &ast.DeclStmt{Decl: item}, false)
+					}
+				}
+			}
+		}
+	}
+	sort.SliceStable(reader.routes, func(i, j int) bool { return reader.routes[i].at < reader.routes[j].at })
+	for _, entry := range reader.routes {
+		if !reader.unclear[entry.at] {
+			delete(reader.unclear, entry.at)
+		}
+		line, _ := position(entry.at)
+		handlerLine, column := position(entry.handler.Pos())
+		facts := result[fset.File(entry.at).Name()]
+		facts.Routes = append(facts.Routes, []any{entry.name, line, entry.receiver, entry.handler.Name, handlerLine, column,
+			entry.target, entry.reason, entry.conditional})
+	}
+	for _, at := range slices.Sorted(maps.Keys(reader.unclear)) {
+		line, column := position(at)
+		facts := result[fset.File(at).Name()]
+		facts.Diagnostics = append(facts.Diagnostics, []any{"dynamic_route", line, column})
+	}
+
+	// Read the HTTP requests that the code sends. First learn who calls each function and where each variable and
+	// field gets its value. A test is not a place where the product sends a request.
+	requests := requestReader{functions: functions, parameters: map[*types.Var]parameter{}, assigned: map[*types.Var][]assignment{},
+		names: map[*types.Var]string{}, callers: map[*types.Func][]use{}, callersLeft: 200_000}
+	sent := []use{}
+	for _, folder := range folders {
+		for _, u := range units[folder] {
+			for _, file := range u.files {
+				var inside string // The function that contains the visited code, for the full name of its variables.
+				var owner token.Pos
+				damagedBody := false
+				assign := func(target ast.Expr, value ast.Expr, adds bool) {
+					name, _ := ast.Unparen(target).(*ast.Ident)
+					if selector, ok := ast.Unparen(target).(*ast.SelectorExpr); ok {
+						name = selector.Sel
+					}
+					if name == nil {
+						return
+					}
+					if variable, ok := u.info.ObjectOf(name).(*types.Var); ok {
+						variable = variable.Origin()
+						requests.assigned[variable] = append(requests.assigned[variable], assignment{u, value, adds})
+						if requests.names[variable] == "" && !variable.IsField() {
+							requests.names[variable] = inside + name.Name
+						}
+					}
+				}
+				visit := func(node ast.Node) bool {
+					switch node := node.(type) {
+					case *ast.AssignStmt:
+						for i, target := range node.Lhs {
+							var value ast.Expr
+							if len(node.Lhs) == len(node.Rhs) && slices.Contains([]token.Token{token.ASSIGN, token.DEFINE, token.ADD_ASSIGN}, node.Tok) {
+								value = node.Rhs[i]
+							}
+							assign(target, value, value != nil && node.Tok == token.ADD_ASSIGN)
+						}
+					case *ast.ValueSpec:
+						for i, name := range node.Names {
+							if len(node.Names) == len(node.Values) {
+								assign(name, node.Values[i], false)
+							} else if len(node.Values) > 0 {
+								assign(name, nil, false)
+							}
+						}
+					case *ast.RangeStmt:
+						assign(node.Key, nil, false)
+						assign(node.Value, nil, false)
+					case *ast.UnaryExpr:
+						// Code that holds the address can change the value.
+						if node.Op == token.AND {
+							assign(node.X, nil, false)
+						}
+					case *ast.CompositeLit:
+						kind := u.info.TypeOf(node)
+						if kind == nil {
+							break
+						}
+						if pointer, ok := kind.Underlying().(*types.Pointer); ok {
+							kind = pointer.Elem()
+						}
+						body, ok := kind.Underlying().(*types.Struct)
+						for i, element := range node.Elts {
+							if pair, named := element.(*ast.KeyValueExpr); named && ok {
+								assign(pair.Key, pair.Value, false)
+							} else if ok && i < body.NumFields() {
+								field := body.Field(i).Origin()
+								requests.assigned[field] = append(requests.assigned[field], assignment{u, element, false})
+							}
+						}
+					case *ast.CallExpr:
+						name, _ := ast.Unparen(node.Fun).(*ast.Ident)
+						if selector, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok && !u.info.Types[selector.X].IsType() {
+							name = selector.Sel
+						}
+						if name == nil || damagedBody {
+							break
+						}
+						if called, ok := u.info.Uses[name].(*types.Func); ok {
+							entry := use{node, name, u, owner, called.Origin()}
+							if sends, ok := senders[called.FullName()]; ok && max(sends.methodAt, sends.urlAt) < len(node.Args) {
+								sent = append(sent, entry)
+							} else if _, declared := functions[called.Origin().Pos()]; declared {
+								requests.callers[called.Origin()] = append(requests.callers[called.Origin()], entry)
+							}
+						}
+					}
+					return true
+				}
+				for _, item := range file.syntax.Decls {
+					switch item := item.(type) {
+					case *ast.FuncDecl:
+						object, ok := u.info.Defs[item.Name].(*types.Func)
+						if !ok || item.Body == nil {
+							continue
+						}
+						inside, owner, damagedBody = u.name+"."+item.Name.Name+".", item.Name.Pos(), functions[item.Name.Pos()].damaged
+						signature := object.Signature()
+						if receiver := signature.Recv(); receiver != nil {
+							kind := receiver.Type()
+							if pointer, ok := kind.(*types.Pointer); ok {
+								kind = pointer.Elem()
+							}
+							if named, ok := kind.(*types.Named); ok {
+								inside = u.name + "." + named.Obj().Name() + "." + item.Name.Name + "."
+							}
+						}
+						for i := range signature.Params().Len() {
+							variable := signature.Params().At(i)
+							requests.names[variable] = inside + variable.Name()
+							if !signature.Variadic() || i < signature.Params().Len()-1 {
+								requests.parameters[variable] = parameter{object, i}
+							}
+						}
+						ast.Inspect(item.Body, visit)
+					case *ast.GenDecl:
+						inside, damagedBody = u.name+".", false
+						for _, spec := range item.Specs {
+							switch spec := spec.(type) {
+							case *ast.ValueSpec:
+								owner = spec.Names[0].Pos()
+								ast.Inspect(spec, visit)
+							case *ast.TypeSpec:
+								body, ok := spec.Type.(*ast.StructType)
+								if !ok {
+									continue
+								}
+								for _, field := range body.Fields.List {
+									for _, name := range field.Names {
+										if variable, ok := u.info.Defs[name].(*types.Var); ok {
+											requests.names[variable] = inside + spec.Name.Name + "." + name.Name
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	places, found := []use{}, map[*ast.CallExpr][]request{}
+	for _, entry := range sent {
+		for _, settled := range requests.settle(senders[entry.callee.FullName()], []use{entry}) {
+			if found[settled.at.call] == nil {
+				places = append(places, settled.at)
+			}
+			for _, request := range settled.requests {
+				if !slices.Contains(found[settled.at.call], request) {
+					found[settled.at.call] = append(found[settled.at.call], request)
+				}
+			}
+		}
+	}
+	sort.SliceStable(places, func(i, j int) bool { return places[i].name.Pos() < places[j].name.Pos() })
+	for _, at := range places {
+		line, column := position(at.name.Pos())
+		facts := result[fset.File(at.name.Pos()).Name()]
+		var caller any // Null attributes the request to the file.
+		if declared, ok := declarations[at.owner]; ok {
+			caller = declared.index
+		}
+		slices.SortFunc(found[at.call], func(a, b request) int {
+			return strings.Compare(a.base+" "+a.address+" "+a.method, b.base+" "+b.address+" "+b.method)
+		})
+		for _, entry := range found[at.call] {
+			row := []any{caller, line, column, nil, nil, nil, len(found[at.call]) > 1}
+			if entry.method != "" {
+				row[3] = entry.method
+			}
+			if entry.address != "" {
+				row[4], row[5] = entry.base, entry.address
+			}
+			facts.Requests = append(facts.Requests, row)
 		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {

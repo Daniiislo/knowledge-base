@@ -4,7 +4,7 @@
 
 When a task touches an unfamiliar feature, an agent needs to know where the behavior lives, why it exists, and how to verify it. Those answers are often split across source code, tests, and project documents. Knowledge Base is designed to bring them together in a shared reference that agents can use across sessions, with links back to the evidence.
 
-[Get started](#install-the-windows-preview) · [Product design](docs/PRODUCT_DESIGN.md) · [Roadmap](docs/ROADMAP.md)
+[Get started](#install-the-windows-preview) · [User guide](docs/GUIDE.md) · [Product design](docs/PRODUCT_DESIGN.md) · [Roadmap](docs/ROADMAP.md)
 
 For design and planning, start with the [canonical product architecture](docs/PRODUCT_DESIGN.md#architecture-authority-and-reading-order). It connects source maps, knowledge built from code and documents, cited answers, and reviewed maintenance; a component preview does not establish the complete KB outcome.
 
@@ -58,23 +58,25 @@ See the [runtime setup design](docs/specs/2026-12-21-runtime-setup.md) for
 approval and cache behavior. Claude Code manifests are included; host
 invocation in Claude Code was not verified for this preview.
 
-## Look at a source map
+## Commands
 
-From a clone of this repository, with the packages in
-`tools/source_map/requirements.txt`, turn a map into one local page. It shows
-every mapped function and call, for each language that the map resolves calls
-for, and opens the source at the line of a call.
+| Command | Use it to |
+| --- | --- |
+| `kb:setup`, `kb:init` | create the source map of a project |
+| `kb:trace` | find a function or route, see who calls it and follow what it reaches |
+| `kb:link` | join the maps of a user interface and its servers |
+| `kb:view` | draw a map as one private page |
+| `kb:build-knowledge`, `kb:ask`, `kb:curate` | build, read and maintain reviewed knowledge |
 
-```text
-python -m tools.source_map view --graph kb-source-map.json --repo <project> --output <private folder>/map.html
-```
+The published preview contains `kb:setup`, `kb:init` and `kb:about`. The others
+come with the next release; until then, use them from a clone. The
+[user guide](docs/GUIDE.md) explains each command, how to map Go projects and
+how to work on macOS and Linux.
 
-The page contains source text, so the command refuses to write it into the
-project. The one exception is `docs/kb/code-map.html`, beside a knowledge base
-in the same project, and only when Git already tracks every file on the page
-and its quoted content is committed in `HEAD` (allowing CRLF/LF checkout differences).
-Add `--exclude "*_test.go"` to leave out files, or `--language vi` for
-Vietnamese labels.
+In four private repositories, the map had at least 99.9 percent of the calls of
+each Go server and at least 99.5 percent of those of each TypeScript interface,
+and one wrong call in total. A scan takes 2 to 10 seconds. See the
+[measurement](docs/reports/2026-12-28-source-map-measurement.md).
 
 ## Try the unreleased knowledge workflow
 

@@ -2,7 +2,6 @@
 
 from collections import Counter, defaultdict
 from fnmatch import fnmatch
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ import tempfile
 from tools.source_map.pipeline.inventory import list_tracked_paths
 from tools.source_map.pipeline.revision import checked_out, matches_blob
 from tools.source_map.resolution import OUTSIDE, summarize
+from tools.source_map.sources import open_repositories, read_mapped
 
 
 # Other declarations, such as a property or a callable variable, are drawn only when a call uses them.
@@ -47,9 +47,15 @@ LABELS = {
         "resolution": "The code has {total} calls: {source} reach this source, {outside} leave it, {open} are not settled.",
         "call_at": "Calls {name} at line {lines}",
         "pass_at": "Passes {name} to other code at line {lines}",
+        "request_at": "Sends a request to {name} at line {lines}",
+        "requests": "Requests between repositories",
+        "requests_total": "{linked} HTTP requests reach a route, {open} are not linked.",
+        "no_route": "no route receives it", "uncertain_route": "{count} routes can receive it",
+        "dynamic_address": "address known only at run time", "not_connected": "server not named in the connection file",
         "back": "Back", "start_here": "Start the network here", "open_target": "Open {name}",
         "open_more": "Open {count} more functions of {name}",
         "changed": "This file changed after the map was built, or it cannot be read. Build the map again to see its code.",
+        "omitted": "The folder of this repository was not given, so the page does not show its code.",
         "code": "Code",
     },
     "vi": {
@@ -77,43 +83,44 @@ LABELS = {
         "resolution": "Trong mã có {total} lời gọi: {source} tới mã trong repo, {outside} ra ngoài, {open} chưa xác định.",
         "call_at": "Gọi {name} ở dòng {lines}",
         "pass_at": "Đưa {name} cho code khác gọi, ở dòng {lines}",
+        "request_at": "Gửi yêu cầu tới {name} ở dòng {lines}",
+        "requests": "Yêu cầu giữa các repo",
+        "requests_total": "{linked} yêu cầu HTTP tới được route, {open} chưa nối được.",
+        "no_route": "không có route nào nhận", "uncertain_route": "có {count} route có thể nhận",
+        "dynamic_address": "địa chỉ chỉ biết lúc chạy", "not_connected": "chưa khai báo server nào nhận",
         "back": "Quay lại", "start_here": "Xem mạng từ hàm này", "open_target": "Mở {name}",
         "open_more": "Mở thêm {count} hàm của {name}",
         "changed": "File này đã đổi sau khi tạo map, hoặc không đọc được. Hãy tạo lại map để xem code.",
+        "omitted": "Chưa chỉ ra thư mục của repo này, nên trang không hiện code của nó.",
         "code": "Code",
     },
 }
 
 
-def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], language: str) -> dict:
+def create_view(graph: dict, repos: list[str], output: Path, *, exclude: list[str], language: str) -> dict:
     """Turn the language-neutral map into page data. Nothing here depends on one language or adapter."""
-    root = repo.resolve(strict=True)
+    joined, roots = open_repositories(graph, repos)
     target = output.parent.resolve(strict=True) / output.name
-    shared = target == root / _SHARED_PAGE
-    if target.is_relative_to(root) and not shared:
-        raise ValueError(f"Write the page outside the repository or to {_SHARED_PAGE}, because it contains source text")
+    # A page that Git shares may quote only its own repository.
+    shared = not joined and target == roots[""] / _SHARED_PAGE
+    if any(target.is_relative_to(root) for root in roots.values()) and not shared:
+        raise ValueError("Write the page outside the repository" + ("" if joined else f" or to {_SHARED_PAGE}")
+                         + ", because it contains source text")
 
     nodes = {node["id"]: node for node in graph["nodes"]
              if "path" in node and not any(fnmatch(node["path"], pattern) for pattern in exclude)}
-    calls = [edge for edge in graph["edges"] if edge["relation"] == "calls"
+    calls = [edge for edge in graph["edges"] if edge["relation"] in ("calls", "requests")
              and edge["source"] in nodes and edge["target"] in nodes]
+    # Only a joined map knows what became of a request.
+    waiting = [call for call in graph.get("http_calls", ()) if call.get("resolution") == "unresolved" and call["caller"] in nodes]
     sites = graph.get("call_sites", [])
     unresolved = [site["caller"] for site in sites if site.get("resolution") == "unresolved" and site["caller"] in nodes]
     named = {name for name, node in nodes.items() if node["kind"] in _FUNCTIONS and not node["name"].startswith("<")}
     if not named:
         raise ValueError("This map has no functions to draw")
 
-    # Positions belong to the mapped bytes, so a file that differs is drawn without its text.
-    recorded = (graph.get("provenance") or {}).get("sources", {})
-    contents: dict[str, bytes | None] = {}
-    for path in dict.fromkeys(node["path"] for node in nodes.values()):
-        source, data = root / path, None
-        try:
-            if source.is_relative_to(root) and source.resolve(strict=True) == source and source.is_file():
-                data = source.read_bytes()
-        except OSError:
-            pass
-        contents[path] = data if data is not None and hashlib.sha256(data).hexdigest() == recorded.get(path) else None
+    # A file that differs from the mapped one is drawn without its text.
+    contents = {path: read_mapped(graph, joined, roots, path) for path in dict.fromkeys(node["path"] for node in nodes.values())}
     lines = {path: (data or b"").split(b"\n") for path, data in contents.items()}
 
     # The map does not say which function contains an unnamed one, such as a click handler. Walk up from its first
@@ -124,7 +131,8 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
         if name in named:
             starts[nodes[name]["path"]].setdefault(nodes[name]["line"], name)
     shown = {name: name for name in nodes}
-    for name in {*(edge["source"] for edge in calls), *unresolved}:
+    asking = [call["caller"] for call in waiting]
+    for name in {*(edge["source"] for edge in calls), *unresolved, *asking}:
         node = nodes[name]
         if not node["name"].startswith("<"):
             continue
@@ -145,7 +153,7 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
                 break
 
     # A caller that has only unresolved calls is drawn too. Otherwise its count would be missing from the page.
-    used = {shown[edge[end]] for edge in calls for end in ("source", "target")} | {shown[name] for name in unresolved}
+    used = {shown[edge[end]] for edge in calls for end in ("source", "target")} | {shown[name] for name in [*unresolved, *asking]}
     drawn = [name for name in nodes if name in named or name in used]
     number_of = {name: number for number, name in enumerate(drawn)}
     paths = list(dict.fromkeys(nodes[name]["path"] for name in drawn))
@@ -169,12 +177,16 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
 
     # Mark a called name only where the source really holds it. The page counts UTF-16 units, the map counts bytes.
     called = {(site["path"], site["line"], site["byte_column"]): site["name"] for site in sites}
-    rows, passed = [], []
+    rows, passed, requests = [], [], []
     for edge in calls:
         if edge.get("kind") == "method_reference":
             passed.append(len(rows))
         start, column, length = edge.get("byte_column", 0) - 1, 0, 0
         name = called.get((edge["path"], edge["line"], start + 1), "")
+        if edge["relation"] == "requests":
+            # The name in the source belongs to the function that sends the request, not to the route.
+            requests.append(len(rows))
+            name = ""
         text = lines[edge["path"]][edge["line"] - 1] if edge["line"] <= len(lines[edge["path"]]) else b""
         if name and start >= 0 and text[start:].startswith(name.encode("utf-8")):
             column = len(text[:start].decode("utf-8", "replace").encode("utf-16-le")) // 2
@@ -183,17 +195,23 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
     implements = [[number_of[edge["source"]], number_of[edge["target"]]] for edge in graph["edges"]
                   if edge["relation"] in ("implements", "overrides") and edge["source"] in named and edge["target"] in named]
 
+    open_requests = []
+    for call in waiting:
+        address = (call["base"] if call["reason"] == "not_connected" else "") + (call["address"] or "")
+        open_requests.append([number_of[shown[call["caller"]]], call["line"], f"{call['method'] or '?'} {address}".strip(),
+                              call["reason"], len(call.get("candidates", ()))])
+
     # A page that Git shares may quote only files that Git already shares.
-    if shared and not set(paths) <= set(list_tracked_paths(root)):
+    if shared and not set(paths) <= set(list_tracked_paths(roots[""])):
         raise ValueError("The map names files that the repository does not track; write the page outside it")
     if shared:
         # Compare the exact bytes already selected for rendering, without running repository filters.
-        _, blobs = checked_out(root)
+        _, blobs = checked_out(roots[""])
         if blobs is None or any(path not in blobs or (contents[path] is not None
                 and not matches_blob(contents[path], blobs[path])) for path in paths):
             raise ValueError("The page quotes source text that is not committed; write the page outside the repository")
-    files = [{"path": path, "text": None if contents[path] is None else contents[path].decode("utf-8", "replace")}
-             for path in paths]
+    files = [{"path": path, "text": None if contents[path] is None else contents[path].decode("utf-8", "replace"),
+              "omitted": bool(joined) and path.partition("/")[0] not in roots} for path in paths]
     summary = summarize(graph, set(nodes))
     counted, resolution = summary["calls"], None
     if counted["available"]:
@@ -204,6 +222,7 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
     # An escaped "<" keeps source text from ending the data block. The page then shows it only as text.
     data = json.dumps({"labels": LABELS[language], "files": files, "functions": functions, "calls": rows,
                        "implements": implements, "passed": passed, "resolution": resolution,
+                       "repositories": joined, "requests": requests, "open_requests": open_requests,
                        "review_page": _REVIEW_PAGE if shared and (target.parent / _REVIEW_PAGE).is_file() else None}, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     page = page.replace("{{language}}", language).replace("{{data}}", data)
@@ -219,6 +238,8 @@ def create_view(graph: dict, repo: Path, output: Path, *, exclude: list[str], la
     else:
         with output.open("x", encoding="utf-8", newline="\n") as created:
             created.write(page)
-    return {"status": "created", "functions": len(functions), "calls": len(rows), "unresolved_calls": len(unresolved),
-            "files": len(files), "changed_files": sum(entry["text"] is None for entry in files),
+    return {"status": "created", "functions": len(functions), "calls": len(rows) - len(requests), "unresolved_calls": len(unresolved),
+            "requests": len(requests), "open_requests": len(open_requests),
+            "files": len(files), "changed_files": sum(entry["text"] is None and not entry["omitted"] for entry in files),
+            "files_without_folder": sum(entry["omitted"] for entry in files),
             "resolution_summary": summary}

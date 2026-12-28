@@ -68,15 +68,18 @@ main.wide aside { display: none; }
 .box.on rect { stroke: var(--out); stroke-width: 2.6; stroke-dasharray: none; }
 .box:focus { outline: none; }
 .box:focus-visible rect { stroke: var(--out); stroke-width: 3; }
+.box .side { stroke: none; }
 .box.dim { opacity: .38; }
 .more { cursor: pointer; }
 .more circle { fill: var(--panel); stroke: var(--out); }
 .more text { fill: var(--out); font-size: 11px; font-weight: 600; text-anchor: middle; }
 .wire { fill: none; stroke: var(--out); stroke-width: 1.4; opacity: .45; }
 .wire.behind { stroke: var(--behind); stroke-dasharray: 5 4; }
+.wire.request { stroke: var(--ink); stroke-width: 2.2; stroke-dasharray: 1 5; stroke-linecap: round; opacity: .7; }
 .wire.on { opacity: 1; stroke-width: 2.6; }
 .wire.dim { opacity: .12; }
 .reach { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.at.http { fill: var(--ink); font-weight: 600; }
 .at { fill: var(--out); stroke: var(--ground); stroke-width: 5px; stroke-linejoin: round; paint-order: stroke;
   font-size: 11.5px; text-anchor: end; pointer-events: none; }
 
@@ -100,7 +103,7 @@ aside { display: flex; flex-direction: column; min-width: 0; min-height: 0; back
 .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .row.links { font-size: 13px; color: var(--behind); }
 .row.links button { padding: 2px 8px; border-color: var(--behind); }
-.source { flex: 1; overflow: auto; padding: 8px 0 24px; tab-size: 4; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.source { flex: 1; overflow: auto; display: grid; grid-template-columns: minmax(max-content, 1fr); align-content: start; padding: 8px 0 24px; tab-size: 4; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .source div { display: flex; min-width: max-content; padding-right: 16px; }
 .source b { position: sticky; left: 0; flex: none; width: 56px; padding-right: 12px; text-align: right; font-weight: 400;
   color: var(--comment); background: var(--panel); user-select: none; }
@@ -108,7 +111,9 @@ aside { display: flex; flex-direction: column; min-width: 0; min-height: 0; back
 .source .start, .source .start b { background: var(--mark); }
 .source .hit, .source .hit b { background: var(--hit); }
 .source a { color: var(--out); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.source p { font-family: system-ui, sans-serif; font-size: 14px; padding: 8px 14px; }
+.source .goes { user-select: none; font-family: system-ui, sans-serif; }
+.source .goes.open { color: var(--in); }
+.source p { width: 0; min-width: 100%; font-family: system-ui, sans-serif; font-size: 14px; padding: 8px 14px; }
 .comment { color: var(--comment); } .string { color: var(--string); } .keyword { color: var(--keyword); }
 
 @media (max-width: 1040px) {
@@ -164,15 +169,15 @@ const unique = values => [...new Set(values)];
 
 // Connect the records once, so every view reads the same relations.
 for (const entry of FUNCTIONS) {
-  Object.assign(entry, { calls: [], callers: [], behind: [], interfaces: [] });
+  Object.assign(entry, { calls: [], callers: [], behind: [], interfaces: [], open: [] });
   const path = FILES[entry.file].path;
   entry.folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : say("folder_root");
   entry.place = `${path}, ${say("line", { line: String(entry.line) })}`;
 }
-for (const file of FILES) file.calls = [];
-const passed = new Set(DATA.passed);
+for (const file of FILES) Object.assign(file, { calls: [], open: [] });
+const passed = new Set(DATA.passed), requests = new Set(DATA.requests), joined = DATA.repositories.length > 0;
 for (const [number, [source, target, line, column, length]] of DATA.calls.entries()) {
-  const call = { source, target, line, column, length, passed: passed.has(number) };
+  const call = { source, target, line, column, length, passed: passed.has(number), request: requests.has(number) };
   FUNCTIONS[source].calls.push(call);
   FUNCTIONS[target].callers.push(call);
   FILES[FUNCTIONS[source].file].calls.push(call);
@@ -180,6 +185,13 @@ for (const [number, [source, target, line, column, length]] of DATA.calls.entrie
 for (const [source, target] of DATA.implements) {
   FUNCTIONS[source].interfaces.push(target);
   FUNCTIONS[target].behind.push(source);
+}
+for (const [number, line, text, reason, count] of DATA.open_requests) {
+  const why = { no_route: say("no_route"), uncertain_route: say("uncertain_route", { count }),
+    dynamic_address: say("dynamic_address"), not_connected: say("not_connected") }[reason];
+  const request = { line, text: `${text}: ${why}` };
+  FUNCTIONS[number].open.push(request);
+  FILES[FUNCTIONS[number].file].open.push(request);
 }
 for (const entry of FUNCTIONS) {
   entry.calls.sort((a, b) => a.line - b.line || a.column - b.column);
@@ -191,6 +203,7 @@ for (const entry of FUNCTIONS) {
 const starting = FUNCTIONS.map((_, number) => number).sort((a, b) => FUNCTIONS[b].targets.length - FUNCTIONS[a].targets.length || a - b);
 
 // Use the first folder level that does not put most functions into one group. Small groups share the last color.
+// In a joined map the first level is the repository, which always gets its own color.
 const groups = [];
 for (let depth = 1, best = Infinity; depth <= 6; depth++) {
   const sizes = new Map();
@@ -207,7 +220,7 @@ for (let depth = 1, best = Infinity; depth <= 6; depth++) {
   if (ordered.length > 6) {
     groups.push({ name: say("group_other"), count: ordered.slice(5).reduce((sum, [, count]) => sum + count, 0), other: true });
   }
-  if (largest <= FUNCTIONS.length * .6) break;
+  if (joined || largest <= FUNCTIONS.length * .6) break;
 }
 for (const entry of FUNCTIONS) {
   const own = groups.findIndex(group => entry.folder.split("/").slice(0, group.depth).join("/") === group.name && !group.other);
@@ -256,7 +269,9 @@ const panel = el("main", {}, stage, el("aside", { "aria-label": say("code") }, a
 drawing.append(world);
 document.title = say("title");
 // An older map can lack its list of calls. Then there is nothing to say about the missing ones.
-const settled = DATA.resolution ? say("resolution", DATA.resolution) : "";
+const settled = [DATA.resolution && say("resolution", DATA.resolution),
+  joined && say("requests_total", { linked: DATA.requests.length, open: DATA.open_requests.length })].filter(Boolean).join(" ");
+const total = say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length - DATA.requests.length });
 document.body.append(el("header", {}, el("div", { class: "find" }, search, found), views, directions, depths,
   DATA.review_page ? el("a", { href: DATA.review_page }, say("review_page")) : ""), note, panel);
 
@@ -316,6 +331,8 @@ stage.addEventListener("wheel", event => {
 // Whole map. The picture is made once: dots inside a file, files inside a folder, and folders near those they call.
 const DOT = 3.7;
 let picture = null, hovered = null, onlyGroup = null, paper = {};
+// The legend can also show only the requests, as one more choice after the groups.
+const REQUESTS = groups.length;
 const readColors = () => {
   const style = getComputedStyle(document.documentElement);
   for (const name of ["ground", "panel", "ink", "soft", "line", "out", "in", "behind", ...groups.map((_, number) => "group-" + number)]) {
@@ -345,6 +362,13 @@ function drawMap() {
   pen.fillStyle = paper.ground;
   pen.fillRect(0, 0, width, height);
   pen.setTransform(scale * density, 0, 0, scale * density, left * density, top * density);
+  for (const region of picture.regions) {
+    pen.beginPath();
+    ring(region, region.r);
+    pen.lineWidth = 1.5 / scale;
+    pen.strokeStyle = paper.groups[region.group];
+    pen.stroke();
+  }
   pen.lineWidth = 1 / scale;
   for (const folder of picture.folders.filter(visible)) {
     pen.beginPath();
@@ -370,10 +394,19 @@ function drawMap() {
     pen.stroke(onlyGroup === number && chosen === null ? picture.touching[number] : picture.leaving[number]);
   });
   groups.forEach((_, number) => {
-    pen.globalAlpha = chosen !== null ? .28 : onlyGroup !== null && onlyGroup !== number ? .14 : .95;
+    pen.globalAlpha = chosen !== null ? .28 : onlyGroup === REQUESTS ? .3 : onlyGroup !== null && onlyGroup !== number ? .14 : .95;
     pen.fillStyle = paper.groups[number];
     pen.fill(picture.dots[number]);
   });
+  // Requests are few but join the repositories, so they lie above every other line.
+  if (chosen === null && (onlyGroup === null || onlyGroup === REQUESTS)) {
+    pen.globalAlpha = onlyGroup === REQUESTS ? .7 : .4;
+    pen.strokeStyle = pen.fillStyle = paper.ink;
+    pen.lineWidth = 1.1 / scale;
+    pen.stroke(picture.requests);
+    pen.globalAlpha = .9;
+    if (onlyGroup === REQUESTS) pen.fill(picture.ends);
+  }
   pen.globalAlpha = 1;
 
   // The selected function is drawn above the dimmed map, with every direct relation.
@@ -431,9 +464,12 @@ function drawMap() {
       write(entry.name, entry.x * scale + left + (main ? 11 : 8), entry.y * scale + top + 4, main ? 14 : 12, main, paper.ink);
     }
   }
+  for (const region of picture.regions) {
+    write(region.name, region.x * scale + left, Math.max(20, (region.y - region.r) * scale + top + 22), 17, true, paper.ink, true);
+  }
   for (const folder of picture.folders) {
     const reach = folder.r * scale, y = folder.y * scale + top;
-    if (reach < 15 || chosen === null && onlyGroup !== null && folder.group !== onlyGroup) continue;
+    if (reach < 15 || chosen === null && onlyGroup !== null && onlyGroup !== REQUESTS && folder.group !== onlyGroup) continue;
     const name = folder.name.length > 30 ? "…" + folder.name.slice(folder.name.indexOf("/", folder.name.length - 29)) : folder.name;
     write(name, folder.x * scale + left, reach > 150 ? Math.max(y - reach - 6, Math.min(20, y + reach - 20)) : y + 4,
       reach > 60 ? 14 : 12, true, chosen === null ? paper.ink : paper.soft, true);
@@ -580,21 +616,28 @@ function buildNetwork() {
     const d = wire.source === wire.target ? `M${fromX} ${fromY}C${fromX + 40} ${fromY - 46} ${toX - 40} ${toY - 46} ${toX} ${toY}`
       : `M${fromX} ${fromY}C${fromX + bend} ${fromY} ${toX - bend} ${toY} ${toX} ${toY}`;
     const call = FUNCTIONS[wire.source].calls.find(entry => entry.target === wire.target);
+    wire.isRequest = !wire.isBehind && call.request;
     wire.path = el("path", { class: "wire", d });
     wire.end = [toX, toY];
     wire.line = wire.isBehind ? null : call.line;
     lines.append(wire.path, el("path", { class: "reach", d, onclick: () => {
       if (!dragged) go(wire.isBehind ? { selected: wire.target } : { selected: wire.source, target: wire.target });
     } }, el("title", {}, `${FUNCTIONS[wire.source].name} → ${FUNCTIONS[wire.target].name}`)));
+    if (wire.isRequest) lines.append(el("text", { class: "at http", x: toX - 8, y: toY + 16 }, "HTTP"));
   }
   const clip = (text, length, fromEnd) => text.length <= length ? text : fromEnd ? "…" + text.slice(1 - length) : text.slice(0, length - 1) + "…";
   for (const number of level.keys()) {
-    const entry = FUNCTIONS[number];
+    const entry = FUNCTIONS[number], slash = entry.folder.indexOf("/");
+    // The end of a route says the most. In a joined map the repository stays readable in front of a shortened folder.
+    const [, method, address] = /^([A-Z]+ )(\/.*)$/.exec(entry.name) ?? [];
+    const repository = joined && slash > 0 ? entry.folder.slice(0, slash + 1) : "";
+    const place = repository + clip(entry.folder.slice(repository.length), (entry.interface ? 25 : 36) - repository.length, true);
     const box = el("g", { transform: `translate(${x(number)} ${y.get(number)})`, role: "button", tabindex: 0,
       "aria-label": `${entry.name}, ${entry.folder}`, onclick: () => { if (!dragged) select(number); } },
     el("title", {}, `${entry.name}\n${entry.place}`), el("rect", { width: BOX.width, height: BOX.height, rx: 8 }),
-    el("text", { x: 12, y: 19 }, clip(entry.name, 32)),
-    el("text", { x: 12, y: 36, class: "place" }, entry.interface ? `${say("interface")}, ${clip(entry.folder, 25, true)}` : clip(entry.folder, 36, true)));
+    joined && el("rect", { class: "side", y: 8, width: 5, height: BOX.height - 16, style: `fill: var(--group-${groups[entry.group].other ? 5 : entry.group})` }),
+    el("text", { x: 12, y: 19 }, method ? method + clip(address, 32 - method.length, true) : clip(entry.name, 32)),
+    el("text", { x: 12, y: 36, class: "place" }, entry.interface ? `${say("interface")}, ${place}` : place));
     boxes.append(box);
     network.boxes.set(number, box);
     if (hidden.has(number) && !cut) {
@@ -615,7 +658,7 @@ function paintNetwork() {
   for (const wire of network.wires) {
     const on = target !== null ? wire.source === selected && wire.target === target && !wire.isBehind
       : wire.source === selected || wire.target === selected;
-    wire.path.setAttribute("class", `wire${wire.isBehind ? " behind" : ""}${on ? " on" : fades ? " dim" : ""}`);
+    wire.path.setAttribute("class", `wire${wire.isBehind ? " behind" : ""}${wire.isRequest ? " request" : ""}${on ? " on" : fades ? " dim" : ""}`);
     if (!on) continue;
     near.add(wire.source).add(wire.target);
     if (wire.source === selected && wire.line !== null) {
@@ -667,12 +710,14 @@ function render() {
     const uses = called ? entry.calls.filter(call => call.target === state.target) : [];
     const hits = new Set(uses.map(call => call.line));
     // A method that is only handed over, such as a route handler, runs when the other code decides.
-    const linesOf = handed => unique(uses.filter(call => call.passed === handed).map(call => call.line)).join(", ");
+    const linesOf = kind => unique(uses.filter(kind).map(call => call.line)).join(", ");
+    const asks = linesOf(call => call.request), hands = linesOf(call => call.passed), runs = linesOf(call => !call.request && !call.passed);
     const link = (label, numbers) => numbers.length > 0 && el("div", { class: "row links" }, label + ":",
       numbers.map(other => el("button", { onclick: () => select(other) }, FUNCTIONS[other].name)));
     about.replaceChildren(el("span", { class: "name" }, entry.name), el("span", { class: "where" }, entry.place),
-      ...[linesOf(false) && el("span", {}, say("call_at", { name: called.name, lines: linesOf(false) })),
-        linesOf(true) && el("span", {}, say("pass_at", { name: called.name, lines: linesOf(true) })),
+      ...[runs && el("span", {}, say("call_at", { name: called.name, lines: runs })),
+        hands && el("span", {}, say("pass_at", { name: called.name, lines: hands })),
+        asks && el("span", {}, say("request_at", { name: called.name, lines: asks })),
         link(say("implementation"), entry.behind), link(say("implements"), entry.interfaces),
         entry.unresolved > 0 && el("span", { class: "where" }, say("unresolved", { count: entry.unresolved })),
         el("div", { class: "row" }, history.state?.step > 0 && el("button", { onclick: () => history.back() }, say("back")),
@@ -681,7 +726,7 @@ function render() {
           called && el("button", { onclick: () => select(state.target) }, say("open_target", { name: called.name })))].filter(Boolean));
 
     source.replaceChildren();
-    if (file.text === null) source.append(el("p", { class: "quiet" }, say("changed")));
+    if (file.text === null) source.append(el("p", { class: "quiet" }, file.omitted ? say("omitted") : say("changed")));
     else {
       // Color the whole file at once, because a comment or a string can span lines.
       const ending = file.path.slice(file.path.lastIndexOf(".") + 1).toLowerCase(), family = FAMILY[ending] ?? "js";
@@ -715,7 +760,11 @@ function render() {
         offset += line.length + 1;
         return el("div", { class: hits.has(index + 1) ? "hit" : index + 1 === entry.line ? "start" : false }, el("b", {}, String(index + 1)), code);
       });
-      source.append(...rows);
+      // Say under a line where its request goes. This is a note of the page, so it stays out of copied source text.
+      const notes = [...file.calls.filter(call => call.request).map(call => [call.line, el("div", { class: "goes" }, el("b", {}, "→"),
+        el("a", { role: "button", tabindex: 0, title: FUNCTIONS[call.target].place, onclick: () => select(call.target) }, FUNCTIONS[call.target].name))]),
+      ...file.open.map(request => [request.line, el("div", { class: "goes open" }, el("b", {}, "→"), request.text)])];
+      source.append(...rows.flatMap((row, index) => [row, ...notes.filter(([line]) => line === index + 1).map(([, note]) => note)]));
       const first = rows[Math.min(...(hits.size > 0 ? hits : [entry.line]), rows.length) - 1];
       source.scrollTo(0, first.offsetTop - source.offsetTop - (hits.size > 0 ? source.clientHeight / 3 : 3 * first.offsetHeight));
     }
@@ -724,9 +773,22 @@ function render() {
   if (state.view === "all") {
     if (picture === null) {
       const TURN = Math.PI * (3 - Math.sqrt(5));
+      // Put each circle, the largest first, at the free place closest to the middle, touching one that is already there.
+      const pack = (circles, gap) => circles.sort((a, b) => b.r - a.r).forEach((circle, index) => {
+        let best = index === 0 ? [0, 0, 0] : [Infinity];
+        for (const other of circles.slice(0, index)) {
+          for (let step = 0; step < 40; step++) {
+            const reach = other.r + circle.r + gap, x = other.x + reach * Math.cos(step * Math.PI / 20), y = other.y + reach * Math.sin(step * Math.PI / 20);
+            if (x * x + y * y < best[0] && circles.slice(0, index).every(placed =>
+              Math.hypot(placed.x - x, placed.y - y) >= placed.r + circle.r + gap - 1e-6)) best = [x * x + y * y, x, y];
+          }
+        }
+        [, circle.x, circle.y] = best;
+      });
       const folders = new Map(), files = [];
       FUNCTIONS.forEach((entry, position) => {
-        const folder = folders.get(entry.folder) ?? { name: entry.folder, group: entry.group, count: 0, files: new Map() };
+        const folder = folders.get(entry.folder) ?? { name: entry.folder, group: entry.group, count: 0, files: new Map(),
+          region: joined ? entry.folder.split("/")[0] : "" };
         folders.set(entry.folder, folder);
         folder.count++;
         folder.files.set(entry.file, [...folder.files.get(entry.file) ?? [], position]);
@@ -736,24 +798,14 @@ function render() {
         const circles = [...folder.files].map(([index, members]) => {
           members.sort((a, b) => FUNCTIONS[b].targets.length + FUNCTIONS[b].sources.length - FUNCTIONS[a].targets.length - FUNCTIONS[a].sources.length || a - b);
           return { name: FILES[index].path.slice(FILES[index].path.lastIndexOf("/") + 1), members, r: 7.75 * Math.sqrt(members.length - 1) + 8 };
-        }).sort((a, b) => b.r - a.r);
-        // Put each file at the free place closest to the middle, touching a file that is already there.
-        circles.forEach((circle, index) => {
-          let best = index === 0 ? [0, 0, 0] : [Infinity];
-          for (const other of circles.slice(0, index)) {
-            for (let step = 0; step < 40; step++) {
-              const reach = other.r + circle.r + 3, x = other.x + reach * Math.cos(step * Math.PI / 20), y = other.y + reach * Math.sin(step * Math.PI / 20);
-              if (x * x + y * y < best[0] && circles.slice(0, index).every(placed =>
-                Math.hypot(placed.x - x, placed.y - y) >= placed.r + circle.r + 3 - 1e-6)) best = [x * x + y * y, x, y];
-            }
-          }
-          [, circle.x, circle.y] = best;
         });
+        pack(circles, 3);
         folder.circles = circles;
         folder.r = Math.max(...circles.map(circle => Math.hypot(circle.x, circle.y) + circle.r)) + 8;
       }
 
       // Pull folders that call each other together and push overlapping ones apart. Nothing is random.
+      // Each repository of a joined map is arranged on its own.
       const placed = [...folders.values()].sort((a, b) => b.r - a.r || (a.name < b.name ? -1 : 1));
       placed.forEach((folder, index) => {
         folder.x = Math.cos(index * TURN) * 90 * Math.sqrt(index);
@@ -762,7 +814,7 @@ function render() {
       const pulls = new Map();
       for (const [from, to] of DATA.calls) {
         const pair = [folders.get(FUNCTIONS[from].folder), folders.get(FUNCTIONS[to].folder)].sort((a, b) => placed.indexOf(a) - placed.indexOf(b));
-        if (pair[0] === pair[1]) continue;
+        if (pair[0] === pair[1] || pair[0].region !== pair[1].region) continue;
         const key = placed.indexOf(pair[0]) * placed.length + placed.indexOf(pair[1]);
         pulls.set(key, { pair, count: (pulls.get(key)?.count ?? 0) + 1 });
       }
@@ -770,7 +822,9 @@ function render() {
         let clear = true;
         placed.forEach((a, index) => {
           for (let other = index + 1; other < placed.length; other++) {
-            const b = placed[other], x = b.x - a.x, y = b.y - a.y, distance = Math.hypot(x, y) || .01, overlap = a.r + b.r + 14 - distance;
+            const b = placed[other];
+            if (a.region !== b.region) continue;
+            const x = b.x - a.x, y = b.y - a.y, distance = Math.hypot(x, y) || .01, overlap = a.r + b.r + 14 - distance;
             if (overlap <= .5) continue;
             clear = false;
             // The larger folder moves less.
@@ -791,13 +845,21 @@ function render() {
           b.x -= x / distance * pull * (1 - share); b.y -= y / distance * pull * (1 - share);
         }
         for (const folder of placed) {
-          const angle = folder.group * Math.PI * 2 / groups.length;
-          folder.x += (Math.cos(angle) * 260 - folder.x) * .012 * heat - folder.x * .012;
-          folder.y += (Math.sin(angle) * 260 - folder.y) * .012 * heat - folder.y * .012;
+          const angle = folder.group * Math.PI * 2 / groups.length, away = joined ? 0 : 260;
+          folder.x += (Math.cos(angle) * away - folder.x) * .012 * heat - folder.x * .012;
+          folder.y += (Math.sin(angle) * away - folder.y) * .012 * heat - folder.y * .012;
         }
         separate();
       }
       for (let round = 0; round < 400 && !separate(); round++);
+      const regions = joined ? unique(placed.map(folder => folder.region)).map(name => {
+        const members = placed.filter(folder => folder.region === name), middle = axis =>
+          (Math.min(...members.map(folder => folder[axis] - folder.r)) + Math.max(...members.map(folder => folder[axis] + folder.r))) / 2;
+        const from = { x: middle("x"), y: middle("y") };
+        return { name, members, from, group: members[0].group, r: Math.max(...members.map(folder => Math.hypot(folder.x - from.x, folder.y - from.y) + folder.r)) + 20 };
+      }) : [];
+      pack(regions, 70);
+      for (const { members, from, x, y } of regions) for (const folder of members) { folder.x += x - from.x; folder.y += y - from.y; }
 
       const trace = calls => {
         const path = new Path2D();
@@ -814,10 +876,17 @@ function render() {
       }
       const wires = FUNCTIONS.flatMap((entry, from) => entry.targets.map(to => ({ source: from, target: to })));
       picture = {
-        folders: placed, files,
-        bounds: [Math.min(...placed.map(folder => folder.x - folder.r)), Math.min(...placed.map(folder => folder.y - folder.r)),
-          Math.max(...placed.map(folder => folder.x + folder.r)), Math.max(...placed.map(folder => folder.y + folder.r))],
+        folders: placed, files, regions,
+        bounds: [-1, -1, 1, 1].map((side, index) =>
+          side * Math.max(...(joined ? regions : placed).map(({ x, y, r }) => side * (index % 2 ? y : x) + r))),
         leaving: groups.map((_, group) => trace(wires.filter(wire => FUNCTIONS[wire.source].group === group))),
+        requests: trace(DATA.requests.map(number => ({ source: DATA.calls[number][0], target: DATA.calls[number][1] }))),
+        ends: unique(DATA.requests.flatMap(number => DATA.calls[number].slice(0, 2))).reduce((path, number) => {
+          const { x, y } = FUNCTIONS[number];
+          path.moveTo(x + DOT, y);
+          path.arc(x, y, DOT, 0, Math.PI * 2);
+          return path;
+        }, new Path2D()),
         touching: groups.map((_, group) => trace(wires.filter(wire => FUNCTIONS[wire.source].group === group || FUNCTIONS[wire.target].group === group))),
         dots: groups.map((_, group) => {
           const path = new Path2D();
@@ -826,17 +895,18 @@ function render() {
         }),
       };
       readColors();
-      legend.append(...groups.map((group, index) => el("button", { "aria-pressed": "false", onclick: event => {
+      const choices = [...groups, ...DATA.requests.length > 0 ? [{ name: say("requests"), count: DATA.requests.length }] : []];
+      legend.append(...choices.map((group, index) => el("button", { "aria-pressed": "false", onclick: event => {
         onlyGroup = onlyGroup === index ? null : index;
         [...legend.children].forEach((button, position) => button.setAttribute("aria-pressed", position === onlyGroup));
         go({ selected: null });
         move();
-      } }, el("i", { style: `background: var(--group-${group.other ? 5 : index})` }), group.name, el("small", {}, group.count.toLocaleString(document.documentElement.lang)))));
+      } }, el("i", { style: `background: var(${index === REQUESTS ? "--ink" : `--group-${group.other ? 5 : index}`})` }), group.name, el("small", {}, group.count.toLocaleString(document.documentElement.lang)))));
       fit(picture.bounds);
     }
     const entry = FUNCTIONS[state.selected];
     note.textContent = entry ? say("help_selected", { name: entry.name, out: entry.targets.length, into: entry.sources.length })
-      : `${say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length })} ${settled} ${say("help_all")}`;
+      : `${total} ${settled} ${say("help_all")}`;
     if (entry) {
       // Opening the code panel makes the map smaller, so bring the function back into view.
       const camera = cameras.all, x = entry.x * camera.scale + camera.x, y = entry.y * camera.scale + camera.y;
@@ -892,7 +962,7 @@ function render() {
       el("section", { class: "now" }, el("h2", {}, say("current")),
         el("div", { class: "here" }, el("span", { class: "name" }, entry.name), el("span", { class: "where" }, entry.place))),
       el("section", {}, el("h2", {}, say("callees")), callees.length > 0 ? callees : el("p", { class: "quiet" }, say("alone_out"))));
-    note.textContent = `${say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length })} ${settled}`;
+    note.textContent = `${total} ${settled}`;
   }
 }
 

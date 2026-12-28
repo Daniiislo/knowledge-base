@@ -25,7 +25,7 @@ CATEGORIES = {
     **dict.fromkeys(("implicit_member", "target_declaration_not_indexed", "binding_not_initialized",
                      "binding_target_not_statically_known", "class_member_not_statically_callable",
                      "constructor_target_not_known_as_class", "declaration_file_no_runtime",
-                     "declaration_not_callable", "instance_constructor_not_statically_known",
+                     "declaration_not_callable", "inline_handler", "instance_constructor_not_statically_known",
                      "receiver_not_known_as_class", "runtime_declaration_not_verified", "type_only_binding",
                      "unknown_module_source"), "adapter_limit"),
     **dict.fromkeys(("unresolved", "no_compiler_target", "no_scoped_compiler_target", "no_lexical_binding"), "unknown"),

@@ -15,6 +15,18 @@ class CallSite(NamedTuple):
     conditional: bool = False
 
 
+class HttpCall(NamedTuple):
+    """One HTTP request that the code can send. A null value is one that the source does not settle."""
+
+    caller_index: int | None
+    line: int
+    byte_column: int
+    method: str | None
+    base: str | None
+    address: str | None
+    conditional: bool = False
+
+
 class Diagnostic(NamedTuple):
     reason: str
     line: int
@@ -43,6 +55,8 @@ class FileFacts:
     resolver_data: object | None = None
     diagnostics: list[Diagnostic] = field(default_factory=list)
     csharp_markup: CsharpMarkupFacts | None = None
+    # None means that the adapter does not read requests, which differs from a file without any.
+    http_calls: list[HttpCall] | None = None
 
 
 @dataclass
