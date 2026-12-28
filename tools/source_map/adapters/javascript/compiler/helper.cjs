@@ -171,12 +171,13 @@ function callName(expr) {
     return identifier(expr);
 }
 
-// Only compiler-proved, in-scope targets become edges. A local parse/type error blocks that site.
+// Only compiler-proved, in-scope targets become edges. A local parse/type error blocks a call. A component is found by its
+// name, so only a parse error blocks it: without the types of React, every component with content has a type error.
 for (const virtual of sources.keys()) {
     const file = program.getSourceFile(virtual);
     const record = results.get(virtual.slice(virtualRoot.length));
-    const byError = [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]
-        .filter(d => d.category === ts.DiagnosticCategory.Error && d.start !== undefined);
+    const [byParser, byChecker] = [program.getSyntacticDiagnostics(file), program.getSemanticDiagnostics(file)].map(found =>
+        found.filter(d => d.category === ts.DiagnosticCategory.Error && d.start !== undefined));
     for (const statement of file.statements) {
         if (!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))) continue;
         const specifier = statement.moduleSpecifier;
@@ -199,12 +200,45 @@ for (const virtual of sources.keys()) {
         if (!name || (component && ts.isIdentifier(expr) && /^[a-z]/.test(name))) return;
         const start = expr.getStart(file);
         const end = component ? expr.end : node.end;
-        const hasError = byError.some(error => error.start < end &&
+        const hasError = (component ? byParser : [...byParser, ...byChecker]).some(error => error.start < end &&
             error.start + Math.max(1, error.length || 0) > start);
         let target;
         if (!hasError) {
             target = component ? targetOfComponent(expr) :
                 indexes.get(checker.getResolvedSignature(node)?.declaration);
+            // Without the types of React, a function that useCallback keeps has no type. Follow its name to that function,
+            // also through the object that a hook returns.
+            let symbol = target || component || construction ? undefined
+                : checker.getSymbolAtLocation(ts.isPropertyAccessExpression(expr) ? expr.name : expr);
+            for (let step = 0; symbol && !target && step < 8; step++) {
+                if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+                const found = symbol.valueDeclaration;
+                symbol = undefined;
+                if (!found || !sources.has(found.getSourceFile().fileName)) break;
+                let value;
+                if (ts.isFunctionDeclaration(found)) target = indexes.get(found);
+                else if (ts.isShorthandPropertyAssignment(found)) symbol = checker.getShorthandAssignmentValueSymbol(found);
+                else if (ts.isPropertyAssignment(found)) value = found.initializer;
+                else if (ts.isBindingElement(found) && !found.initializer && !found.dotDotDotToken &&
+                    ts.isObjectBindingPattern(found.parent) && ts.isVariableDeclaration(found.parent.parent) &&
+                    found.parent.parent.initializer && ts.getCombinedNodeFlags(found) & ts.NodeFlags.Const)
+                    symbol = checker.getTypeAtLocation(found.parent.parent.initializer)
+                        .getProperty((found.propertyName ?? found.name).text);
+                else if (ts.isVariableDeclaration(found) && ts.getCombinedNodeFlags(found) & ts.NodeFlags.Const)
+                    value = found.initializer;
+                while (value && (ts.isParenthesizedExpression(value) || ts.isAsExpression(value))) value = value.expression;
+                if (value && ts.isCallExpression(value) && value.arguments.length) {
+                    const callee = value.expression;
+                    let origin = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.expression : callee)?.declarations?.[0];
+                    const imported = ts.isPropertyAccessExpression(callee) ? callee.name.text
+                        : origin && ts.isImportSpecifier(origin) ? (origin.propertyName ?? origin.name).text : null;
+                    while (origin && !ts.isImportDeclaration(origin)) origin = origin.parent;
+                    if (imported !== "useCallback" || origin?.moduleSpecifier.text !== "react") break;
+                    value = value.arguments[0];
+                    if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) target = indexes.get(found);
+                }
+                if (value && ts.isIdentifier(value)) symbol = checker.getSymbolAtLocation(value);
+            }
         }
         const [line, column] = position(file, start);
         const count = component ? node.attributes.properties.length : (node.arguments?.length || 0);

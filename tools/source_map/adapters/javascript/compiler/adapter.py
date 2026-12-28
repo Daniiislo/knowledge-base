@@ -128,8 +128,9 @@ def explicit_adapter(options: dict[str, str]) -> BatchAdapter:
         # The target repo cannot inject a Node preload, module path, or working directory.
         env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ}
         try:
+            # The limit is enough for the largest batch that is accepted; 28 MB of source used half of it.
             result = subprocess.run(
-                [str(node), "--max-old-space-size=768", str(helper), str(compiler)],
+                [str(node), "--max-old-space-size=3072", str(helper), str(compiler)],
                 input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 env=env, cwd=helper.parent, timeout=180, check=False,
             )
