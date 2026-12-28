@@ -171,6 +171,46 @@ else if (other) { foreach (var x in Items) { <div><Second /></div> } }
                 {(node["path"], entry["name"]): entry["reason"] for node in graph["nodes"]
                  for entry in node.get("component_references", ()) if entry["resolution"] == "unresolved"})
 
+    def test_a_page_has_the_address_of_its_directive(self) -> None:
+        from tools.source_map.pipeline.build import build_graph
+        files = {
+            "app/Site.csproj": "<Project />",
+            "app/Item.razor": '@page "/items/{id:int}"\n@page "/items/{Name?}/{*rest}/"\n<h1>x</h1>\n@* @page "/no" *@',
+            "app/Other.razor": '@page Route\n<p>@page "/no"</p>',
+            "app/Pages/Index.cshtml": "@page\n@model IndexModel",
+            "app/Pages/Orders/Index.cshtml": '@page "{id:guid?}"',
+            "app/Pages/Orders/Edit.cshtml": '@page "{id=1}"',
+            "app/Pages/About.cshtml": '@page "/about-us"',
+            "app/Areas/Admin/Pages/Users.cshtml": "@page",
+            "app/Pages/_Layout.cshtml": "<p></p>",
+            "app/Pages/Bad.cshtml": "@page Named",
+            "app/Views/Home/Index.cshtml": "@model string",
+        }
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name, value in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(value, encoding="utf-8")
+            for args in (("init", "-q"), ("add", ".")):
+                subprocess.run(("git", "-C", str(root), *args), check=True, capture_output=True)
+            graph = build_graph(root, allow=("app",))
+        routes = [node for node in graph["nodes"] if node["kind"] == "route"]
+        self.assertCountEqual([(node["path"].removeprefix("app/"), node["line"], node["name"]) for node in routes], [
+            ("Item.razor", 1, "ANY /items/{id}"), ("Item.razor", 2, "ANY /items/{Name?}/{*rest}"),
+            ("Pages/Index.cshtml", 1, "ANY /"), ("Pages/Index.cshtml", 1, "ANY /Index"),
+            ("Pages/Orders/Index.cshtml", 1, "ANY /Orders/{id?}"), ("Pages/Orders/Index.cshtml", 1, "ANY /Orders/Index/{id?}"),
+            ("Pages/Orders/Edit.cshtml", 1, "ANY /Orders/Edit/{id?}"), ("Pages/About.cshtml", 1, "ANY /about-us"),
+            ("Areas/Admin/Pages/Users.cshtml", 1, "ANY /Admin/Users")])
+        self.assertEqual({node["name"]: node["accepts"] for node in routes if "accepts" in node},
+                         {"ANY /items/{id}": {"id": "integer"}, "ANY /Orders/{id?}": {"id": "guid"}, "ANY /Orders/Index/{id?}": {"id": "guid"}})
+        self.assertTrue(all(node["ignore_case"] for node in routes))
+        self.assertEqual([entry["path"] for entry in graph["diagnostics"] if entry["reason"] == "dynamic_route"],
+                         ["app/Other.razor", "app/Pages/Bad.cshtml"])
+        # Each page belongs to its file, and every ID is used once.
+        held = {edge["target"] for edge in graph["edges"] if edge["relation"] == "contains"}
+        self.assertTrue(all(node["id"] in held for node in routes))
+        self.assertEqual(len({node["id"] for node in graph["nodes"]}), len(graph["nodes"]))
+
     def test_shared_build_file_blocks_names_only_when_it_can_change_them(self) -> None:
         site = {"web/Shop.Web.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><RootNamespace>Shop.Web</RootNamespace>'
                                        '</PropertyGroup></Project>',

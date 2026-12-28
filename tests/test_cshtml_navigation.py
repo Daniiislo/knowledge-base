@@ -158,7 +158,7 @@ class RazorViewNavigationTest(unittest.TestCase):
             self.assertEqual(raw, json.dumps(repeated, sort_keys=True).encode("utf-8"))
         self.assertNotIn(b"never-disclose", raw)
         nodes = {node["id"]: node for node in graph["nodes"]}
-        views = {node["path"]: node for node in nodes.values() if node.get("language") == "razor_view"}
+        views = {node["path"]: node for node in nodes.values() if node.get("language") == "razor_view" and node["kind"] == "file"}
         self.assertEqual(len(views), 18)
         view_ids = {node["id"] for node in views.values()}
         edges = [
@@ -168,6 +168,8 @@ class RazorViewNavigationTest(unittest.TestCase):
         ]
         index = "app/Pages/Catalog/Index.cshtml"
         self.assertCountEqual(edges, [
+            (index, 1, "contains", index, "ANY /Catalog/{handler?}"),
+            (index, 1, "contains", index, "ANY /Catalog/Index/{handler?}"),
             (index, 2, "view_model", f"{index}.cs", "IndexModel"),
             (index, 3, "view_layout", "app/Pages/Shared/_Layout.cshtml", "_Layout.cshtml"),
             (index, 4, "view_partial", "app/Pages/Catalog/_Local.cshtml", "_Local.cshtml"),
