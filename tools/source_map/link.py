@@ -27,6 +27,7 @@ def _receivers(routes: list[tuple[str, str, str]], method: str | None, address: 
                 rank.append(0)
             elif "{}" in want and re.fullmatch(".*".join(map(re.escape, want.split("{}"))), have):
                 # The run-time value can be this text, but nobody knows.
+                rank.append(0)
                 sure = False
             else:
                 break
@@ -38,7 +39,9 @@ def _receivers(routes: list[tuple[str, str, str]], method: str | None, address: 
         return [name for _, name in possible], False
     best = min(rank for rank, _ in certain)
     names = [name for rank, name in certain if rank == best]
-    return names, len(names) == 1
+    # A fixed route may beat the parameter route for some values of a dynamic segment.
+    alternatives = [name for rank, name in possible if rank <= best]
+    return names + alternatives, len(names) == 1 and not alternatives
 
 
 def link_maps(config_path: Path) -> tuple[dict, dict]:

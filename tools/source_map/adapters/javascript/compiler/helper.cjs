@@ -251,6 +251,7 @@ for (const virtual of sources.keys()) {
 // only at run time, { parameter } of a function around the request, or SPLIT between the address and the method.
 // `when` holds how each condition went, so that one condition never gives two answers within one request.
 const SPLIT = { split: true };
+const BASE_SPLIT = { baseSplit: true };
 const VERBS = ["delete", "get", "head", "options", "patch", "post", "put"];
 const MAX_VALUES = 16;
 const MAX_DEPTH = 8;
@@ -451,8 +452,29 @@ function settle(values, call, chain) {
         const verb = parts.slice(split + 1).map(part => part.hole === undefined ? part : "?").join("").toLowerCase();
         // Holes become a character that no source text of an address contains.
         const holes = [];
-        const text = parts.slice(0, Math.max(split, 0)).map(part =>
+        const render = values => values.map(part =>
             part.hole === undefined ? part.replaceAll("\0", "") : (holes.push(part.hole), "\0")).join("");
+        const addressParts = parts.slice(0, Math.max(split, 0));
+        const boundary = addressParts.indexOf(BASE_SPLIT);
+        let text;
+        if (boundary < 0) text = render(addressParts);
+        else {
+            // Keep the boundary through wrapper substitution: Axios joins relative URLs with one slash,
+            // while an absolute URL ignores baseURL. Unknown parts stay unknown.
+            const baseParts = addressParts.slice(0, boundary);
+            const urlParts = addressParts.slice(boundary + 1);
+            let start = "";
+            for (const part of urlParts) {
+                if (typeof part !== "string") break;
+                start += part;
+            }
+            const absolute = /^(?:[a-z][a-z\d+.-]*:)?\/\//i.test(start);
+            if (absolute) text = render(urlParts);
+            else {
+                const base = render(baseParts), url = render(urlParts);
+                text = base && url ? base.replace(/\/+$/, "") + "/" + url.replace(/^\/+/, "") : base || url;
+            }
+        }
         const [, start, rest] = /^(\0|https?:\/\/[^/?#\0]+)?(\/(?!\/)[^?#]*)/i.exec(text) ?? [];
         const address = rest?.replace(/\0+/g, "{}");
         // An address in the source can hold a password, which must not reach the map.
@@ -477,7 +499,8 @@ function settle(values, call, chain) {
 const found = new Map();
 for (const [node, groups] of sent) {
     const method = groups.pop();
-    for (const [call, rows] of settle(combine([...groups, [{ parts: [SPLIT], when: {} }], method]), node, [node]))
+    const address = groups.length === 2 ? [groups[0], [{ parts: [BASE_SPLIT], when: {} }], groups[1]] : groups;
+    for (const [call, rows] of settle(combine([...address, [{ parts: [SPLIT], when: {} }], method]), node, [node]))
         found.set(call, new Map([...(found.get(call) ?? []), ...rows]));
 }
 for (const [call, rows] of found) {

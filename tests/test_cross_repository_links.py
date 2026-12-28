@@ -40,7 +40,7 @@ def scan(files, profile="jsx-tsx-compiler", adapters=()):
         root = Path(folder).resolve()
         for name, text in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(text, encoding="utf-8")
+            (root / name).write_text(text, encoding="utf-8", newline="\n")
         subprocess.run(["git", "-C", folder, "init", "-q"], check=True)
         subprocess.run(["git", "-C", folder, "add", "."], check=True, capture_output=True)
         adapters = catalog.load_batch_profiles(profile, options[profile], repo_root=root) if profile else adapters
@@ -55,6 +55,23 @@ def requests(files, profile="jsx-tsx-compiler"):
 
 @unittest.skipUnless(NODE and COMPILER, "Provide an approved TypeScript compiler and Node")
 class RequestTest(unittest.TestCase):
+    def test_axios_combines_base_and_url_at_the_request_boundary(self):
+        self.assertEqual(requests({"a.ts": '''import axios from "axios";
+axios.get("/v1/items", { baseURL: "https://api.example/" });
+axios.get("v1/items", { baseURL: "https://api.example" });
+axios.get("/items", { baseURL: "https://api.example/v1///" });
+axios.get("https://other.example/v1/items", { baseURL: window.api });
+const load = (url: string) => axios.get(url, { baseURL: "https://api.example/" });
+load("v1/items");
+const origin = "https://other.example";
+axios.get(`${origin}/v1/items`, { baseURL: "https://api.example" });
+'''}), [("a.ts:2", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:3", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:4", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:5", "GET", "https://other.example", "/v1/items"),
+         ("a.ts:7", "GET", "https://api.example", "/v1/items"),
+         ("a.ts:9", "GET", "https://other.example", "/v1/items")])
+
     def test_fetch_and_axios_in_each_form(self):
         self.assertEqual(requests({"a.ts": """import http from "axios";
 fetch("/v1/a");
@@ -215,6 +232,25 @@ again("/v1/b");
 
 @unittest.skipUnless(GO_HELPER and GOROOT, "Provide KB_TEST_GO_HELPER and KB_TEST_GOROOT")
 class GoRequestTest(unittest.TestCase):
+    def test_fixed_addresses_use_the_standard_library_string_transforms(self):
+        self.assertEqual(self.sent('''func run() {
+http.Get(strings.TrimSpace(" https://api.example/v1/items "))
+http.Get(strings.TrimRight("https://api.example///", "/") + "/v1/items")
+http.Get("https://api.example/" + strings.TrimLeft("///v1/items", "/"))
+http.Get("https://api.example/v1/" + url.QueryEscape("a b+c"))
+http.Get("https://api.example/v1/" + url.PathEscape("a b+c"))
+http.Get(strings.TrimSuffix("https://api.example/v1/items//", "/"))
+http.Get(strings.TrimSpace(" " + "https://api.example/v1/items" + " "))
+}
+''', ("net/http", "strings", "net/url")), [
+            ("2", "GET", "https://api.example", "/v1/items"),
+            ("3", "GET", "https://api.example", "/v1/items"),
+            ("4", "GET", "https://api.example", "/v1/items"),
+            ("5", "GET", "https://api.example", "/v1/a+b%2Bc"),
+            ("6", "GET", "https://api.example", "/v1/a%20b+c"),
+            ("7", "GET", "https://api.example", "/v1/items/"),
+            ("8", "GET", "https://api.example", "/v1/items")])
+
     def sent(self, body, imports=("net/http",), **files):
         """Read the requests of one file. Line 1 is the first line of the body."""
         head = "package a; import (" + "; ".join(f'"{name}"' for name in imports) + "); "
@@ -442,7 +478,8 @@ class LinkTest(unittest.TestCase):
                  "GET /v1/both/", "GET /a/{x}/c", "GET /a/b/{y}", "GET /"]
         self.assertEqual(self.outcome(flows, "GET", "/a//c"), ("no_route",))
         for method, address, expected in (
-                ("GET", "/v1/flow/{}", "GET /v1/flow/{id}"), ("GET", "/v1/flow/dashboard", "GET /v1/flow/dashboard"),
+                ("GET", "/v1/flow/{}", ("uncertain_route", "GET /v1/flow/{id}", "GET /v1/flow/dashboard")),
+                ("GET", "/v1/flow/dashboard", "GET /v1/flow/dashboard"),
                 ("GET", "/v1/flow/new", "GET /v1/flow/{id}"), ("GET", "/v1/flow/x-{}", "GET /v1/flow/{id}"),
                 ("PUT", "/v1/logout", "ANY /v1/logout"), ("GET", "/v1/list", "GET /v1/list/"),
                 ("GET", "/v1/flow/dashboard/", "GET /v1/flow/dashboard"), ("GET", "/v1/both", "GET /v1/both"),
@@ -463,6 +500,11 @@ class LinkTest(unittest.TestCase):
             with self.subTest(f"{method} {address}"):
                 self.assertEqual(self.outcome(routes, method, address), expected)
         self.assertEqual(self.outcome(["GET /v1/a", "GET /v1/a"], "GET", "/v1/a"), ("uncertain_route", "GET /v1/a", "GET /v1/a"))
+
+    def test_dynamic_route_candidates_respect_static_precedence(self):
+        routes = ["GET /a/{x}/c", "GET /a/b/{y}"]
+        self.assertEqual(self.outcome(routes, "GET", "/a/{}/c"), ("uncertain_route", *routes))
+        self.assertEqual(self.outcome(routes, "GET", "/a/b/{}"), routes[1])
 
     def test_prefix_that_the_server_address_already_contains(self):
         self.assertEqual(self.outcome(["GET /v1/a"], "GET", "/a", "/v1"), "GET /v1/a")
