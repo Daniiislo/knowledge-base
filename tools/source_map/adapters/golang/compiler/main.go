@@ -466,7 +466,8 @@ func main() {
 			}
 			switch object := info.Uses[ident].(type) {
 			case *types.Func:
-				reason = "external_target"
+				// Packages that were not loaded are empty, so a known function outside the approved files is a standard one.
+				reason = "standard_library_target"
 				if found, ok := declarations[object.Origin().Pos()]; ok {
 					target, reason = []any{found.file, found.index}, nil
 				} else if at := fset.File(object.Pos()); at != nil && result[at.Name()] != nil {

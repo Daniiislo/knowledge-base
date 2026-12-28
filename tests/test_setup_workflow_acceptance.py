@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 
-OUTPUT = "kb-source-map.json"
+OUTPUT = "docs/kb/source-map.json"
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = os.environ.get("KB_TEST_SETUP_PLUGIN")
 OFFLINE = os.environ.get("KB_TEST_SETUP_OFFLINE") == "1"

@@ -140,7 +140,7 @@ def load_project_context(path: Path, repo: Path, references=None, *,
         for key in ("defines", "global_usings"):
             values = _strings(row, key, 256)
             _context_values(tuple(values) if values is not None else None, dotted=key == "global_usings")
-        refs = _strings(row, "references", 512)
+        refs = _strings(row, "references", 1024)
         if refs is not None:
             row["references"] = [_checked_ref(ref, repo, roots, references) for ref in refs]
     owned = {src for row in data["projects"] for src in row["paths"]}

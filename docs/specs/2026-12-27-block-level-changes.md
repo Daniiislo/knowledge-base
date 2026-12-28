@@ -1,6 +1,6 @@
 # Document changes by block
 
-Status: approved by the owner on 2026-12-27. [Vietnamese companion](2026-12-27-block-level-changes.vi.md). [Plan](../plans/2026-12-27-block-level-changes.md).
+Status: approved by the owner on 2026-12-27. [Vietnamese companion](2026-12-27-block-level-changes.vi.md).
 
 This spec refines the maintenance step of the [product architecture](../PRODUCT_DESIGN.md), which asks that changed evidence flags only the affected pages.
 

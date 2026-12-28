@@ -33,6 +33,8 @@ skill to review and approve an installation plan.
    `--vue-major 2` or `--vue-major 3`. Vue 2.7 compatibility is not verified.
    Respect host
    permission prompts; do not change permissions to work around them.
-3. On success, report the repository-relative path `kb-source-map.json`. Do not
+3. On success, report the repository-relative path `docs/kb/source-map.json`. Do not
    send the map or raw source to external systems. On failure, report the error;
-   do not fall back to a different parser or overwrite an existing graph.
+   do not fall back to a different parser or replace an existing
+   map, unless the user asks for a new one after a code change; then add
+   `--replace-map`.

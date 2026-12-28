@@ -271,6 +271,10 @@ class AskSkillTest(unittest.TestCase):
             self.assertIn(name, skill[route:helper])
         # The page is enough for most answers, so the files that repeat it are opened only for a stated need.
         self.assertIn("Do not open the other files by default", skill[route:helper])
+        # One index serves the whole repository, so a missing page and a question across pages need clear handling.
+        for phrase in ("Not covered yet", "every page that the question depends on",
+                       "questions/<number>.md", "search once before you call it not established"):
+            self.assertIn(phrase, skill[route:helper])
         for phrase in ("Stay inside the folder", "are not active", "integrity was not checked",
                        "do not ask for more access", "report the refusal"):
             self.assertIn(phrase, skill)
@@ -279,7 +283,7 @@ class AskSkillTest(unittest.TestCase):
         path = Path(__file__).parents[1] / "plugins/kb/skills/ask/SKILL.md"
         skill = " ".join(path.read_text(encoding="utf-8").split())
         # Reading status.json happens before forming an answer from page text.
-        self.assertLess(skill.index("status.json"), skill.index("Read the whole page"))
+        self.assertLess(skill.index("status.json"), skill.index("Read each chosen page once"))
         for phrase in (
             "unreadable",
             "malformed",

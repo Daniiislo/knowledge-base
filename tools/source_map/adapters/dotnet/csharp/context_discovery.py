@@ -24,6 +24,8 @@ from .project_context import ProjectContext, _ASSEMBLY, _approved_ref, _pairs
 _XML_BYTES = 512 * 1024
 _ASSET_BYTES = 12 * 1024 * 1024
 _FRAME = re.compile(r"net([5-9]|[1-9][0-9])\.0$", re.ASCII)
+# The same version with an optional platform, such as net10.0-android or net10.0-windows10.0.19041.0.
+_PLATFORM_FRAME = re.compile(r"net([5-9]|[1-9][0-9])\.0(?:-[a-z]+[0-9.]*)?$", re.ASCII)
 _LITERAL = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*$", re.ASCII)
 _PACKAGE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.+-]+$", re.ASCII)
 _FILE_ABOVE = re.compile(
@@ -31,8 +33,11 @@ _FILE_ABOVE = re.compile(
     r"'(\$\(MSBuildThisFileDirectory\)(?:\.\.[\\/])?)'\s*\)\)",
     re.I,
 )
+# Names, braces and strings of a .proto file. Comments match first, so that their text never counts.
+_PROTO = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[\w.]+|[{}=;]""", re.S)
 _MAX_METAPACKAGE_DEPTH = 8
-_MAX_METAPACKAGE_NODES = 64
+# One web or test project of a public sample needs about 250 packages.
+_MAX_METAPACKAGE_NODES = 512
 _IMPLICIT = ("System", "System.Collections.Generic", "System.IO", "System.Linq",
              "System.Net.Http", "System.Threading", "System.Threading.Tasks")
 _PACKAGES_AS_FRAMEWORK = {
@@ -81,6 +86,8 @@ class _Project:
     details: dict
     # Direct project references; the value tells whether consumers of this project see them too.
     dependencies: dict[str, bool]
+    # Final literal properties; conditions in the metadata of a package depend on them.
+    props: dict[str, str]
     extras: set[str]
     frameworks: set[str]
     packages: dict[str, _Package]
@@ -116,24 +123,50 @@ def _read(path, limit):
     return raw
 
 
+def _parse_project(raw):
+    try:
+        data = raw.decode("utf-8-sig")
+        if "<!DOCTYPE" in data.upper() or "<!ENTITY" in data.upper() or "\0" in data:
+            raise ValueError("DTD is not allowed")
+        root = ET.fromstring(data)
+    except (UnicodeError, ET.ParseError, ValueError) as exc:
+        raise ValueError("Unsupported C# project XML input") from exc
+    for element in root.iter():
+        element.tag = element.tag.rsplit("}", 1)[-1]
+    if root.tag != "Project":
+        raise ValueError("Expected C# Project metadata")
+    return root
+
+
 def _condition(value, props):
     """Recognize only common literal conditions, not the MSBuild language."""
     value = value.strip()
     if not value:
         return True
-    if re.search(r"\s+OR\s+", value, flags=re.I):
-        results = [_condition(c, props) for c in re.split(r"\s+OR\s+", value, flags=re.I)]
-        return True if True in results else None if None in results else False
-    if re.search(r"\s+AND\s+", value, flags=re.I):
-        results = [_condition(c, props) for c in re.split(r"\s+AND\s+", value, flags=re.I)]
-        return False if False in results else None if None in results else True
+    # Hide quoted text and everything inside parentheses, so that only an outer operator splits the condition.
+    outer, depth, quoted = [], 0, False
+    for char in value:
+        quoted ^= char == "'"
+        depth -= char == ")" and not quoted
+        outer.append("_" if quoted or depth > 0 else char)
+        depth += char == "(" and not quoted
+    outer = "".join(outer)
+    for word, settles in (("OR", True), ("AND", False)):
+        marks = list(re.finditer(rf"\s+{word}\s+", outer, flags=re.I))
+        if marks:
+            ends = [0, *(place for mark in marks for place in mark.span()), len(value)]
+            results = [_condition(value[start:end], props) for start, end in zip(ends[::2], ends[1::2])]
+            return settles if settles in results else None if None in results else not settles
+    if re.fullmatch(r"\(_*\)", outer):
+        return _condition(value[1:-1], props)
     def sub(match):
         return props.get(match[1], match[0])
     frame = re.fullmatch(
         r"(!?)\$\(\[MSBuild\]::IsTargetFrameworkCompatible\(\s*'?\$\(TargetFramework\)'?\s*,\s*'([^']+)'\s*\)\)",
         value, flags=re.I)
     if frame:
-        current = _FRAME.fullmatch(props.get("TargetFramework", ""))
+        # A platform build, such as net10.0-android, can use everything that its plain version can.
+        current = _PLATFORM_FRAME.fullmatch(props.get("TargetFramework", ""))
         minimum = _FRAME.fullmatch(frame[2])
         if current is None:
             return None
@@ -144,6 +177,10 @@ def _condition(value, props):
         else:
             return None
         return not answer if frame[1] else answer
+    system = re.fullmatch(r"(!?)\$\(\[MSBuild\]::IsOSPlatform\(\s*'([A-Za-z]+)'\s*\)\)", value, flags=re.I)
+    if system:
+        # Setup supports Windows only, so the context describes a build on Windows.
+        return (system[2].casefold() == "windows") != bool(system[1])
     value = re.sub(r"\$\(([A-Za-z_][A-Za-z0-9_]*)\)", sub, value)
     m = re.fullmatch(r"'([^']*)'\s*(==|!=)\s*'([^']*)'", value)
     if m and "$" not in value:
@@ -299,7 +336,8 @@ def _assets(repo, project, tfm, nuget, known, warn, cache_files):
 
 
 class _Planner:
-    def __init__(self, repo, sources, tracked, packs, nuget, bundled_net8, references, *, support_sources=()):
+    def __init__(self, repo, sources, tracked, packs, nuget, bundled_net8, references, *, support_sources=(), protos=()):
+        self.protos = set(protos)
         self.repo = repo
         self.sources = set(sources)
         self.support_sources = set(support_sources)
@@ -320,18 +358,7 @@ class _Planner:
         if relative not in self.parsed:
             raw = _read(self.repo / relative, _XML_BYTES)
             self.metadata[relative] = hashlib.sha256(raw).hexdigest()
-            try:
-                data = raw.decode("utf-8-sig")
-                if "<!DOCTYPE" in data.upper() or "<!ENTITY" in data.upper() or "\0" in data:
-                    raise ValueError("DTD is not allowed")
-                root = ET.fromstring(data)
-            except (UnicodeError, ET.ParseError, ValueError) as exc:
-                raise ValueError("Unsupported C# project XML input") from exc
-            for element in root.iter():
-                element.tag = element.tag.rsplit("}", 1)[-1]
-            if root.tag != "Project":
-                raise ValueError("Expected C# Project metadata")
-            self.parsed[relative] = root
+            self.parsed[relative] = _parse_project(raw)
         return self.parsed[relative]
 
     def nearby(self, path, name):
@@ -348,6 +375,24 @@ class _Planner:
             self.pack_cache[key] = _pack(self.packs, kind, tfm)
         return self.pack_cache[key]
 
+    def nearest_framework(self, target_text, web):
+        """Return the project's newest framework and the closest one with local references.
+
+        A newer framework is preferred, because it keeps the APIs of the older one.
+        """
+        declared = [(int(match[1]), value.strip()) for text in target_text for value in text.split(";")
+                    if (match := _PLATFORM_FRAME.fullmatch(value.strip()))]
+        if not declared:
+            return None, None
+        # Keep the full TFM for conditions; only reference-pack lookup uses the base framework.
+        wanted, selected = max(declared, key=lambda entry: entry[0])
+        for major in (*range(wanted, 100), *range(wanted - 1, 4, -1)):
+            tfm = f"net{major}.0"
+            core = self.pack("Microsoft.NETCore.App", tfm) or (tfm == "net8.0" and self.bundled_net8)
+            if core and (not web or self.pack("Microsoft.AspNetCore.App", tfm)):
+                return selected, tfm
+        return selected, None
+
     def collect(self, relative, props, items, warn, visiting, *, owner_project=None):
         if relative in visiting or len(visiting) >= 16:
             raise ValueError("C# build metadata imports are cyclic or too deep")
@@ -362,7 +407,7 @@ class _Planner:
                         "InjectSharedSources", "ManagePackageVersionsCentrally"}
         useful_items = {"ProjectReference", "PackageReference", "Compile", "Using", "FrameworkReference",
                         "InternalsVisibleTo", "InternalsVisibleToProject", "AssemblyAttribute", "Reference", "Analyzer",
-                        "PackageVersion"}
+                        "PackageVersion", "Protobuf"}
         for child in root:
             state = _condition(child.get("Condition", ""), props)
             # Targets run later in MSBuild. Surface their possible compiler inputs
@@ -535,8 +580,11 @@ class _Planner:
         initial_support = set(support_owned)
         def warn(msg): self.warnings.add(f"{project}: {msg}")
         sdk = original.get("Sdk", "").strip()
-        if sdk not in _SUPPORTED_SDKS:
+        if not sdk:
             raise ValueError(f"Unsupported C# project SDK in {project}; provide reviewed context")
+        if sdk not in _SUPPORTED_SDKS:
+            # One test or tool project must not stop setup for the whole repository.
+            warn(f"SDK {sdk} was not evaluated; read as a plain .NET project without its own packages and usings")
         if sdk == "Microsoft.NET.Sdk.Razor":
             # Razor SDK extends Microsoft.NET.Sdk without implicit ASP.NET Core FrameworkReference;
             # Razor code generation (.cshtml/.razor -> .g.cs) is never executed.
@@ -547,17 +595,26 @@ class _Planner:
                         key=lambda x: int(_FRAME.fullmatch(x)[1]), reverse=True)
         tfm = next((f for f in modern if self.pack("Microsoft.NETCore.App", f)
                     or (f == "net8.0" and self.bundled_net8)), None)
+        declared = tfm
         if tfm is None:
-            raise ValueError(f"No supported local .NET target framework for {project}; provide reviewed context")
+            # Keep the project's own framework for conditions and defines; only the references are borrowed.
+            declared, tfm = self.nearest_framework(target_text, sdk == "Microsoft.NET.Sdk.Web")
+            if tfm is None:
+                raise ValueError(f"No supported local .NET target framework for {project}; provide reviewed context")
+            if not modern:
+                warn(f"platform-specific project: proposed {tfm} without the platform references")
+            if declared != tfm:
+                warn(f"{declared} references are not installed; proposed {tfm} references, "
+                     f"so APIs that differ between them stay unresolved")
         if any(len([x for x in text.split(";") if x.strip()]) > 1 for text in target_text):
             warn(f"multi-target project: proposed {tfm} only")
-        size = int(_FRAME.fullmatch(tfm)[1])
+        size = int(_PLATFORM_FRAME.fullmatch(declared)[1])
         defines = ["TRACE", "NET", "NETCOREAPP", f"NET{size}_0",
                    *(f"NET{n}_0_OR_GREATER" for n in range(5, size + 1)),
                    *("NETCOREAPP" + version + "_OR_GREATER" for version in
                      ("1_0", "1_1", "2_0", "2_1", "2_2", "3_0", "3_1"))]
-        props = {"TargetFramework": tfm, "TargetFrameworkIdentifier": ".NETCoreApp", "Configuration": "Release",
-                 "Platform": "AnyCPU", "AssemblyName": Path(project).stem, "DefineConstants": "",
+        props = {"TargetFramework": declared, "TargetFrameworkIdentifier": ".NETCoreApp", "Configuration": "Release",
+                 "Platform": "AnyCPU", "Language": "C#", "AssemblyName": Path(project).stem, "DefineConstants": "",
                  "BuildingInsideVisualStudio": "", "BuildingByReSharper": "",
                  "UsingMicrosoftNETSdk": "true",
                  "UsingMicrosoftNETSdkWeb": "true" if sdk == "Microsoft.NET.Sdk.Web" else "",
@@ -584,6 +641,7 @@ class _Planner:
         defines.extend(flag for flag in custom if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", flag))
         dependencies, extras, removed, friends = {}, set(), set(), set()
         support_extras, support_removed = set(), set()
+        generated = set()
         frameworks = {"Microsoft.NETCore.App"}
         if sdk == "Microsoft.NET.Sdk.Web":
             frameworks.add("Microsoft.AspNetCore.App")
@@ -611,6 +669,44 @@ class _Planner:
                     (support_removed if item.get("Remove") else support_extras).add(target)
                 else:
                     warn("compile item outside the approved source scope")
+            elif label == "Protobuf":
+                # The gRPC tool writes these types during a build. Their names are enough to keep the compiler from
+                # choosing another type with the same name. With CompileOutputs off, the code is in the repository.
+                if (_metadata(item, "CompileOutputs") or "").lower() == "false":
+                    continue
+                target = _relative_target(Path(file).parent, include, props)
+                if target not in self.protos:
+                    warn("generated types of a .proto file outside the approved scope are not known")
+                    continue
+                raw = _read(self.repo / target, _XML_BYTES)
+                self.metadata[target] = hashlib.sha256(raw).hexdigest()
+                words = [word for word in _PROTO.findall(raw.decode("utf-8-sig", "replace"))
+                         if not word.startswith(("//", "/*"))]
+                services = (_metadata(item, "GrpcServices") or "Both").casefold()
+                space, names, scopes = "", set(), []
+                for place, word in enumerate(words):
+                    following = words[place + 1:place + 3]
+                    if word == "package" and not scopes and following[1:] == [";"] and not space:
+                        # Without its own option, the C# namespace is the package in the C# spelling.
+                        space = ".".join("".join(part[:1].upper() + part[1:] for part in name.split("_"))
+                                         for name in following[0].split("."))
+                    elif word == "csharp_namespace" and following[:1] == ["="] and len(following) == 2:
+                        space = following[1].strip("\"'")
+                    elif word == "{":
+                        before = words[max(0, place - 2):place]
+                        named = len(before) == 2 and before[0] in {"message", "enum", "service"}
+                        parents = [name for name in scopes if name]
+                        if named:
+                            # The tool puts nested types into a class called Types.
+                            names.update({f"{parents[-1]}.Types"} if parents else ())
+                            names.add(name := f"{parents[-1]}.Types.{before[1]}" if parents else before[1])
+                            names.update(f"{name}.{before[1]}{suffix}" for role, suffix in (("server", "Base"), ("client", "Client"))
+                                         if before[0] == "service" and services in {"both", role})
+                        scopes.append(name if named else None)
+                    elif word == "}" and scopes:
+                        scopes.pop()
+                generated.update(name for name in (f"{space}.{name}".lstrip(".") for name in names)
+                                 if _LITERAL.fullmatch(name))
             elif label == "Using":
                 if not item.get("Alias") and not item.get("Static") and _LITERAL.fullmatch(include):
                     usings.add(include)
@@ -650,9 +746,11 @@ class _Planner:
         details = {"name": props["AssemblyName"], "paths": sorted(owned), "dependencies": [],
                    "references": sorted(libraries.values()), "defines": sorted(set(defines)),
                    "global_usings": sorted(usings), "friends": sorted(friends), "linked_paths": []}
+        if generated:
+            details["generated_types"] = sorted(generated)
         if not _ASSEMBLY.fullmatch(details["name"]):
             raise ValueError("Unsupported assembly name in C# project context")
-        return _Project(tfm, details, dependencies, extras, frameworks, self.packages(project, props, items, warn),
+        return _Project(tfm, details, dependencies, props, extras, frameworks, self.packages(project, props, items, warn),
                         support_owned, support_extras, support_excluded)
 
     def unresolve(self, project, name, version, reason):
@@ -706,7 +804,9 @@ class _Planner:
             if dep_id in wanted:
                 direct_ver = wanted[dep_id].version
                 if direct_ver and spec and not version_satisfies(direct_ver, spec):
-                    self.unresolve(project, dep_id, direct_ver, "version_conflict")
+                    # NuGet lets the version that a project states itself win, and only warns.
+                    self.warnings.add(f"{project}: {dep_id} {direct_ver} is used as the project states, although "
+                                      f"another package asks for {spec}")
                 continue
             if not spec or parse_version_range(spec) is None:
                 self.unresolve(project, dep_id, "", "version_not_stated")
@@ -865,6 +965,25 @@ class _Planner:
                 self.unresolve(project, name, version, "version_not_exact")
         # Restore metadata already contains the whole closure, so linked packages are not added twice.
         wanted = {**({} if restored is not None else flowed), **node.packages}
+        # A package can add global usings to a project that names it. They are literal metadata, so nothing is run.
+        usings = set(node.details["global_usings"])
+        for name, package in sorted(node.packages.items()):
+            for file in (self.nuget / name / (package.version or "-") / "build" / f"{name}.{kind}"
+                         for kind in ("props", "targets")):
+                # NuGet keeps the spelling of the package author, such as Kit.props for the package kit.
+                match = next((item for item in sorted(file.parent.glob("*")) if item.name.casefold() == file.name), None)
+                if match is None or package.tooling:
+                    continue
+                try:
+                    groups = _parse_project(_read(match, _XML_BYTES)).findall("ItemGroup")
+                except (OSError, ValueError):
+                    warn(f"global usings of package {name} were not read")
+                    continue
+                usings.update(item.get("Include") for group in groups for item in group.findall("Using")
+                              if _LITERAL.fullmatch(item.get("Include", "")) and not item.get("Alias")
+                              and not item.get("Static") and _condition(group.get("Condition", ""), node.props) is True
+                              and _condition(item.get("Condition", ""), node.props) is True)
+        node.details["global_usings"] = sorted(usings)
         needed = {}
         for name, package in sorted(wanted.items()):
             if name in assets:
@@ -1020,7 +1139,7 @@ def _reachable_flow(start, nodes):
 
 
 def discover_project_context(repo, sources, tracked, packs, nuget, bundled_net8=(), references=None, *,
-                             support_sources=(), tracked_sources=()):
+                             support_sources=(), tracked_sources=(), protos=()):
     """Return a reviewable draft or None for loose C# with no tracked project."""
     source = set(sources)
     source_folded = {p.casefold() for p in source}
@@ -1033,7 +1152,7 @@ def discover_project_context(repo, sources, tracked, packs, nuget, bundled_net8=
     if len(all_project_keys) > 128:
         raise ValueError("Too many projects for a single C# context draft")
     parser = _Planner(repo, source, tracked, packs, nuget, bundled_net8, references,
-                      support_sources=support_set)
+                      support_sources=support_set, protos=protos)
     result = {
         project: parser.project(project, set(owners.get(project, set())), set(support_owners.get(project, set())))
         for project in all_project_keys

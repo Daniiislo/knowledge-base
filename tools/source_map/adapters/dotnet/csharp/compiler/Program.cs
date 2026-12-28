@@ -12,7 +12,7 @@ internal sealed record InputFile(string Path, string Text);
 internal sealed record ProjectInput(string Name, string[] Paths, string[] Dependencies,
     string[]? References = null, string[]? Defines = null, string[]? GlobalUsings = null,
     string[]? Friends = null, string[]? LinkedPaths = null, string[]? SupportPaths = null,
-    string[]? LinkedSupportPaths = null, string[]? PrivateDependencies = null);
+    string[]? LinkedSupportPaths = null, string[]? PrivateDependencies = null, string[]? GeneratedTypes = null);
 internal sealed record Request(InputFile[] Files, string[] References,
     string[]? Defines = null, string[]? GlobalUsings = null, ProjectInput[]? Projects = null,
     InputFile[]? SupportFiles = null);
@@ -39,9 +39,10 @@ internal sealed record Call(
     string? TargetPath, int? TargetIndex, string? Reason, string Kind,
     string? Receiver, bool Conditional);
 internal sealed record DiagnosticOutput(string Reason, int Line, int ByteColumn);
+internal sealed record RelationOutput(string Relation, int Source, string TargetPath, int TargetIndex);
 internal sealed record FileOutput(
-    string Path, List<Declaration> Declarations, List<Member> Members,
-    List<Call> Calls, List<DiagnosticOutput> Diagnostics, bool ConfigurationKnown, bool SyntaxValid);
+    string Path, List<Declaration> Declarations, List<Member> Members, List<Call> Calls,
+    List<RelationOutput> Relations, List<DiagnosticOutput> Diagnostics, bool ConfigurationKnown, bool SyntaxValid);
 
 internal sealed class Helper
 {
@@ -273,8 +274,20 @@ internal sealed class Helper
             if (usings.Length + friends.Length > 0)
                 trees.Add(CSharpSyntaxTree.ParseText(string.Join("\n", context), options));
 
+            // Code that a tool writes during a build is absent. Empty types with the same names keep the compiler from
+            // choosing another type with that name. A type inside another type names its owner before the last dot.
+            var generated = ValidateContext(project.GeneratedTypes, dotted: true, limit: 4096).ToHashSet(StringComparer.Ordinal);
+            static string OwnerOf(string value) => value.Contains('.') ? value[..value.LastIndexOf('.')] : "";
+            string Declare(string value) => $"public partial class {value[(value.LastIndexOf('.') + 1)..]} {{ "
+                + string.Concat(generated.Where(item => OwnerOf(item) == value).Select(Declare)) + " }";
+            if (generated.Count > 0)
+                trees.Add(CSharpSyntaxTree.ParseText(string.Join("\n", generated.Where(item => !generated.Contains(OwnerOf(item)))
+                    .Select(item => OwnerOf(item) is { Length: > 0 } space ? $"namespace {space} {{ {Declare(item)} }}" : Declare(item))),
+                    options, SourceFile.GeneratedPath));
+
             var paths = project.References ?? request.References;
-            if (paths.Length > 512)
+            // A framework has about 350 files, and a project can add several hundred packages.
+            if (paths.Length > 1024)
                 throw new ArgumentException("Too many metadata references");
             var refs = new List<MetadataReference>();
             foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -327,11 +340,11 @@ internal sealed class Helper
         name is { Length: > 0 and <= 128 } && char.IsAsciiLetterOrDigit(name[0])
         && name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-');
 
-    private static string[] ValidateContext(string[]? entries, bool dotted)
+    private static string[] ValidateContext(string[]? entries, bool dotted, int limit = 256)
     {
         if (entries is null)
             return [];
-        if (entries.Length > 256 || entries.Any(name => !ValidContextEntry(name, dotted)))
+        if (entries.Length > limit || entries.Any(name => !ValidContextEntry(name, dotted)))
             throw new ArgumentException("Invalid compilation context");
         return entries.Distinct(StringComparer.Ordinal).ToArray();
     }
@@ -365,6 +378,8 @@ internal sealed class SourceFile
     private readonly List<DiagnosticOutput> diagnostics = [];
     private readonly bool unknownConfiguration;
     public FileOutput Output { get; }
+    // Not a virtual path, so it never names an approved file.
+    public const string GeneratedPath = "<generated>";
 
     // Namespace-qualified compiler spellings are independent of source using/alias text.
     private static readonly SymbolDisplayFormat QualifiedTypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
@@ -387,7 +402,7 @@ internal sealed class SourceFile
             foreach (var directive in directives)
                 Report("unknown_build_configuration", directive.SpanStart);
         }
-        Output = new FileOutput(file.Path, [], [], calls, diagnostics, !unknownConfiguration, syntaxErrors.Length == 0);
+        Output = new FileOutput(file.Path, [], [], calls, [], diagnostics, !unknownConfiguration, syntaxErrors.Length == 0);
     }
 
     public void IndexDeclarations(SemanticModel model)
@@ -432,19 +447,97 @@ internal sealed class SourceFile
         foreach (var error in syntaxErrors)
             Report("syntax_error", error.Location.SourceSpan.Start);
         var semanticErrors = errors.Select(error => error.Location.SourceSpan).ToArray();
+
+        void Relate(string relation, (string? Path, int? Index, string? Reason) source, (string? Path, int? Index, string? Reason) target)
+        {
+            if (source.Path is null || target.Path is null || source == target)
+                return;
+            // The source can be a method of a base type in another file. Types that share it repeat the pair.
+            var home = files.Values.First(item => item.Output.Path == source.Path).Output.Relations;
+            var entry = new RelationOutput(relation, source.Index!.Value, target.Path, target.Index!.Value);
+            if (!home.Contains(entry))
+                home.Add(entry);
+        }
+
         foreach (var node in nodes)
         {
+            if (node is TypeDeclarationSyntax declared and not InterfaceDeclarationSyntax && !unknownConfiguration
+                && model.GetDeclaredSymbol(declared) is { } type)
+            {
+                // Several parts can declare one type. The part that names the base type shows the relation.
+                var bases = declared.BaseList?.Types.Select(item => model.GetTypeInfo(item.Type).Type)
+                    .OfType<INamedTypeSymbol>().ToArray() ?? [];
+                foreach (var contract in bases.SelectMany(item => item.TypeKind == TypeKind.Interface
+                    ? item.AllInterfaces.Prepend(item) : item.AllInterfaces).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default))
+                {
+                    var parts = contract.OriginalDefinition.DeclaringSyntaxReferences;
+                    if (parts.Length != 1 || !files.TryGetValue(parts[0].SyntaxTree, out var place) || place.unknownConfiguration
+                        || !place.declarationIndexes.TryGetValue(Key(parts[0].GetSyntax()), out var contractIndex))
+                        continue;
+                    Relate("implements", (Output.Path, declarationIndexes[Key(node)], null), (place.Output.Path, contractIndex, null));
+                    foreach (var wanted in contract.GetMembers().OfType<IMethodSymbol>().Where(item => item.MethodKind == MethodKind.Ordinary))
+                        if (type.FindImplementationForInterfaceMember(wanted) is IMethodSymbol found)
+                            Relate("implements", Locate(found, files, supportTrees), Locate(wanted, files, supportTrees));
+                }
+                foreach (var method in declared.Members.OfType<MethodDeclarationSyntax>())
+                    if (model.GetDeclaredSymbol(method) is { OverriddenMethod: { } replaced } own)
+                        Relate("overrides", Locate(own, files, supportTrees), Locate(replaced, files, supportTrees));
+            }
+            if (node is SimpleNameSyntax passed && !unknownConfiguration)
+            {
+                // A method that is named without a call is given to other code, such as a route table or an event.
+                var member = passed.Parent as MemberAccessExpressionSyntax;
+                ExpressionSyntax value = member?.Name == passed ? member : passed;
+                if (value.Parent is InvocationExpressionSyntax called && called.Expression == value
+                    || value.Parent is MemberAccessExpressionSyntax or MemberBindingExpressionSyntax or TypeSyntax
+                    || value.Parent is AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SubtractAssignmentExpression }
+                    || value.Ancestors().OfType<InvocationExpressionSyntax>().Any(item =>
+                        item.Expression is IdentifierNameSyntax { Identifier.ValueText: "nameof" }))
+                    continue;
+                var named = model.GetSymbolInfo(passed);
+                // One method in the group is the only one that the name can mean, even if its use does not compile.
+                var group = named.Symbol is not null ? [named.Symbol] : named.CandidateSymbols;
+                var methods = group.OfType<IMethodSymbol>().Where(item => item.MethodKind is MethodKind.Ordinary
+                    or MethodKind.LocalFunction or MethodKind.ReducedExtension).ToArray();
+                var located = methods.Select(item => Locate(item, files, supportTrees)).ToArray();
+                // Methods of a library are left out, because the map cannot show them.
+                if (methods.Length != group.Length || !located.Any(item => item.Index is not null))
+                    continue;
+                var (nameLine, nameColumn) = Position(passed.SpanStart);
+                var (path, index, why) = located.Length == 1 ? located[0] : (null, null, "ambiguous_compiler_target");
+                calls.Add(new Call(FindIndex(passed.Parent, callableOnly: true), SafeText(passed.Identifier.ValueText) ?? "<expression>",
+                    nameLine, nameColumn, 0, path, index, why, "method_reference",
+                    value == member ? SafeText(member.Expression.ToString()) : null, false));
+            }
             if (CallInfo(node) is not { } info)
                 continue;
             var (name, receiver, kind, argumentCount, conditional) = info;
+            var symbolInfo = model.GetSymbolInfo(node);
+            // Without a method of that name, this is the nameof of the language, which calls nothing.
+            if (name == "nameof" && symbolInfo.Symbol is null && symbolInfo.CandidateSymbols.IsEmpty)
+                continue;
             var (line, byteColumn) = Position(node.SpanStart);
-            var caller = FindIndex(node.Parent, callableOnly: true);
+            // A base type with arguments stands outside every method, so the type itself makes the call.
+            var caller = FindIndex(node.Parent, callableOnly: node is not PrimaryConstructorBaseTypeSyntax);
             var conditionalBranch = node.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
                 .Any(ancestor => ancestor.WhenNotNull.Span.Contains(node.Span));
             var (targetPath, targetIndex, reason) = unknownConfiguration
                 ? (null, null, "unknown_build_configuration")
-                : ResolveTarget(model.GetSymbolInfo(node), files, supportTrees);
-            if (reason is null && semanticErrors.Any(span => span.OverlapsWith(node.Span)))
+                : ResolveTarget(node, symbolInfo, model, files, supportTrees);
+            // Only an error in the called name or in its arguments can make this binding wrong. An error in an earlier
+            // call of the chain, in an object initializer or in the body of a passed lambda cannot.
+            var start = node is not InvocationExpressionSyntax { Expression: var callee } ? node.SpanStart : callee switch
+            {
+                MemberAccessExpressionSyntax member => member.Name.SpanStart,
+                MemberBindingExpressionSyntax member => member.Name.SpanStart,
+                _ => callee.SpanStart,
+            };
+            var arguments = node.ChildNodes().OfType<ArgumentListSyntax>().FirstOrDefault();
+            var end = arguments?.Span.End ?? (node as ObjectCreationExpressionSyntax)?.Type.Span.End ?? node.Span.End;
+            var bodies = arguments?.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>()
+                .Select(item => item.Body.Span).ToArray() ?? [];
+            if (reason is null && semanticErrors.Any(span => span.OverlapsWith(TextSpan.FromBounds(start, end))
+                && !bodies.Any(body => body.Contains(span))))
                 (targetPath, targetIndex, reason) = (null, null, "call_has_compilation_error");
             calls.Add(new Call(caller, SafeText(name) ?? "<expression>", line, byteColumn, argumentCount,
                 targetPath, targetIndex, reason, kind, SafeText(receiver),
@@ -477,23 +570,59 @@ internal sealed class SourceFile
             _ => "none",
         }, parameter.IsOptional, parameter.IsParams);
 
-    private static (string? Path, int? Index, string? Reason) ResolveTarget(
-        SymbolInfo info, Dictionary<SyntaxTree, SourceFile> files, HashSet<SyntaxTree> supportTrees)
+    private static (string? Path, int? Index, string? Reason) ResolveTarget(SyntaxNode node, SymbolInfo info,
+        SemanticModel model, Dictionary<SyntaxTree, SourceFile> files, HashSet<SyntaxTree> supportTrees)
     {
         if (info.Symbol is not IMethodSymbol selected)
-            return (null, null, info.CandidateSymbols.Length > 1
-                ? "ambiguous_compiler_target"
+        {
+            // Look at what the binding depends on: the object, the created type and the arguments.
+            var receiver = (node as InvocationExpressionSyntax)?.Expression switch
+            {
+                MemberAccessExpressionSyntax member => member.Expression,
+                MemberBindingExpressionSyntax => node.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
+                    .FirstOrDefault()?.Expression,
+                _ => null,
+            };
+            var inputs = new List<ITypeSymbol?> { receiver is null ? null : model.GetTypeInfo(receiver).Type };
+            // Without an object, the member can come from a base type of the class around the call.
+            if (node is InvocationExpressionSyntax && receiver is null)
+                inputs.Add(model.GetEnclosingSymbol(node.SpanStart)?.ContainingType);
+            if (node is BaseObjectCreationExpressionSyntax)
+                inputs.Add(model.GetTypeInfo(node).Type);
+            if (node.ChildNodes().OfType<ArgumentListSyntax>().FirstOrDefault() is { } list)
+                inputs.AddRange(list.Arguments.Select(item => model.GetTypeInfo(item.Expression).Type));
+            var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+            return (null, null, info.CandidateReason == CandidateReason.LateBound
+                    || inputs[0]?.TypeKind == TypeKind.Dynamic ? "dynamic_call"
+                : inputs.Any(type => DependsOnUnknownType(type, visited)) ? "missing_type_information"
+                : info.CandidateSymbols.Length > 1 ? "ambiguous_compiler_target"
                 : info.CandidateSymbols.Length == 1 ? "inapplicable_compiler_candidate"
                 : "no_compiler_target");
+        }
+        return Locate(selected, files, supportTrees);
+    }
+
+    private static (string? Path, int? Index, string? Reason) Locate(IMethodSymbol selected,
+        Dictionary<SyntaxTree, SourceFile> files, HashSet<SyntaxTree> supportTrees)
+    {
+        // The variable that holds a delegate does not say which method it was given.
+        if (selected.MethodKind == MethodKind.DelegateInvoke)
+            return (null, null, "dynamic_call");
         var symbol = (selected.ReducedFrom ?? selected).OriginalDefinition;
         var declarations = symbol.DeclaringSyntaxReferences;
         if (declarations.Length == 0)
         {
-            if (selected.IsImplicitlyDeclared && selected.ContainingType is { } owner
-                && owner.DeclaringSyntaxReferences.Length > 0
-                && owner.DeclaringSyntaxReferences.All(d => supportTrees.Contains(d.SyntaxTree)))
+            if (symbol.ContainingType is not { DeclaringSyntaxReferences.Length: > 0 } owner)
+                return (null, null, "external_metadata_target");
+            if (owner.DeclaringSyntaxReferences.All(d => supportTrees.Contains(d.SyntaxTree)))
                 return (null, null, "outside_output_scope");
-            return (null, null, "external_or_implicit_target");
+            if (symbol.MethodKind != MethodKind.Constructor)
+                return (null, null, "implicit_member");
+            // Nobody wrote this constructor, so the type is the place that shows what the call creates.
+            declarations = owner.DeclaringSyntaxReferences;
+            // A project can add its own part to a generated type. Only that part is in the repository.
+            if (declarations.Any(d => d.SyntaxTree.FilePath != GeneratedPath))
+                declarations = declarations.RemoveAll(d => d.SyntaxTree.FilePath == GeneratedPath);
         }
         if (declarations.All(d => supportTrees.Contains(d.SyntaxTree)))
             return (null, null, "outside_output_scope");
@@ -505,10 +634,30 @@ internal sealed class SourceFile
         if (file.unknownConfiguration)
             return (null, null, "unknown_build_configuration");
         var declaration = reference.GetSyntax();
+        // A primary constructor is declared by its type. So is what the compiler adds to a record, which nobody wrote.
+        if (declaration is TypeDeclarationSyntax && symbol.MethodKind != MethodKind.Constructor)
+            return (null, null, "implicit_member");
         if (!file.declarationIndexes.TryGetValue(Key(declaration), out var index)
-            || !file.callableIndexes.Contains(index))
+            || !file.callableIndexes.Contains(index) && declaration is not TypeDeclarationSyntax)
             return (null, null, "target_declaration_not_indexed");
         return (file.Output.Path, index, null);
+    }
+
+    private static bool DependsOnUnknownType(ITypeSymbol? type, HashSet<ITypeSymbol> visited)
+    {
+        // A type can name itself in its base type, as in class A : B<A>.
+        if (type is null || !visited.Add(type))
+            return false;
+        // The members of a generated type are not known, only its name is.
+        if (type.TypeKind == TypeKind.Error
+            || type.DeclaringSyntaxReferences.Any(d => d.SyntaxTree.FilePath == GeneratedPath))
+            return true;
+        if (type is IArrayTypeSymbol array)
+            return DependsOnUnknownType(array.ElementType, visited);
+        // A member of an interface can come from any interface that it extends.
+        return DependsOnUnknownType(type.BaseType, visited)
+            || type.TypeKind == TypeKind.Interface && type.Interfaces.Any(item => DependsOnUnknownType(item, visited))
+            || type is INamedTypeSymbol named && named.TypeArguments.Any(item => DependsOnUnknownType(item, visited));
     }
 
     private int? FindIndex(SyntaxNode? node, bool callableOnly)
@@ -596,6 +745,8 @@ internal sealed class SourceFile
             ImplicitObjectCreationExpressionSyntax item => ("new", null,
                 "constructor", item.ArgumentList.Arguments.Count, false),
             ConstructorInitializerSyntax item => (item.ThisOrBaseKeyword.ValueText, null,
+                "constructor", item.ArgumentList.Arguments.Count, false),
+            PrimaryConstructorBaseTypeSyntax item => ("base", null,
                 "constructor", item.ArgumentList.Arguments.Count, false),
             _ => null,
         };

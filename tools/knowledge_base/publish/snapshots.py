@@ -38,6 +38,8 @@ _LINK = re.compile(r"\]\(([^)]*)\)")
 # The renderer never writes these forms, so finding one means that the page was not produced here.
 _FOREIGN_LINK = re.compile(r"\]:|\]\[|<(?!a id=\"[A-Za-z0-9._-]+\"></a>|/a>)")
 _SNAPSHOT_LINK = re.compile(r"snapshots/([0-9a-f]{32})/index\.md", re.ASCII)
+_NOT_COVERED = "## Not covered yet"
+_PLANNED = re.compile(r"- (\S+): (.+)")
 _EXCERPT = 30
 _QUOTED_WORDS = 8
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+")
@@ -72,9 +74,24 @@ def expected_digest(value: str) -> str | None:
     return None if value == "absent" else checked_digest(value, "expected digest")
 
 
-def index_body(capability: str, snapshot_id: str) -> bytes:
-    return "\n".join(["# Project knowledge", "", f"- [{_plain(capability)}](snapshots/{snapshot_id}/index.md)", "",
-                      "Follow the link for reviewed statements, evidence, and coverage.", ""]).encode("utf-8")
+def _index_body(active: dict[str, tuple[str, list[str], list[str]]], planned: dict[str, str]) -> bytes:
+    """Render the only index of a knowledge base, in an order that does not depend on activation order."""
+    lines = ["# Project knowledge", ""]
+    for capability, (snapshot_id, vocabulary, questions) in sorted(active.items()):
+        lines.append(f"- [{_plain(capability)}](snapshots/{snapshot_id}/index.md): "
+                     + ", ".join(map(_plain, vocabulary)))
+        if questions:
+            # The names let a reader open only the questions it needs instead of whole pages.
+            lines.append("  - " + ", ".join(f"q{number:02d} {_plain(name)}"
+                                             for number, name in enumerate(questions, 1)))
+    if active:
+        lines += ["", "Follow a link for reviewed statements, evidence, and coverage.",
+                  "A question such as q01 is the file `questions/q01.md` beside the linked index.", ""]
+    missing = sorted(planned.keys() - active.keys())
+    if missing:
+        # Readers must be able to tell a missing page from a topic that nobody considered.
+        lines += [_NOT_COVERED, "", *(f"- {_plain(name)}: {_plain(planned[name])}" for name in missing), ""]
+    return "\n".join(lines).encode("utf-8")
 
 
 def replace_expected(path: Path, body: bytes, expected: str | None, label: str,
@@ -111,7 +128,7 @@ def review_page_digest(draft: dict, review: dict) -> str:
     return canonical_digest({"claims": _approved(draft, review), "coverage": review["reviewed_coverage"]})
 
 
-def _check_review(draft: dict, catalog: dict, review: dict) -> dict:
+def check_review(draft: dict, catalog: dict, review: dict) -> dict:
     """Check the review against its draft and sources, and return the draft's validation result."""
     validate(review, "review")
     checked = validate_draft(draft, catalog)
@@ -246,6 +263,42 @@ def _provenance(catalog: dict, evidence: dict[str, str]) -> dict:
                     for source in catalog["sources"] if source["id"] in evidence}}
 
 
+def _questions(content: dict) -> list[tuple[str, str, list[str], list[str]]]:
+    """List each question with its status, claims, and gaps. The position gives the file its number."""
+    rows = [(entry["question_id"], _COVERAGE[entry["status"]], entry["claim_ids"], entry["gap_ids"])
+            for entry in content["questions"]]
+    linked = {name for _, _, claims, _ in rows for name in claims}
+    # A reader who opens only questions must still be able to find a claim that answers none of them.
+    if other := [claim["id"] for claim in content["claims"] if claim["id"] not in linked]:
+        rows.append(("other-statements", "no question", other, []))
+    return rows
+
+
+def _question_files(content: dict) -> dict[str, str]:
+    """Repeat the statements of each question in one small file, because whole pages are expensive to read."""
+    claims = {claim["id"]: claim for claim in content["claims"]}
+
+    def statement(name: str) -> str:
+        claim = claims[name]
+        basis = f"{_KINDS[claim['kind']]}; {', '.join(claim['evidence'])}"
+        line = f"- {_plain(name)}: {_plain(claim['text'])} ({basis})"
+        if claim["conflicts_with"]:
+            line += " Conflicts with: " + ", ".join(map(_plain, claim["conflicts_with"]))
+        return line
+
+    files, capability = {}, content["capability_id"]
+    for number, (question, status, names, gaps) in enumerate(_questions(content), 1):
+        lines = [f"# {_plain(question)}", "", f"Status: {status}. Cite [{_plain(capability)}]"
+                 f"(../pages/{capability}.md) with the statement name as anchor.", "", *map(statement, names)]
+        # A conflict is only visible when the reader also sees the other side.
+        if others := sorted({other for name in names for other in claims[name]["conflicts_with"]} - set(names)):
+            lines += ["", "## Conflicting statements of other questions", "", *map(statement, others)]
+        if gaps:
+            lines += ["", "## Not established", "", *(f"- {_plain(content['gaps'][name])}" for name in gaps)]
+        files[f"questions/q{number:02d}.md"] = "\n".join(lines) + "\n"
+    return files
+
+
 def _render(draft: dict, catalog: dict, review: dict) -> dict[str, str]:
     capability = draft["capability_id"]
     claims = _approved(draft, review)
@@ -302,13 +355,15 @@ def _render(draft: dict, catalog: dict, review: dict) -> dict[str, str]:
                 where = f" ({'; '.join(places)})" if shared else ""
                 lines.append(f"- [{_plain(claim['id'])}](../pages/{capability}.md#{claim['id']}){where}")
         files[f"evidence/{public_id}.md"] = "\n".join(lines) + "\n"
-    files["coverage.json"] = json.dumps({
+    content = {
         "schema": SCHEMA, "capability_id": capability, "vocabulary": catalog["vocabulary"],
         "questions": review["reviewed_coverage"], "gaps": {name: gaps[name] for name in sorted(used_gaps)},
         "claims": [{"id": claim["id"], "text": claim["text"], "kind": claim["kind"], "role": claim["role"],
                     "evidence": [evidence[name] for name in sorted(claim["evidence_ids"])],
                     "conflicts_with": sorted(set(claim["conflicts_with"]) & public)} for claim in claims],
-    }, indent=2, sort_keys=True) + "\n"
+    }
+    files["coverage.json"] = json.dumps(content, indent=2, sort_keys=True) + "\n"
+    files |= _question_files(content)
     files["index.md"] = "\n".join([
         "# Knowledge snapshot", "", f"- [{_plain(capability)}](pages/{capability}.md): "
         + ", ".join(map(_plain, catalog["vocabulary"])), "- [Coverage](coverage.json)", "- [Manifest](manifest.json)",
@@ -348,7 +403,7 @@ def _check_links(files: dict[str, str]) -> None:
 
 def build_snapshot(draft: dict, catalog: dict, review: dict) -> tuple[dict, dict[str, bytes]]:
     """Check the review and return the manifest with every file, without writing anything."""
-    checked = _check_review(draft, catalog, review)
+    checked = check_review(draft, catalog, review)
     files = _render(draft, catalog, review)
     _check_links(files)
     encoded = {name: body.encode("utf-8") for name, body in files.items()}
@@ -368,7 +423,7 @@ def build_snapshot(draft: dict, catalog: dict, review: dict) -> tuple[dict, dict
     return manifest, encoded
 
 
-def _make_staging_dir(folder: Path, prefix: str) -> Path:
+def make_staging_dir(folder: Path, prefix: str) -> Path:
     """Create an exclusive sibling staging folder that preserves inherited Windows sandbox ACLs."""
     if os.name != "nt":
         return Path(tempfile.mkdtemp(prefix=prefix, dir=folder))
@@ -380,7 +435,7 @@ def _make_staging_dir(folder: Path, prefix: str) -> Path:
             return candidate
         except FileExistsError:
             continue
-    raise OSError("Could not create an exclusive snapshot staging directory")
+    raise OSError("Could not create an exclusive staging directory")
 
 
 def create_snapshot(draft: dict, catalog: dict, review: dict, destination: Path) -> dict:
@@ -392,14 +447,14 @@ def create_snapshot(draft: dict, catalog: dict, review: dict, destination: Path)
         raise ValueError("This snapshot already exists and will not be overwritten")
     folder.mkdir(parents=True, exist_ok=True)
     # Build beside the final path, then rename, so readers never see a partial snapshot.
-    working = _make_staging_dir(folder, ".snapshot-")
+    working = make_staging_dir(folder, ".snapshot-")
     try:
         for name, body in encoded.items():
             path = working / name
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(body)
         # The sources must still match at the moment the snapshot becomes visible.
-        _check_review(draft, catalog, review)
+        check_review(draft, catalog, review)
         working.rename(final)
     except BaseException:
         shutil.rmtree(working, ignore_errors=True)
@@ -429,8 +484,13 @@ def verify_snapshot(kb_root: Path, snapshot_id: str) -> dict:
     allowed = {"index.md", "coverage.json", f"pages/{manifest['capability_id']}.md",
                *(f"evidence/{ref}.md" for ref in cited)}
     folders = {path.relative_to(folder).as_posix() for path in entries if path.is_dir()}
+    expected = {"pages", "evidence"}
+    if "questions" in folders:
+        # Snapshots of earlier versions have no question files and stay valid.
+        expected.add("questions")
+        allowed |= _question_files(content).keys()
     if (content["capability_id"] != manifest["capability_id"] or actual.keys() != allowed
-            or folders != {"pages", "evidence"} or manifest["provenance"]["sources"].keys() != cited):
+            or folders != expected or manifest["provenance"]["sources"].keys() != cited):
         raise ValueError("The snapshot content does not match its files")
     _check_links({name: (folder / name).read_text(encoding="utf-8") if name.endswith(".md") else ""
                   for name in actual})
@@ -443,24 +503,89 @@ def load_snapshot(kb_root: Path, snapshot_id: str) -> dict:
     return {"manifest": manifest, "content": read_json(kb_root / "snapshots" / snapshot_id / "coverage.json")}
 
 
+def _read_expected_index(root: Path, expected: str | None) -> str:
+    """Return the index text only if it is the version that the caller saw."""
+    path = root / "index.md"
+    body = path.read_bytes() if path.is_file() else None
+    if (None if body is None else hashlib.sha256(body).hexdigest()) != expected:
+        raise ValueError("The index changed or does not match the expected digest")
+    return "" if body is None else body.decode("utf-8")
+
+
+def _index_entry(root: Path, snapshot_id: str) -> tuple[str, tuple[str, list[str], list[str]]]:
+    """Verify a snapshot and return what the index shows about it."""
+    snapshot = load_snapshot(root, snapshot_id)
+    content = snapshot["content"]
+    readable = any(name.startswith("questions/") for name in snapshot["manifest"]["files"])
+    names = [row[0] for row in _questions(content)] if readable else []
+    return content["capability_id"], (snapshot_id, content["vocabulary"], names)
+
+
+def _active_capabilities(root: Path, names: list[str],
+                         replaced: str | None) -> dict[str, tuple[str, list[str], list[str]]]:
+    """Verify every linked snapshot that stays active. The replaced one may be damaged; that is why it is replaced."""
+    active = {}
+    for name in names:
+        path = root / "snapshots" / name / "manifest.json"
+        if not path.is_file():
+            raise ValueError("The index links a missing snapshot; restore it before you change the index")
+        if replaced is not None and read_json(path).get("capability_id") == replaced:
+            continue
+        capability, entry = _index_entry(root, name)
+        if capability in active:
+            raise ValueError("The index links two snapshots of one capability")
+        active[capability] = entry
+    return active
+
+
+def successor_index(kb_root: Path, snapshot_id: str, expected_index_digest: str | None) -> bytes:
+    """Return the index after this snapshot replaces only the entry of its own capability."""
+    body = _read_expected_index(kb_root, expected_index_digest)
+    capability, entry = _index_entry(kb_root, snapshot_id)
+    active = _active_capabilities(kb_root, _snapshot_names(body), capability)
+    active[capability] = entry
+    return _index_body(active, _planned(body))
+
+
 def activate_snapshot(kb_root: Path, snapshot_id: str, expected_index_digest: str | None) -> None:
     """Point the index at a verified snapshot only if the index is still the expected version."""
     root = unlinked(kb_root)
-    capability = verify_snapshot(root, snapshot_id)["capability_id"]
-    index = root / "index.md"
-    if expected_index_digest is not None and index.is_file():
-        for name in _SNAPSHOT_LINK.findall(index.read_text(encoding="utf-8")):
-            active = root / "snapshots" / name / "manifest.json"
-            if active.is_file() and read_json(active).get("capability_id") != capability:
-                raise ValueError("This index serves another capability; use a separate knowledge base folder")
+    body = successor_index(root, snapshot_id, expected_index_digest)
     # On the supported Windows host, the swap also fails if another process just created the index.
-    replace_expected(index, index_body(capability, snapshot_id), expected_index_digest, "index")
+    replace_expected(root / "index.md", body, expected_index_digest, "index")
 
 
-def linked_snapshots(index: Path) -> list[str]:
+def plan_capabilities(kb_root: Path, plan: dict, expected_index_digest: str | None) -> list[str]:
+    """Record the approved capabilities and return those without a page. Active pages always stay."""
+    validate(plan, "capability_plan")
+    root = unlinked(kb_root)
+    body = _read_expected_index(root, expected_index_digest)
+    active = _active_capabilities(root, _snapshot_names(body), None)
+    planned = {entry["id"]: entry["summary"] for entry in plan["capabilities"]}
+    root.mkdir(parents=True, exist_ok=True)
+    replace_expected(root / "index.md", _index_body(active, planned), expected_index_digest, "index")
+    return sorted(planned.keys() - active.keys())
+
+
+def _planned(body: str) -> dict[str, str]:
+    """Read the capabilities that the index lists as not covered, with their original text."""
+    def original(value: str) -> str:
+        return _ESCAPE_OR_CODE.sub(lambda match: match[1] or match[0][1:-1], value)
+
+    # Git may have changed the line endings of a published index.
+    section = body.replace("\r\n", "\n").partition(f"{_NOT_COVERED}\n")[2]
+    rows = (_PLANNED.fullmatch(line) for line in section.splitlines())
+    return {original(row[1]): original(row[2]) for row in rows if row}
+
+
+def planned_capabilities(index: Path) -> dict[str, str]:
+    return _planned(index.read_text(encoding="utf-8"))
+
+
+def _snapshot_names(body: str) -> list[str]:
     """Accept only snapshot links in the local index; web links are never followed."""
     names = []
-    for target in link_targets(index.read_text(encoding="utf-8")):
+    for target in link_targets(body):
         if target.startswith(("https://", "http://", "#")):
             continue
         match = _SNAPSHOT_LINK.fullmatch(target)
@@ -468,3 +593,7 @@ def linked_snapshots(index: Path) -> list[str]:
             raise ValueError("The index links to a location outside its reviewed snapshots")
         names.append(match[1])
     return list(dict.fromkeys(names))
+
+
+def linked_snapshots(index: Path) -> list[str]:
+    return _snapshot_names(index.read_text(encoding="utf-8"))

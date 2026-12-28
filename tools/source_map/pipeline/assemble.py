@@ -167,6 +167,8 @@ def assemble_graph(inputs: Iterable[SourceInput]) -> tuple[dict, list[ResolvedFi
                 "relation": "calls", "path": site["path"], "line": site["line"],
                 "byte_column": site["byte_column"], "confidence": "INFERRED", **evidence,
                 **({"conditional": True} if site.get("conditional") else {}),
+                # Passing a method is not calling it, so a reader must be able to tell the two apart.
+                **({"kind": site["kind"]} if site.get("kind") == "method_reference" else {}),
             })
 
     # A relation can join two files, so link it only after every file has its IDs.

@@ -95,7 +95,7 @@ def _inside_root(catalog: dict, root_id: str, file: Path) -> tuple[str, Path]:
     return path.relative_to(root).as_posix(), path
 
 
-def _hash_text(path: Path) -> str:
+def hash_text(path: Path) -> str:
     data = read_bounded(path)
     body = decode_text(data)
     reader = _READERS.get(path.suffix.lower())
@@ -131,7 +131,7 @@ def register_source(catalog: dict, file: Path, source_id: str, *, kind: str | No
              **described}
     # Refuse an excluded or untracked file before any of its bytes are read.
     check_scope({**catalog, "sources": [entry]})
-    entry["sha256"] = _hash_text(path)
+    entry["sha256"] = hash_text(path)
     if known is not None and entry["sha256"] != known["sha256"] and entry["version"] == known["version"]:
         # One label for two contents would make a published citation ambiguous.
         raise ValueError("The content changed, so give it a new version label")

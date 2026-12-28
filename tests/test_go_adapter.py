@@ -181,8 +181,9 @@ class GoCallTest(unittest.TestCase):
 
     def test_other_calls_say_why_they_have_no_target(self):
         self.assertEqual(reasons(scan(SHOP)), [
-            ("<expression>", "dynamic_call"), ("Abort", "missing_type_information"), ("Error", "external_target"),
-            ("Log", "external_target"), ("New", "external_target"), ("Println", "external_target"),
+            ("<expression>", "dynamic_call"), ("Abort", "missing_type_information"), ("Error", "standard_library_target"),
+            # The web package was not loaded, so nobody confirmed that it has this function.
+            ("Log", "external_target"), ("New", "standard_library_target"), ("Println", "standard_library_target"),
             ("done", "dynamic_call"),
         ])
 

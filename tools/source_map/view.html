@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Source map</title>
+<title>Code map</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -170,8 +170,9 @@ for (const entry of FUNCTIONS) {
   entry.place = `${path}, ${say("line", { line: String(entry.line) })}`;
 }
 for (const file of FILES) file.calls = [];
-for (const [source, target, line, column, length] of DATA.calls) {
-  const call = { source, target, line, column, length };
+const passed = new Set(DATA.passed);
+for (const [number, [source, target, line, column, length]] of DATA.calls.entries()) {
+  const call = { source, target, line, column, length, passed: passed.has(number) };
   FUNCTIONS[source].calls.push(call);
   FUNCTIONS[target].callers.push(call);
   FILES[FUNCTIONS[source].file].calls.push(call);
@@ -254,7 +255,10 @@ const source = el("div", { class: "source", tabindex: 0 });
 const panel = el("main", {}, stage, el("aside", { "aria-label": say("code") }, about, source));
 drawing.append(world);
 document.title = say("title");
-document.body.append(el("header", {}, el("div", { class: "find" }, search, found), views, directions, depths), note, panel);
+// An older map can lack its list of calls. Then there is nothing to say about the missing ones.
+const settled = DATA.resolution ? say("resolution", DATA.resolution) : "";
+document.body.append(el("header", {}, el("div", { class: "find" }, search, found), views, directions, depths,
+  DATA.review_page ? el("a", { href: DATA.review_page }, say("review_page")) : ""), note, panel);
 
 // The whole map and the network share one way to move: a camera with a position and a scale.
 const cameras = { all: { x: 0, y: 0, scale: 0 }, network: { x: 0, y: 0, scale: 0 } };
@@ -660,11 +664,15 @@ function render() {
 
   if (state.selected !== null) {
     const entry = FUNCTIONS[state.selected], file = FILES[entry.file], called = FUNCTIONS[state.target];
-    const hits = new Set(called ? entry.calls.filter(call => call.target === state.target).map(call => call.line) : []);
+    const uses = called ? entry.calls.filter(call => call.target === state.target) : [];
+    const hits = new Set(uses.map(call => call.line));
+    // A method that is only handed over, such as a route handler, runs when the other code decides.
+    const linesOf = handed => unique(uses.filter(call => call.passed === handed).map(call => call.line)).join(", ");
     const link = (label, numbers) => numbers.length > 0 && el("div", { class: "row links" }, label + ":",
       numbers.map(other => el("button", { onclick: () => select(other) }, FUNCTIONS[other].name)));
     about.replaceChildren(el("span", { class: "name" }, entry.name), el("span", { class: "where" }, entry.place),
-      ...[hits.size > 0 && el("span", {}, say("call_at", { name: called.name, lines: [...hits].join(", ") })),
+      ...[linesOf(false) && el("span", {}, say("call_at", { name: called.name, lines: linesOf(false) })),
+        linesOf(true) && el("span", {}, say("pass_at", { name: called.name, lines: linesOf(true) })),
         link(say("implementation"), entry.behind), link(say("implements"), entry.interfaces),
         entry.unresolved > 0 && el("span", { class: "where" }, say("unresolved", { count: entry.unresolved })),
         el("div", { class: "row" }, history.state?.step > 0 && el("button", { onclick: () => history.back() }, say("back")),
@@ -828,7 +836,7 @@ function render() {
     }
     const entry = FUNCTIONS[state.selected];
     note.textContent = entry ? say("help_selected", { name: entry.name, out: entry.targets.length, into: entry.sources.length })
-      : `${say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length })} ${say("help_all")}`;
+      : `${say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length })} ${settled} ${say("help_all")}`;
     if (entry) {
       // Opening the code panel makes the map smaller, so bring the function back into view.
       const camera = cameras.all, x = entry.x * camera.scale + camera.x, y = entry.y * camera.scale + camera.y;
@@ -884,7 +892,7 @@ function render() {
       el("section", { class: "now" }, el("h2", {}, say("current")),
         el("div", { class: "here" }, el("span", { class: "name" }, entry.name), el("span", { class: "where" }, entry.place))),
       el("section", {}, el("h2", {}, say("callees")), callees.length > 0 ? callees : el("p", { class: "quiet" }, say("alone_out"))));
-    note.textContent = say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length });
+    note.textContent = `${say("total", { functions: FUNCTIONS.length, files: FILES.length, calls: DATA.calls.length })} ${settled}`;
   }
 }
 

@@ -34,8 +34,9 @@ commands below, then install again.
 Start a new session, type `$` to open the skill picker, and choose `kb:setup`.
 Specify the Git-tracked folders to scan. If tools are missing, review the
 package list and approve only the packages you want installed. Setup then
-creates `kb-source-map.json` in the project root. It reuses verified cached
-packages on later runs and never overwrites an existing map.
+creates `docs/kb/source-map.json` in the project (`kb-source-map.json` in the
+project root with v0.2.0). It reuses verified cached
+packages on later runs and replaces an existing map only when you ask for it.
 
 For C#, the unreleased version of setup also finds target frameworks, project
 links and package references. You choose the project and folders and approve one
@@ -69,23 +70,26 @@ python -m tools.source_map view --graph kb-source-map.json --repo <project> --ou
 ```
 
 The page contains source text, so the command refuses to write it into the
-project. Add `--exclude "*_test.go"` to leave out files, or `--language vi` for
+project. The one exception is `docs/kb/code-map.html`, beside a knowledge base
+in the same project, and only when Git already tracks every file on the page
+and its quoted content is committed in `HEAD` (allowing CRLF/LF checkout differences).
+Add `--exclude "*_test.go"` to leave out files, or `--language vi` for
 Vietnamese labels.
 
 ## Try the unreleased knowledge workflow
 
 The repository contains a candidate for building and reading reviewed knowledge.
-It is not part of the published v0.2.0 preview and is not accepted yet. On the
-pilot capability, answers from the reviewed KB were correct. On unseen
-capabilities, drafts still missed important rules. See the
-[status report](docs/reports/2026-12-22-evidence-based-kb-pilot.md) for
-the measurements and limits, and the [completion plan](docs/plans/2026-12-23-kb-completion.md)
+It is not part of the published v0.2.0 preview and is not accepted yet. In the
+latest test, all 14 answers from the KB were correct, but the token reduction
+missed its goal. See the
+[acceptance report](docs/reports/2026-12-27-whole-repository-kb.md) for
+the measurements and limits, and the [plan](docs/plans/2026-12-27-whole-repository-kb.md)
 for the remaining work. To try the local candidate, stage
 a plugin with `tools/stage_init_preview.py`; this does not install a released product.
 
 | Skill | What it does |
 | --- | --- |
-| `build-knowledge` | Registers approved files, extracts located evidence, and checks a draft before review. |
+| `build-knowledge` | Lists the capabilities of a repository and builds a reviewed page for each one in a run that can be interrupted, or adds one capability or document. |
 | `ask` | Answers from a reviewed local snapshot, with citations, gaps, and freshness. |
 | `curate` | Finds claims whose evidence changed and applies a correction after review. |
 

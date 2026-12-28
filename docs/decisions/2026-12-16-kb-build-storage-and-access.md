@@ -1,6 +1,6 @@
 # Shared project knowledge: build, storage, and access
 
-> Architecture checkpoint · 2026-12-16. This note records design decisions and deferred options. It does not claim these capabilities have shipped or replace the milestone roadmap.
+> Architecture checkpoint · 2026-12-16. This note records design decisions and deferred options. It does not claim these capabilities have shipped or replace the milestone roadmap. Since 2026-12-27, the [whole-repository spec](../specs/2026-12-27-whole-repository-kb.md#4-keep-everything-in-one-folder) defines the default file locations.
 
 ## Product boundary
 

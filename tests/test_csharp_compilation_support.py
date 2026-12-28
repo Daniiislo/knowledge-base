@@ -1007,7 +1007,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
         self.assertEqual(handle_edges, [("App/Runner.cs", "TargetLib/Handler.cs", "Handle")])
 
         # Support-only call targets remain explicitly outside_output_scope with zero emitted edges.
-        # Unlinked sibling project symbols remain completely invisible (no_compiler_target).
+        # Unlinked sibling project symbols remain completely invisible (missing_type_information).
         by_name = {s["name"]: s for s in graph_with["call_sites"]}
         self.assertEqual(by_name["InvokeAll"]["resolution"], "unresolved")
         self.assertEqual(by_name["InvokeAll"]["reason"], "outside_output_scope")
@@ -1015,7 +1015,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
         self.assertEqual(by_name["Wrap"]["reason"], "outside_output_scope")
         self.assertEqual(by_name["SupportSecretHelper_NEVER_LEAK"]["reason"], "outside_output_scope")
         self.assertEqual(by_name["Hit"]["resolution"], "unresolved")
-        self.assertEqual(by_name["Hit"]["reason"], "no_compiler_target")
+        self.assertEqual(by_name["Hit"]["reason"], "missing_type_information")
 
         # Support paths, filenames, and unreferenced sibling names NEVER appear anywhere in graph JSON!
         raw_graph = json.dumps(graph_with, sort_keys=True)
@@ -1169,8 +1169,8 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
         # ...but MUST NOT see SecretCore or transitively resolve Handle through Mid's private reference!
         self.assertNotIn(("App/Runner.cs", "TargetLib/Handler.cs", "Handle"), edges)
         app_sites = {s["name"]: s for s in graph["call_sites"] if s["path"] == "App/Runner.cs"}
-        self.assertEqual(app_sites["Make"]["reason"], "no_compiler_target")
-        self.assertEqual(app_sites["Handle"]["reason"], "no_compiler_target")
+        self.assertEqual(app_sites["Make"]["reason"], "missing_type_information")
+        self.assertEqual(app_sites["Handle"]["reason"], "missing_type_information")
         mid_sites = {s["name"]: s for s in graph["call_sites"] if s["path"] == "Mid/MidApi.cs"}
         self.assertEqual(mid_sites["Make"]["reason"], "outside_output_scope")
 

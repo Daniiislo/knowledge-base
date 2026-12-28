@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Knowledge dashboard</title>
+<title>KB check</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -32,6 +32,9 @@ ul { padding: 0; list-style: none; }
 .top a { padding: 13px 2px 11px; border-bottom: 2px solid transparent; text-decoration: none; color: var(--quiet); }
 .top a[aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
 .top a:hover { color: var(--ink); }
+.top .pages { flex-basis: 100%; border-bottom: 1px solid var(--rule); }
+.top .pages strong { padding: 10px 2px 9px; }
+.top .pages a { padding: 10px 2px 9px; border: 0; }
 .top .capabilities { margin-right: auto; }
 main { max-width: 1480px; margin: 0 auto; padding: 24px; }
 
@@ -67,7 +70,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 24px; }
   text-decoration: none; background: var(--panel); }
 .filters a[aria-current] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
 .reader { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 20px; align-items: start; }
-.side { position: sticky; top: 72px; max-height: calc(100vh - 92px); display: flex; flex-direction: column; gap: 10px; }
+.side { position: sticky; top: 112px; max-height: calc(100vh - 132px); display: flex; flex-direction: column; gap: 10px; }
 .side input { font: inherit; width: 100%; padding: 8px 12px; color: inherit; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; }
 .list { overflow-y: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; }
 .list h3 { position: sticky; top: 0; background: var(--sunk); padding: 8px 14px; font-size: 12.5px; font-weight: 600; color: var(--quiet); border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
@@ -112,7 +115,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 24px; }
 .map.tracing .threads path.lit { opacity: 1; stroke-width: 2.5; }
 
 .sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.sources .panel { scroll-margin-top: 66px; }
+.sources .panel { scroll-margin-top: 106px; }
 .sources .row { display: flex; flex-wrap: wrap; gap: 2px 18px; align-items: baseline; }
 .sources .row > :first-child { margin-right: auto; }
 .sources details { margin-top: 12px; }
@@ -179,7 +182,7 @@ function render() {
     "#/" + [index, toView, toFilter, toItem].map(encodeURIComponent).join("/");
   const matching = here.claims.filter(FILTERS[filter] ?? FILTERS.all);
   const scrolled = document.querySelector(".list")?.scrollTop ?? 0;
-  document.title = here.id;
+  document.title = `${here.id} · ${say("page_name")}`;
 
   // One sign for every view: the left dot is the document, the right dot is the code, a filled dot is cited.
   const stitch = (document, code, conflict) => el("svg", { class: "stitch", width: 34, height: 16, viewBox: "0 0 34 16", "aria-hidden": "true" },
@@ -198,6 +201,8 @@ function render() {
   const main = el("main");
   document.getElementById("page").replaceChildren(
     el("header", { class: "top" },
+      el("nav", { class: "pages" }, el("strong", {}, say("page_name")),
+        DATA.code_map ? el("a", { href: DATA.code_map }, say("code_map")) : ""),
       el("nav", { class: "capabilities" }, DATA.capabilities.map((entry, number) =>
         el("a", { href: "#/" + [number, view].join("/"), "aria-current": entry === here ? "true" : undefined }, entry.id))),
       el("nav", {}, [["overview", say("view_overview")], ["rules", say("view_rules")], ["links", say("view_links")], ["sources", say("view_sources")]]

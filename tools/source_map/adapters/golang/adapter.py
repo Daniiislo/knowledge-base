@@ -26,7 +26,8 @@ _CALLABLE = frozenset({"function", "method"})
 _RELATED = {"implements": frozenset({("struct", "interface"), ("struct", "type"), ("type", "interface"),
                                      ("type", "type"), ("method", "method")}),
             "method": frozenset({("struct", "method"), ("type", "method")})}
-_REASONS = frozenset({"external_target", "dynamic_call", "missing_type_information", "outside_scope"})
+_REASONS = frozenset({"standard_library_target", "external_target", "dynamic_call", "missing_type_information",
+                      "outside_scope"})
 _DIAGNOSTICS = frozenset({"syntax_error", "module_context_missing", "excluded_by_build_constraint",
                           "unsupported_module_file", "implementation_context_missing",
                           "generic_implementation_unsupported"})

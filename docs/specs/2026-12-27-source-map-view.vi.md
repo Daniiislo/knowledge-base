@@ -1,6 +1,6 @@
 # Trang xem source map
 
-Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. [Bản tiếng Anh](2026-12-27-source-map-view.md) là bản chuẩn. [Kế hoạch](../plans/2026-12-27-source-map-view.vi.md).
+Trạng thái: chủ dự án đã duyệt ngày 2026-12-27. [Bản tiếng Anh](2026-12-27-source-map-view.md) là bản chuẩn.
 
 Spec này theo [kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md) và [quyết định về bố cục](../decisions/2026-12-18-source-map-layout.vi.md).
 
@@ -49,7 +49,7 @@ Khi ô tìm kiếm trống, trang gợi ý các hàm gọi nhiều hàm khác nh
 
 ## Giới hạn an toàn
 
-- Trang chứa mã nguồn riêng tư. Từ chối ghi vào bên trong repo, và không bao giờ ghi đè file có sẵn.
+- Trang chứa mã nguồn riêng tư. Từ chối ghi vào bên trong repo, và không bao giờ ghi đè file có sẵn. Ngoại lệ duy nhất là `docs/kb/code-map.html`, được duyệt cùng [một thư mục cho KB](2026-12-27-whole-repository-kb.vi.md#4-để-mọi-thứ-trong-một-thư-mục): chỉ ghi khi Git đã theo dõi mọi file có trên trang và nội dung được trích đã được commit trong `HEAD` (chấp nhận khác biệt CRLF/LF khi checkout), trang mới thay trang cũ, và có liên kết tới "Kiểm tra KB" bên cạnh. Tên của trang là "Bản đồ code".
 - Chỉ coi mã nguồn và tên là văn bản. Trang chặn mọi yêu cầu mạng bằng chính sách bảo mật nội dung.
 - Phần tạo trang không bao giờ chạy code được xem hay công cụ của nó.
 - Cùng map, mã nguồn và tùy chọn thì tạo ra cùng một chuỗi byte.

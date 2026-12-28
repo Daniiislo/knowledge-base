@@ -49,23 +49,31 @@ def _extend_namespace(namespace: str, directory: str, owner: str) -> str | None:
     return None
 
 
-def _read_namespace(repo: Path, marker: str) -> tuple[str | None, str | None]:
+def _read_project(repo: Path, marker: str) -> ElementTree.Element | None:
     # The caller provides an existing approved marker, never a discovered or imported path.
     candidate = repo / marker
     try:
         if candidate.resolve(strict=True) != candidate or not candidate.is_file():
-            return None, None
+            return None
         with candidate.open("rb") as handle:
             raw = handle.read(_LIMIT + 1)
         if len(raw) > _LIMIT or b"\0" in raw:
-            return None, None
+            return None
         text = raw.decode("utf-8-sig")
-        if _XML_AMBIGUITY.search(text):
-            return None, None
-        root = ElementTree.fromstring(text)
+        return None if _XML_AMBIGUITY.search(text) else ElementTree.fromstring(text)
     except (OSError, UnicodeDecodeError, ElementTree.ParseError):
-        return None, None
-    if (root.tag != "Project" or root.attrib.get("Sdk") not in _SDKS
+        return None
+
+
+def _can_change_names(entry: ElementTree.Element) -> bool:
+    # MSBuild property/item names are case-insensitive; XML structural names are not.
+    tag = entry.tag.rsplit("}", 1)[-1].casefold()
+    return tag in _UNMODELED or tag == "content" and "Remove" in entry.attrib
+
+
+def _read_namespace(repo: Path, marker: str) -> tuple[str | None, str | None]:
+    root = _read_project(repo, marker)
+    if (root is None or root.tag != "Project" or root.attrib.get("Sdk") not in _SDKS
             or set(root.attrib) - {"Sdk", "ToolsVersion", "DefaultTargets", "InitialTargets"}):
         return None, None
 
@@ -74,11 +82,9 @@ def _read_namespace(repo: Path, marker: str) -> tuple[str | None, str | None]:
                 for entry in group if entry.tag.casefold() == "rootnamespace" and not entry.attrib and not len(entry)}
     namespaces = []
     for entry in root.iter():
-        # MSBuild property/item names are case-insensitive; XML structural names are not.
-        tag = entry.tag.rsplit("}", 1)[-1].casefold()
-        if tag == "rootnamespace" and entry in accepted:
+        if entry in accepted:
             namespaces.append((entry.text or "").strip())
-        elif tag in _UNMODELED or (tag == "content" and "Remove" in entry.attrib):
+        elif _can_change_names(entry):
             return None, None
     if len(namespaces) == 1 and NAMESPACE.fullmatch(namespaces[0]):
         return namespaces[0], "project_root_namespace"
@@ -112,6 +118,21 @@ class _Resolver:
             if name.lower().endswith(".csproj"):
                 self.projects[posixpath.dirname(name)].append(name)
         self.project_namespaces: dict[str, tuple[str | None, str | None]] = {}
+        paths = {node["id"]: name for name, node in self.file_nodes.items()}
+        links: dict[str, set[str]] = defaultdict(set)
+        for edge in graph["edges"]:
+            # A link with a condition may be absent from the build, so it does not bring components into reach.
+            if edge["relation"] == "project_reference" and not edge.get("conditional"):
+                links[paths[edge["source"]]].add(paths[edge["target"]])
+        # MSBuild passes references on, so a component can come from a project that is linked through another one.
+        self.reachable: dict[str, set[str]] = {}
+        for folder, markers in self.projects.items():
+            found, todo = set(), list(markers)
+            while todo:
+                for linked in links[todo.pop()] - found:
+                    found.add(linked)
+                    todo.append(linked)
+            self.reachable[folder] = {posixpath.dirname(name) for name in found} - {folder}
         self.scope_cache: dict[str, tuple[str | None, str | None]] = {}
         self.identities: dict[str, Identity] = {}
         self.by_name: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -130,11 +151,12 @@ class _Resolver:
 
     def project_namespace(self, root: str) -> tuple[str | None, str | None]:
         if root not in self.project_namespaces:
-            # An approved ancestor override can change default namespaces. Never evaluate it.
+            # A shared build file can change default namespaces. Read what it sets, but never evaluate it.
             names = {posixpath.join(folder, name).casefold()
                      for folder in _ancestors(root)
                      for name in ("Directory.Build.props", "Directory.Build.targets")}
-            overridden = any(name.casefold() in names for name in self.file_nodes)
+            shared = [_read_project(self.repo, name) for name in self.file_nodes if name.casefold() in names]
+            overridden = any(file is None or any(map(_can_change_names, file.iter())) for file in shared)
             self.project_namespaces[root] = ((None, None) if overridden
                                              else _read_namespace(self.repo, self.projects[root][0]))
         return self.project_namespaces[root]
@@ -189,9 +211,9 @@ class _Resolver:
                 return None
             imports.extend(self.using_directives(ancestor))
         imports.extend(self.using_directives(facts))
-        if any(item.name is None for item in imports):
+        if any(item.name is None and item.reason != "static_using" for item in imports):
             return None
-        stable = {item.name for item in imports}
+        stable = {item.name for item in imports if item.name is not None}
         identity = self.identities.get(path)
         if identity is not None:
             stable.add(identity.namespace)
@@ -212,7 +234,8 @@ class _Resolver:
         if namespaces is None:
             return None, "component_scope_not_verified"
         full_names = {tag.name} if "." in tag.name else {prefix + "." + tag.name for prefix in namespaces}
-        candidates = {path for name in full_names for path in self.by_name.get((root, name), [])}
+        candidates = {path for name in full_names for project in (root, *self.reachable.get(root, ()))
+                      for path in self.by_name.get((project, name), [])}
         return ((next(iter(candidates)), None) if len(candidates) == 1
                 else (None, "ambiguous_component" if candidates else "component_not_in_scope"))
 

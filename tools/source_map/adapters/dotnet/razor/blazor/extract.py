@@ -73,22 +73,26 @@ class _Reader(_RazorReader):
         self.components = ComponentFacts()
         self.parents: list[str] = []
         self.parent_unknown = False
+        self.embedded = []
 
     @staticmethod
     def is_raw_tag(name: str) -> bool:
         return not component_tag(name) and name.lower() in _RAW_TAGS
 
-    def observe_tag(self, name: str, pos: int, attrs_start: int, attrs_end: int) -> None:
+    def add_tag(self, name: str, pos: int, parent: str | None) -> None:
         self.components.has_markup = True
-        is_component = component_tag(name)
-        if is_component:
+        if component_tag(name):
             if self.parent_unknown:
                 reason = "markup_parent_not_verified"
-            elif "." not in name and self.parents and component_tag(self.parents[-1]):
+            elif "." not in name and parent is not None and component_tag(parent):
                 reason = "possible_named_child_content"
             else:
                 reason = None
             self.components.tags.append(Tag(name, self.markup.position(pos), reason))
+
+    def observe_tag(self, name: str, pos: int, attrs_start: int, attrs_end: int) -> None:
+        self.add_tag(name, pos, self.parents[-1] if self.parents else None)
+        is_component = component_tag(name)
         html_void = not is_component and name.lower() in _VOID
         if (not html_void and not self.is_raw_tag(name)
                 and not self.source[attrs_start:attrs_end].rstrip().endswith(b"/")):
@@ -121,19 +125,30 @@ class _Reader(_RazorReader):
                 kind = directive[1].decode("ascii")
                 # Directive imports may use an optional C# semicolon.
                 if kind == "using" and value.startswith("("):
-                    return super().read_transition(pos)
+                    return self.read_block(pos)
                 if kind == "using":
                     value = value.removesuffix(";").rstrip()
                 reason = None
                 if self.components.has_markup:
                     reason = "directive_context_not_verified"
+                elif kind == "using" and NAMESPACE.fullmatch(value.removeprefix("static ").lstrip()) and value.startswith("static "):
+                    # It imports the members of a type, so it cannot bring a component into scope.
+                    reason = "static_using"
                 elif NAMESPACE.fullmatch(value) is None:
                     reason = "non_literal_namespace"
                 self.components.directives.append(Directive(
                     kind, self.markup.position(pos), value if reason is None else None, reason,
                 ))
                 return finish
-        return super().read_transition(pos)
+        return self.read_block(pos)
+
+    def read_block(self, pos: int) -> int | None:
+        end = super().read_transition(pos)
+        # The code decides whether these components are shown, not which ones the names mean.
+        for name, place, parent in self.embedded:
+            self.add_tag(name, place, parent or (self.parents[-1] if self.parents else None))
+        self.embedded.clear()
+        return end
 
     def read(self) -> FileFacts:
         facts = super().read()

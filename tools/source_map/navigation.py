@@ -3,6 +3,8 @@
 import re
 from unicodedata import normalize
 
+from tools.source_map.resolution import summarize
+
 
 _TOKEN = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 _WORD = re.compile(r"[^\W_]+")
@@ -137,4 +139,5 @@ def walk(graph: dict, seeds: list[str], direction: str, relations: list[str], de
             "missing_endpoints": list(missing),
             "unresolved": [site for site in graph.get("call_sites", [])
                            if site.get("resolution") == "unresolved" and site["caller"] in depths],
+            "resolution_summary": summarize(graph, set(depths)),
             "truncated": bool(truncated), "truncated_by": sorted(truncated), "scope": _scope(graph, paths)}

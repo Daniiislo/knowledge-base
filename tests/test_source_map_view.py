@@ -133,13 +133,15 @@ class SourceMapViewTest(unittest.TestCase):
             [(0, 1, "method"), (2, 3, "defines"), (2, 4, "defines"), (2, 5, "method"), (2, 6, "method"), (2, 7, "defines")],
             [(6, "Save", 7, column["Save("], 5), (6, "Log", 7, column["Log("], None),
              (6, "Total", 7, column["Total"], 3), (6, "Order", 7, column["Order("], 4)])
-        # The C# adapter does not record this relation yet, but the page must show it for any language that does.
+        # An override also stands behind the method that a caller names, and a passed method is not a call.
         content = json.loads(graph.read_text(encoding="utf-8"))
         saves = [node["id"] for node in content["nodes"] if node["name"] == "Save"]
         kinds = {node["name"]: node["id"] for node in content["nodes"] if node["kind"] in ("class", "interface")}
         content["edges"] += [
             {"source": saves[1], "target": saves[0], "relation": "implements", "path": "Order.cs", "line": 6},
-            {"source": kinds["Order"], "target": kinds["IStore"], "relation": "implements", "path": "Order.cs", "line": 3}]
+            {"source": kinds["Order"], "target": kinds["IStore"], "relation": "implements", "path": "Order.cs", "line": 3},
+            {"source": saves[1], "target": saves[0], "relation": "overrides", "path": "Order.cs", "line": 6}]
+        next(edge for edge in content["edges"] if edge["relation"] == "calls" and edge["target"] == saves[1])["kind"] = "method_reference"
         graph.write_text(json.dumps(content), encoding="utf-8")
 
         data = self.view(graph)
@@ -152,7 +154,8 @@ class SourceMapViewTest(unittest.TestCase):
             ("Order.Pay", "new Order", 7, "Order")])
         names = [row["name"] for row in data["functions"]]
         self.assertEqual([(names[source], names[target]) for source, target in data["implements"]],
-                         [("Order.Save", "IStore.Save")])
+                         [("Order.Save", "IStore.Save"), ("Order.Save", "IStore.Save")])
+        self.assertEqual([names[data["calls"][row][1]] for row in data["passed"]], ["Order.Save"])
         self.assertEqual({row["name"]: row["unresolved"] for row in data["functions"]}["Order.Pay"], 1)
 
     def test_method_without_an_owner_edge_uses_its_qualified_name(self):
@@ -236,6 +239,70 @@ class SourceMapViewTest(unittest.TestCase):
         kept.write_text("mine", encoding="utf-8")
         self.refuse("exists", *common, kept)
         self.assertEqual(kept.read_text(encoding="utf-8"), "mine")
+
+    def test_page_beside_the_knowledge_base_is_refreshed_and_links_the_rules(self):
+        graph = self.build({"src/price.ts": PRICE})
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "-qm", "Add sources"], check=True)
+        folder = self.root / "docs/kb"
+        folder.mkdir(parents=True)
+        page = folder / "code-map.html"
+        common = ["view", "--graph", str(graph), "--repo", str(self.root), "--output"]
+
+        def data():
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main([*common, str(page)]), 0)
+            return json.loads(re.search(r'id="data"[^>]*>(.*?)</script>', page.read_text(encoding="utf-8"), re.S)[1])
+
+        self.assertIsNone(data()["review_page"])
+        (folder / "review.html").write_text("rules", encoding="utf-8")
+        self.assertEqual(data()["review_page"], "review.html")
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["code-map.html", "review.html"])
+        self.refuse("outside the repository", *common[1:], folder / "other.html")
+        # A file that Git does not share must not reach a page that Git shares.
+        before = page.read_bytes()
+        subprocess.run(["git", "-C", str(self.root), "rm", "-q", "--cached", "src/price.ts"], check=True)
+        self.refuse("does not track", *common[1:], page)
+        self.assertEqual(page.read_bytes(), before)
+
+    def test_shared_code_map_refuses_uncommitted_source_bytes(self):
+        graph = self.build({"src/price.ts": PRICE})
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "-qm", "Add sources"], check=True)
+        page = self.root / "docs/kb/code-map.html"
+        page.parent.mkdir(parents=True)
+        page.write_text("previous page", encoding="utf-8")
+        local = PRICE.replace("return item.length;", "return item.length + 1; // SYNTHETIC_LOCAL_EVIDENCE")
+        graph.unlink()
+        graph = self.build({"src/price.ts": local})
+        subprocess.run(["git", "-C", str(self.root), "reset", "-q", "HEAD", "--", "src/price.ts"], check=True)
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                if staged:
+                    subprocess.run(["git", "-C", str(self.root), "add", "src/price.ts"], check=True)
+                self.refuse("not committed", "--graph", graph, "--repo", self.root, "--output", page)
+                self.assertEqual(page.read_text(encoding="utf-8"), "previous page")
+        self.assertEqual(self.view(graph)["files"][0]["text"], local)
+
+    def test_shared_code_map_requires_a_commit(self):
+        graph = self.build({"src/price.ts": PRICE})
+        page = self.root / "docs/kb/code-map.html"
+        page.parent.mkdir(parents=True)
+        self.refuse("not committed", "--graph", graph, "--repo", self.root, "--output", page)
+        self.assertFalse(page.exists())
+
+    def test_shared_code_map_accepts_checkout_line_endings(self):
+        graph = self.build({"src/price.ts": PRICE})
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "-qm", "Add sources"], check=True)
+        graph.unlink()
+        graph = self.build({"src/price.ts": PRICE.replace("\n", "\r\n")})
+        page = self.root / "docs/kb/code-map.html"
+        page.parent.mkdir(parents=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["view", "--graph", str(graph), "--repo", str(self.root),
+                                   "--output", str(page)]), 0)
+        self.assertTrue(page.is_file())
 
     def test_map_without_functions_says_so(self):
         graph = self.build({"docs/a.md": "# A\n"})

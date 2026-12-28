@@ -4,19 +4,28 @@ from datetime import datetime
 import os
 from pathlib import Path
 
-from tools.knowledge_base.contracts import SCHEMA, read_json, unknown_provenance, validate
-from tools.knowledge_base.publish.snapshots import index_digest, linked_snapshots, unlinked, verify_snapshot
+from tools.knowledge_base.contracts import SCHEMA, read_json, status_entries, unknown_provenance, validate
+from tools.knowledge_base.publish.snapshots import (
+    index_digest, linked_snapshots, planned_capabilities, unlinked, verify_snapshot,
+)
 from tools.source_map.navigation import search_words, tokens
 
 
-def read_status(kb_root: Path) -> dict | None:
-    """Return the freshness overlay supplied by a curator, if there is one."""
+def read_status(kb_root: Path) -> list[dict] | None:
+    """Return the freshness entries supplied by a curator, if there are any."""
     path = unlinked(kb_root / "status.json")
     if not os.path.lexists(path):
         return None
     if not path.is_file():
         raise ValueError("The freshness overlay must be a regular file")
-    return validate(read_json(path), "status")
+    return status_entries(validate(read_json(path), "status"))
+
+
+def _entry_for(manifest: dict, entries: list[dict]) -> dict | None:
+    """Prefer the entry of this snapshot; otherwise report an older one of the same capability."""
+    # A pilot overlay does not name its capability, so it could be meant for this one.
+    own = [entry for entry in entries if entry["capability_id"] in (None, manifest["capability_id"])]
+    return next((entry for entry in own if entry["snapshot_id"] == manifest["snapshot_id"]), own[0] if own else None)
 
 
 def _reader_page(root: Path, manifest: dict, status: dict | None) -> dict:
@@ -67,7 +76,7 @@ def _reader_page(root: Path, manifest: dict, status: dict | None) -> dict:
     }
 
 
-def retrieve_pages(index_path: Path, query: str, limit: int = 5) -> dict:
+def retrieve_pages(index_path: Path, query: str, limit: int = 3) -> dict:
     """Rank reviewed pages for a question using only files inside the exported KB."""
     if type(limit) is not int or limit < 1:
         raise ValueError("limit must be a positive integer")
@@ -76,16 +85,23 @@ def retrieve_pages(index_path: Path, query: str, limit: int = 5) -> dict:
     if not index.is_file():
         raise ValueError("The knowledge index does not exist")
     wanted = search_words(query)
-    status = read_status(root)
-    ranked = []
+    status = read_status(root) or []
+    ranked, capabilities = [], []
     for name in linked_snapshots(index):
-        page = _reader_page(root, verify_snapshot(root, name), status)
+        manifest = verify_snapshot(root, name)
+        page = _reader_page(root, manifest, _entry_for(manifest, status))
+        capabilities.append({"capability_id": page["capability_id"], "page": page["page"],
+                             "state": "needs_reverification" if page["stale_claim_ids"] else "covered"})
         label = tokens(" ".join((page["capability_id"], *page["vocabulary"])))
         statements = tokens(" ".join(f"{claim['id']} {claim['text']}" for claim in page["claims"]))
         score = (len(wanted & label), len(wanted & statements))
         if any(score):
             ranked.append(((-score[0], -score[1], page["capability_id"], name), page))
     ranked.sort(key=lambda entry: entry[0])
+    # A reader must be able to say that a planned topic has no page, instead of answering from another one.
+    active = {entry["capability_id"] for entry in capabilities}
+    capabilities += [{"capability_id": name, "state": "not_covered", "summary": summary}
+                     for name, summary in planned_capabilities(index).items() if name not in active]
     return {"schema": SCHEMA, "status": "matched" if ranked else "no_match", "query": query,
             "index_digest": index_digest(root), "matches": [page for _, page in ranked[:limit]],
-            "total": len(ranked), "truncated": len(ranked) > limit}
+            "capabilities": sorted(capabilities, key=lambda entry: entry["capability_id"]), "total": len(ranked), "truncated": len(ranked) > limit}

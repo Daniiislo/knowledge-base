@@ -8,6 +8,7 @@ from subprocess import CalledProcessError
 from tools.source_map.adapters.catalog import PROFILES, load_batch_profiles
 from tools.source_map.navigation import find_nodes, walk
 from tools.source_map.pipeline.build import build_graph
+from tools.source_map.resolution import summarize
 from tools.source_map.view import LABELS, create_view
 
 
@@ -50,6 +51,8 @@ def _query(graph: dict, symbol: str, direction: str, relation: str | None) -> di
             "unresolved_call_sites": sum(
                 site.get("resolution") == "unresolved" for site in graph.get("call_sites", [])
             ),
+            # The number above mixes library calls with links that are missing, so say what it consists of.
+            "resolution_summary": summarize(graph),
         },
     }
 
@@ -91,7 +94,7 @@ def main(argv: list[str] | None = None, *, bundled_adapters=None) -> int:
     view = commands.add_parser("view", help="write one private page that draws the graph and shows each call in its source")
     view.add_argument("--graph", type=Path, required=True)
     view.add_argument("--repo", type=Path, required=True, help="repository that the graph describes")
-    view.add_argument("--output", type=Path, required=True, help="new HTML file; it contains private source text")
+    view.add_argument("--output", type=Path, required=True, help="new HTML file outside the repository, or its docs/kb/code-map.html")
     view.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
                       help="leave out matching paths, for example *_test.go; repeat as needed")
     view.add_argument("--language", choices=sorted(LABELS), default="en", help="language of the page labels")

@@ -527,7 +527,8 @@ class SkillTest(unittest.TestCase):
                        "--view full", "existing prepared catalog", "\"conflicts_with\": []",
                        "already returned in full", "checked_unmapped_sources", "inspected_locators",
                        "semantic review outcome", "uncited_evidence", "fresh agent that did not write the draft",
-                       "outside the approved sources", "What else must be true"):
+                       "outside the approved sources", "What else must be true", "plan-capabilities",
+                       "still true in the current code", "logged or reported"):
             self.assertIn(phrase, skill)
         for field in ("`id`", "`text`", "`kind`", "`role`", "`evidence_ids`", "`locator_refs`",
                       "`decisive`", "`conflicts_with`"):
@@ -539,9 +540,11 @@ class SkillTest(unittest.TestCase):
         guide = (Path(__file__).parents[1] / "plugins/kb/skills/build-knowledge/references/records.md").read_text(
             encoding="utf-8")
         records = [json.loads(block.split("```")[0]) for block in guide.split("```json\n")[1:]]
-        for kind, record in zip(("catalog", "draft", "investigation", "review"), records, strict=True):
+        for kind, record in zip(("catalog", "draft", "investigation", None, "review"), records, strict=True):
             with self.subTest(kind):
-                validate(record, kind)
+                # The engine never interprets the list of missing rules.
+                if kind is not None:
+                    validate(record, kind)
         draft_example = records[1]
         self.assertTrue(any(claim["conflicts_with"] == [] for claim in draft_example["claims"]))
         self.assertTrue(any(claim["conflicts_with"] for claim in draft_example["claims"]))

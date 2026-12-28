@@ -8,13 +8,14 @@ from pathlib import Path
 import shutil
 
 from tools.knowledge_base.contracts import (
-    CHANGES_SCHEMA, PROPOSAL_SCHEMA, SCHEMA, canonical_digest, claim_digest, validate,
+    CHANGES_SCHEMA, PROPOSAL_SCHEMA, SCHEMA, canonical_digest, claim_digest, read_json, status_entries,
+    validate,
 )
 from tools.knowledge_base.intake.catalog import read_source
 from tools.knowledge_base.intake.ingest import document_blocks
 from tools.knowledge_base.publish.snapshots import (
-    activate_snapshot, build_snapshot, create_snapshot, index_body, index_digest, linked_snapshots,
-    load_snapshot, replace_expected, unlinked, verify_snapshot,
+    activate_snapshot, build_snapshot, create_snapshot, file_digest, index_digest, linked_snapshots, load_snapshot,
+    replace_expected, successor_index, unlinked, verify_snapshot,
 )
 from tools.knowledge_base.read.retrieval import read_status
 
@@ -137,7 +138,7 @@ def require_base(manifest: dict, changes: dict) -> None:
 def _require_active(root: Path, snapshot_id: str, expected_index_digest: str | None) -> None:
     if expected_index_digest is None or index_digest(root) != expected_index_digest:
         raise ValueError("The index changed or does not match the expected digest")
-    if linked_snapshots(root / "index.md") != [snapshot_id]:
+    if snapshot_id not in linked_snapshots(root / "index.md"):
         raise ValueError("Only the active snapshot can receive a freshness status")
 
 
@@ -151,13 +152,30 @@ def update_status(kb_root: Path, snapshot_id: str, changes: dict, expected_statu
     require_base(snapshot["manifest"], changes)
     # A rejected claim was never published, so its private ID must not appear here.
     public = {claim["id"] for claim in snapshot["content"]["claims"]}
-    status = validate({"schema": SCHEMA, "snapshot_id": snapshot_id, "checked_at": checked_at,
-                       "source_manifest_digest": changes["current_manifest_digest"],
-                       "affected_claim_ids": sorted(public & set(changes["affected_claim_ids"]))}, "status")
+    entry = {"capability_id": snapshot["manifest"]["capability_id"], "snapshot_id": snapshot_id,
+             "checked_at": checked_at, "source_manifest_digest": changes["current_manifest_digest"],
+             "affected_claim_ids": sorted(public & set(changes["affected_claim_ids"]))}
+    path = root / "status.json"
+    if (file_digest(path) if path.is_file() else None) != expected_status_digest:
+        raise ValueError("The status changed or does not match the expected digest")
+    status = _with_entry(root, entry)
     # An overlay for a snapshot that was replaced meanwhile would hide the status of the new one.
     replace_expected(root / "status.json", _status_body(status), expected_status_digest, "status",
                      lambda: _require_active(root, snapshot_id, expected_index_digest))
     return status
+
+
+def _with_entry(root: Path, entry: dict) -> dict:
+    """Replace the entry of one capability. A check says nothing about the others, so theirs stay."""
+    kept = {}
+    for other in read_status(root) or []:
+        manifest = root / "snapshots" / other["snapshot_id"] / "manifest.json"
+        # The pilot did not name the capability; its snapshot does, unless it is gone.
+        name = other["capability_id"] or (read_json(manifest)["capability_id"] if manifest.is_file() else None)
+        if name is not None:
+            kept[name] = {**other, "capability_id": name}
+    kept[entry["capability_id"]] = entry
+    return validate({"schema": SCHEMA, "capabilities": [kept[name] for name in sorted(kept)]}, "status")
 
 
 def _status_body(status: dict) -> bytes:
@@ -264,13 +282,28 @@ def _reuse_snapshot(root: Path, manifest: dict) -> Callable[[], None]:
     verify_snapshot(root, name)
     path = root / "status.json"
     original = path.read_bytes() if path.is_file() else None
-    status = read_status(root)
-    if original is None or status["snapshot_id"] != name:
+    if original is None or all(entry["snapshot_id"] != name for entry in status_entries(json.loads(original))):
         return lambda: None
-    body = _status_body({**status, "checked_at": now(), "affected_claim_ids": [],
-                         "source_manifest_digest": manifest["source_manifest_digest"]})
+    body = _status_body(_with_entry(root, {
+        "capability_id": manifest["capability_id"], "snapshot_id": name, "checked_at": now(),
+        "source_manifest_digest": manifest["source_manifest_digest"], "affected_claim_ids": []}))
     replace_expected(path, body, hashlib.sha256(original).hexdigest(), "status")
     return lambda: replace_expected(path, original, hashlib.sha256(body).hexdigest(), "status")
+
+
+def confirm_status(root: Path, manifest: dict) -> None:
+    """Replace the entry of the previous snapshot. The successor was just checked against its sources."""
+    path = root / "status.json"
+    try:
+        original = path.read_bytes() if path.is_file() else None
+        if original is not None:
+            replace_expected(path, _status_body(_with_entry(root, {
+                "capability_id": manifest["capability_id"], "snapshot_id": manifest["snapshot_id"],
+                "checked_at": now(), "source_manifest_digest": manifest["source_manifest_digest"],
+                "affected_claim_ids": []})), hashlib.sha256(original).hexdigest(), "status")
+    except (OSError, ValueError):
+        # The update is already active. Readers ignore an entry that names another snapshot.
+        pass
 
 
 def apply_proposal(proposal: dict, review: dict, current_catalog: dict, kb_root: Path,
@@ -283,7 +316,7 @@ def apply_proposal(proposal: dict, review: dict, current_catalog: dict, kb_root:
     if index_digest(root) != expected_index_digest:
         raise ValueError("The index changed or does not match the expected digest")
     base = proposal["base_snapshot_id"]
-    if linked_snapshots(root / "index.md") != [base]:
+    if base not in linked_snapshots(root / "index.md"):
         raise ValueError("The proposal's base snapshot is no longer the active one")
     snapshot = load_snapshot(root, base)
     # Rebuild the comparison, so an edited draft or summary cannot pass as the reviewed proposal.
@@ -310,10 +343,11 @@ def apply_proposal(proposal: dict, review: dict, current_catalog: dict, kb_root:
         restore_status = _reuse_snapshot(root, manifest)
     else:
         create_snapshot(proposal["draft"], current_catalog, review, root / "snapshots")
-    # Prepare the result first: after activation, nothing else may fail before it is reported.
-    result = {"schema": SCHEMA, "status": "applied", "base_snapshot_id": base, "snapshot_id": successor,
-              "index_digest": hashlib.sha256(index_body(proposal["capability_id"], successor)).hexdigest()}
     try:
+        # Prepare the result first: after activation, nothing else may fail before it is reported.
+        body = successor_index(root, successor, expected_index_digest)
+        result = {"schema": SCHEMA, "status": "applied", "base_snapshot_id": base, "snapshot_id": successor,
+                  "index_digest": hashlib.sha256(body).hexdigest()}
         activate_snapshot(root, successor, expected_index_digest)
     except BaseException:
         # Remove only a successor this run created, while the previous index is provably still in place.
@@ -323,4 +357,5 @@ def apply_proposal(proposal: dict, review: dict, current_catalog: dict, kb_root:
             else:
                 shutil.rmtree(root / "snapshots" / successor)
         raise
+    confirm_status(root, manifest)
     return result

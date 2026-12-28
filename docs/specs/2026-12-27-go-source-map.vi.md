@@ -54,7 +54,7 @@ Kết quả cho thấy bỏ gói bên thứ ba gần như không mất gì ở h
 - Ghi hàm, method, struct, interface, các kiểu có tên khác, type alias, field của struct, method của interface, biến và hằng ở cấp package, kèm nơi sở hữu.
 - Chỉ tạo cạnh `calls` khi bộ kiểm tra kiểu xác định được hàm hoặc method khai báo trong các file đã duyệt. Lời gọi qua interface trỏ tới method của interface.
 - Bỏ qua phép chuyển kiểu và hàm dựng sẵn, vì chúng không phải lời gọi tới mã nguồn.
-- Giữ mọi lời gọi còn lại ở trạng thái chưa phân giải với một lý do: `external_target`, `dynamic_call`, `missing_type_information` hoặc `outside_scope`.
+- Giữ mọi lời gọi còn lại ở trạng thái chưa phân giải với một lý do: `standard_library_target`, `external_target` cho gói chưa được nạp, `dynamic_call`, `missing_type_information` hoặc `outside_scope`.
 - Gán lời gọi trong hàm vô danh cho khai báo bao quanh. Lời gọi trong phần khởi tạo cấp package thuộc về biến, hoặc thuộc về file khi không có biến.
 - Ghi `imports` dưới dạng namespace, giống C#.
 

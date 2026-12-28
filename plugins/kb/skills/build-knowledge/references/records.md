@@ -154,6 +154,22 @@ For an envelope, the coordinator runs `unpack-builder --catalog <catalog> --enve
 
 `validate-draft` always reports `uncited_evidence` with two lists of locators and source IDs, never source text. `documents` names each paragraph that no claim cites, even when the document has other citations. `sources` names each code, test, or configuration file that no claim cites. The lists do not affect `status`. They tell the fresh agent in the "Find missing rules" step where to look. An empty list does not prove that the draft is complete, because a cited file can still contain an unrecorded rule.
 
+## Missing rules
+
+The agent that looks for missing rules writes this list. The engine only checks that it is JSON, so an interrupted write does not count as finished.
+
+```json
+[
+  {"result": "missing", "locator_refs": ["code-policy#L20-L22"], "claim_ids": [],
+   "text": "An administrator can archive a notebook without being its owner."},
+  {"result": "too_broad", "locator_refs": ["code-settings#L4-L4"], "claim_ids": ["owner-required"],
+   "text": "The rule does not apply when the setting is off."},
+  {"result": "nothing", "locator_refs": ["doc-rule#H1P1"], "claim_ids": [], "text": "Introduction only."}
+]
+```
+
+`result` is `missing`, `too_broad`, `unknown`, or `nothing`. When a documented defect belongs to another capability, use `nothing` and say so.
+
 ## Review
 
 The reviewer writes this file after checking the evidence.

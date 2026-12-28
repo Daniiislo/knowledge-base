@@ -34,7 +34,7 @@ class SetupCsharpAutoContextTest(unittest.TestCase):
             def run(*extra):
                 return subprocess.run([*args, *extra], text=True, capture_output=True, timeout=90)
 
-            output = repo / "kb-source-map.json"
+            output = repo / "docs/kb/source-map.json"
             result = run()
             self.assertEqual(result.returncode, 3, result.stderr)
             plan = json.loads(result.stdout)
