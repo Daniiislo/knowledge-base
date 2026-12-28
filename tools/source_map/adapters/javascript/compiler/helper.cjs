@@ -404,10 +404,20 @@ const readable = [...sources.keys()].filter(name => !/\/(?:__tests__|__mocks__)\
 for (const file of readable) {
     visit(file, node => {
         if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-            assigned.add(checker.getSymbolAtLocation(
-                ts.isPropertyAccessExpression(node.left) ? node.left.name :
-                ts.isElementAccessExpression(node.left) ? node.left.argumentExpression : node.left)?.valueDeclaration);
+            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+            if (ts.isElementAccessExpression(node.left)) {
+                // A computed key can change any property it might name. Invalidate all properties
+                // for an unknown key rather than keeping stale URL or method initializers.
+                const object = checker.getTypeAtLocation(node.left.expression);
+                const key = checker.getTypeAtLocation(node.left.argumentExpression);
+                const keys = key.isUnion() ? key.types : [key];
+                const properties = keys.every(item => item.isStringLiteral() || item.isNumberLiteral())
+                    ? keys.map(item => checker.getPropertyOfType(object, String(item.value)))
+                    : checker.getPropertiesOfType(object);
+                for (const property of properties) assigned.add(property?.valueDeclaration);
+            } else assigned.add(checker.getSymbolAtLocation(
+                ts.isPropertyAccessExpression(node.left) ? node.left.name : node.left)?.valueDeclaration);
+        }
         const called = ts.isCallExpression(node) && checker.getResolvedSignature(node)?.declaration;
         if (called && !callersOf.has(called)) callersOf.set(called, []);
         if (called) callersOf.get(called).push(node);

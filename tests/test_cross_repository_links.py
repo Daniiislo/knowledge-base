@@ -62,6 +62,13 @@ config["url"] = "/v1/new";
 axios(config);
 '''}), [("a.ts:4", "GET", None, None)])
 
+    def test_computed_bracket_assignment_invalidates_possible_properties(self):
+        for key, method in [('const key = "url";', "GET"), ('declare const key: string;', None)]:
+            with self.subTest(key=key):
+                self.assertEqual(requests({"a.ts": 'import axios from "axios";\n'
+                    'const config = {url: "/v1/old", method: "GET"};\n' + key + '\n'
+                    'config[key] = "/v1/new";\naxios(config);\n'}), [("a.ts:5", method, None, None)])
+
     def test_axios_combines_base_and_url_at_the_request_boundary(self):
         self.assertEqual(requests({"a.ts": '''import axios from "axios";
 axios.get("/v1/items", { baseURL: "https://api.example/" });
