@@ -24,8 +24,10 @@ Review the cached Graphify v0.9.130 source identified by commit `8eb5e25e13da200
 
 ## Checkpoint
 
-- PR head inspected: `27f72c0`. The clean checkout was switched from the base feature branch to the existing PR branch.
-- The base branch already contains related reviewed route and Axios fixes; the .NET matcher needs its own adaptation.
-- Independent review and compiler environment preparation are in progress. Next: regressions, confirmed fixes, independent verification, then PR updates.
-- All three bot findings and four additional independent findings were reproduced. Regression tests fail against the original implementations. The five focused JavaScript/linker regressions pass after correction; the C# batch is awaiting rebuilt-helper verification.
-- The prerequisite PR has now merged into `main`. Integrate that accepted baseline before the final full-suite run and readiness decision.
+- All three bot findings and four additional independent findings were reproduced and corrected. Regressions failed against the original implementations. A separate reviewer found no remaining blocker, including in the final computed-key correction.
+- Integrated accepted `main` at `c2f7d5f`; merge conflicts retain the reviewed .NET matcher and the existing Go/Axios fixes. No dependencies were installed or changed.
+- Windows verification with the existing .NET 10 SDK and trusted reference assemblies: helper build succeeded with no warnings/errors; all 29 C# route tests passed. Controller checks: integrated HTTP suite 46 tests, 10 Go skips; final JavaScript request class 19 passed; JavaScript syntax check and diff checks passed. The independent tester separately passed the final two bracket-assignment regressions.
+- The independent full-suite run reported 746 tests, 98 errors and 90 skips. The errors were Git initialization failures caused by a PDF test restoring empty harness environment variables incorrectly on Windows. The same minimal sequence reproduces on `main`; this is not a green full-suite result.
+- Recovery in a process without the injected Git configuration: all 81 individually blocked tests passed; 17 blocked classes expanded to 124 actual tests, with 123 passing and one existing failure: `test_kb_settling.SettlingTest.test_source_that_changes_during_the_pass_ends_it_and_keeps_the_records` (expected `settle`, received `done`). That failure also reproduces on archived `main`. No new regression was found.
+- Skips: 73 Go tests without the runtime, 3 POSIX-only tests, and 14 optional compiler-bundle, Vue, Poppler or older-helper checks. Not established: installed-host integration, private-project acceptance, fresh real-project scans, Graphify runtime parity, or performance improvement.
+- Independent reviewer and tester recommend merge for this bounded correction with the baseline limitations above disclosed. Next: publish the verified commits to the existing PR, reply to and resolve the three fixed bot threads, verify the remote head/checks, and post the readiness comment. No merge or release.

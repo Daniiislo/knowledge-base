@@ -24,8 +24,10 @@ Người dùng theo request tới đúng handler .NET mà không nhận sự ch�
 
 ## Checkpoint
 
-- Đã kiểm tra PR head: `27f72c0`. Chuyển checkout sạch từ nhánh tính năng nền sang nhánh PR hiện có.
-- Nhánh nền đã có sửa lỗi route và Axios liên quan được review; matcher .NET cần điều chỉnh riêng.
-- Review độc lập và chuẩn bị compiler đang chạy. Tiếp theo: regression, sửa lỗi đã xác nhận, kiểm chứng độc lập, rồi cập nhật PR.
-- Đã tái hiện cả ba finding của bot và bốn finding độc lập bổ sung. Regression test thất bại trên bản gốc. Năm regression JavaScript/linker tập trung đã pass sau sửa; batch C# đang chờ kiểm chứng bằng helper build lại.
-- PR tiên quyết đã merge vào `main`. Tích hợp baseline đã duyệt đó trước khi chạy suite cuối và quyết định sẵn sàng.
+- Đã tái hiện và sửa cả ba finding của bot cùng bốn finding độc lập bổ sung. Regression thất bại trên bản gốc. Reviewer riêng không thấy blocker còn lại, bao gồm sửa chữa cuối cho khóa tính toán.
+- Đã tích hợp `main` được duyệt tại `c2f7d5f`; xử lý conflict giữ matcher .NET đã review cùng các sửa Go/Axios hiện có. Không cài hoặc đổi dependency.
+- Kiểm chứng Windows với SDK .NET 10 và reference assembly tin cậy hiện có: build helper thành công, không warning/error; cả 29 test route C# pass. Controller kiểm tra: suite HTTP sau tích hợp chạy 46 test, skip 10 test Go; class request JavaScript cuối pass 19 test; kiểm tra cú pháp JavaScript và diff pass. Tester độc lập chạy riêng hai regression cuối về phép gán qua ngoặc vuông, đều pass.
+- Full suite độc lập báo 746 test, 98 error và 90 skip. Các error là lỗi khởi tạo Git do một test PDF phục hồi sai biến môi trường rỗng của harness trên Windows. Chuỗi tối thiểu cũng tái hiện trên `main`; đây không phải full suite xanh.
+- Chạy khôi phục trong process không có cấu hình Git được chèn: cả 81 test bị chặn riêng lẻ pass; 17 class bị chặn mở rộng thành 124 test thực tế, 123 pass và một lỗi có sẵn: `test_kb_settling.SettlingTest.test_source_that_changes_during_the_pass_ends_it_and_keeps_the_records` (mong đợi `settle`, nhận `done`). Lỗi đó cũng tái hiện trên bản lưu `main`. Không tìm thấy regression mới.
+- Skip: 73 test Go do thiếu runtime, 3 test chỉ dành cho POSIX, và 14 kiểm tra tùy chọn về compiler bundle, Vue, Poppler hoặc helper cũ. Chưa xác lập: tích hợp host đã cài, nghiệm thu dự án riêng, scan dự án thực mới, tương đương runtime Graphify hoặc cải thiện hiệu năng.
+- Reviewer và tester độc lập đề xuất merge đợt sửa có giới hạn này với các giới hạn baseline nêu trên được công khai. Tiếp theo: publish các commit đã kiểm chứng lên PR hiện có, trả lời và resolve ba thread bot đã sửa, kiểm tra remote head/check, rồi comment sẵn sàng. Không merge hoặc release.
