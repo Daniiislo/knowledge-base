@@ -17,6 +17,8 @@ _UNREADABLE = frozenset({".adoc", ".csv", ".doc", ".docx", ".htm", ".html", ".od
                          ".xls", ".xlsx"})
 _LISTED = DOCUMENT_SUFFIXES | _UNREADABLE | {".pdf"}
 _MOST_FOLDERS = 20
+# A checkout writes all files at about the same time, in any order.
+_CHECKOUT_SECONDS = 60
 
 
 def _git_names(code_root: Path, *options: str) -> set[str]:
@@ -55,11 +57,23 @@ def check_folder(code_root: Path, folder: Path, poppler: Path | None = None) -> 
         raise ValueError(f"{KB_FOLDER} holds the finished knowledge base and cannot be its source")
     inside = root.is_relative_to(code)
     tracked = {code / path for path in list_tracked_paths(code)}
-    files = []
+    # Git names a folder once when it ignores everything in it, such as downloaded packages.
+    ignored = {code / path for path in _git_names(code, "--others", "--ignored", "--exclude-standard", "--directory")}
+    root_ignored = any(path in ignored for path in (root, *root.parents))
+    files, ignored_by_git = [], ["."] if root_ignored else []
+
+    def is_ignored(path: Path) -> bool:
+        if path not in ignored or root_ignored:
+            return root_ignored
+        if path.is_dir() or path.suffix.lower() in _LISTED:
+            ignored_by_git.append(path.relative_to(root).as_posix())
+        return True
+
     for parent, folders, names in os.walk(root):
         folders[:] = [name for name in folders if name != ".git" and not is_link(Path(parent, name))
-                      and Path(parent, name) != code / KB_FOLDER]
-        files += [Path(parent, name) for name in names if not is_link(Path(parent, name))]
+                      and Path(parent, name) != code / KB_FOLDER and not is_ignored(Path(parent, name))]
+        files += [Path(parent, name) for name in names if not is_link(Path(parent, name))
+                  and not is_ignored(Path(parent, name))]
 
     readable, converted, unread, not_in_git, seen, others = [], [], [], [], {}, 0
 
@@ -91,7 +105,11 @@ def check_folder(code_root: Path, folder: Path, poppler: Path | None = None) -> 
             skip(path, f"{suffix[1:]} files are not supported", "Export it as Markdown, or as a PDF with structure tags.")
         elif suffix != ".pdf":
             others += 1
-        elif not (target := path.with_suffix(".md")).exists():
+        elif (target := path.with_suffix(".md")).exists():
+            if path.stat().st_mtime - target.stat().st_mtime > _CHECKOUT_SECONDS:
+                skip(path, "The PDF is newer than its Markdown version, which is the one that is read",
+                     "If the PDF changed, delete the Markdown version and convert the PDF again.")
+        else:
             if poppler is None:
                 skip(path, "A PDF must be converted first", "Name the folder of an installed Poppler, or add a Markdown version.")
                 continue
@@ -104,4 +122,4 @@ def check_folder(code_root: Path, folder: Path, poppler: Path | None = None) -> 
                 "figures", "filled_cells", "joined_rows", "empty_tables", "missing_word_count")}})
             read(target)
     return {"folder": str(root), "shared_with_project": inside, "readable": readable, "converted": converted,
-            "unread": unread, "not_in_git": not_in_git, "other_files": others}
+            "unread": unread, "not_in_git": not_in_git, "ignored_by_git": sorted(ignored_by_git), "other_files": others}

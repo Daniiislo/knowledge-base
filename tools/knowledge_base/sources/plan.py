@@ -115,6 +115,8 @@ def check_plan(plan: dict) -> dict:
         # The knowledge base must not become evidence for itself.
         scope["documents"] = {path for path in scope["documents"]
                               if not (roots["documents"] / path).is_relative_to(code_root / KB_FOLDER)}
+    # Git still names a file that was deleted but not committed. For the knowledge base it is gone.
+    scope = {kind: {path for path in paths if os.path.lexists(roots[kind] / path)} for kind, paths in scope.items()}
     scope["files"] = {path for path in scope["files"] if not path.startswith(f"{KB_FOLDER}/")}
     _refuse_private_paths(plan, scope["files"] | scope["documents"])
 

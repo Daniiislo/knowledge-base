@@ -24,11 +24,15 @@ def _validated(document: dict) -> list[dict]:
     fields(document, {"schema", "confirmations"}, "confirmations")
     require_schema(document)
     for row in items(document["confirmations"], "confirmations"):
-        fields(row, {"area", "claim_id", "rule_digest", "snapshot_id", "decision", "statement", "role", "date"}, "confirmation")
+        fields(row, {"area", "claim_id", "rule_digest", "snapshot_id", "decision", "statement", "role", "date",
+                     *(["against"] if row.get("decision") == "intended" else [])}, "confirmation")
         for key in ("area", "claim_id", "snapshot_id"):
             identifier(row[key], key)
         digest(row["rule_digest"], "rule digest")
         choice(row["decision"], DECISIONS, "decision")
+        for name, value in row.get("against", {}).items():
+            identifier(name, "claim")
+            digest(value, "rule digest")
         text(row["statement"], "statement of the person", 1024)
         text(row["role"], "role of the person", 128)
         date.fromisoformat(text(row["date"], "date"))
@@ -37,7 +41,10 @@ def _validated(document: dict) -> list[dict]:
 
 def read_confirmations(kb_root: Path) -> list[dict]:
     path = kb_root / CONFIRMATIONS
-    return _validated(read_json(path)) if path.is_file() else []
+    try:
+        return _validated(read_json(path)) if path.is_file() else []
+    except (AttributeError, OSError, ValueError) as error:
+        raise ValueError(f"{CONFIRMATIONS} is damaged, for example by a merge; repair or restore it first") from error
 
 
 def _write(kb_root: Path, rows: list[dict], expected: str | None) -> None:
@@ -74,12 +81,17 @@ def confirm_rules(kb_root: Path, rules: list[tuple[str, str]], decision: str, st
         if decision == "intended":
             if not rule["conflicts_with"]:
                 raise ValueError("Only a rule that conflicts with another one can be the intended one")
+            if {name for place, name in rules if place == area} & set(rule["conflicts_with"]):
+                raise ValueError("Two rules that contradict each other cannot both be the intended one")
             # A new decision for the other side replaces the earlier one.
             rows = [row for row in rows if not (row["area"] == area and row["decision"] == "intended"
                                                 and row["claim_id"] in rule["conflicts_with"])]
         rows = [row for row in rows if (row["area"], row["claim_id"], row["decision"]) != (area, name, decision)]
         added.append({"area": area, "claim_id": name, "rule_digest": rule_digest(rule), "snapshot_id": snapshot,
-                      "decision": decision, "statement": statement, "role": role, "date": today})
+                      "decision": decision, "statement": statement, "role": role, "date": today,
+                      # The person saw these other sides. A contradiction that appears later is a new question.
+                      **({"against": {other: rule_digest(claims[other]) for other in rule["conflicts_with"]}}
+                         if decision == "intended" else {})})
     _write(root, [*rows, *added], before)
     return added
 

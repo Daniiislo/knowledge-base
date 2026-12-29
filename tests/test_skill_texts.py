@@ -38,7 +38,8 @@ class SkillTextsTest(unittest.TestCase):
 
     def test_named_commands_and_options_exist(self):
         parsers = next(action for action in build_parser()._actions if action.dest == "command").choices
-        text = "\n".join(read(path) for path in (SKILLS / "init/SKILL.md", SKILLS / "update/SKILL.md", *GUIDES.glob("*.md")))
+        text = "\n".join(read(path) for path in (SKILLS / "init/SKILL.md", *GUIDES.glob("*.md"),
+                                                     *(SKILLS / "update").rglob("*.md")))
         commands = re.findall(r"(?:^|`)kb ([a-z][^`\n]*)", text, re.M)
         self.assertTrue(commands)
         for command in commands:

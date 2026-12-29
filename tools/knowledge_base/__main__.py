@@ -11,7 +11,7 @@ from subprocess import CalledProcessError
 from tools.knowledge_base.build.drafts import prepare_draft, split_builder_envelope, validate_draft
 from tools.knowledge_base.build.repository import (
     add_sources, build_status, disputed_by_rule, points_for_person, publish_ready, refresh_review_page,
-    start_build,
+    refuse_private_words, start_build,
 )
 from tools.knowledge_base.build.settling import open_gaps, shared_claims, start_settling
 from tools.knowledge_base.contracts import (
@@ -263,10 +263,10 @@ def _build_status(args) -> tuple[int, dict]:
     return 0, result
 
 
-def _refreshed(args) -> dict:
+def _refreshed(work: Path, kb_root: Path, language: str | None = None) -> dict:
     """A page that cannot be written must not hide that the knowledge base itself was updated."""
     try:
-        return {"review_page": refresh_review_page(args.work, args.kb_root, args.language)}
+        return {"review_page": refresh_review_page(work, kb_root, language)}
     except (CalledProcessError, OSError, ValueError) as error:
         return {"review_page": {"error": str(error) if type(error) is ValueError else type(error).__name__}}
 
@@ -276,7 +276,7 @@ def _publish_ready(args) -> tuple[int, dict]:
     published = any(entry["status"] == "published" for entry in results)
     return (1 if any(entry["status"] == "failed" for entry in results) else 0), {
         "status": "finished", "capabilities": results, "index_digest": index_digest(args.kb_root),
-        **(_refreshed(args) if published else {})}
+        **(_refreshed(args.work, args.kb_root, args.language) if published else {})}
 
 
 def _review_page(args) -> tuple[int, dict]:
@@ -318,26 +318,31 @@ def _inspect(args) -> tuple[int, dict]:
                "index_digest": result["index_digest"]}
 
 
+def _recheck(values: list[str]) -> dict[str, list[str]]:
+    rules: dict[str, list[str]] = {}
+    for value in values:
+        area, _, claim = value.partition("/")
+        rules.setdefault(area, []).append(claim)
+    return rules
+
+
 def _find_changes(args) -> tuple[int, dict]:
-    return 0, find_changes(read_json(args.plan), args.work, args.kb_root)
+    return 0, find_changes(read_json(args.plan), args.work, args.kb_root, _recheck(args.recheck))
 
 
 def _start_update(args) -> tuple[int, dict]:
-    recheck = {}
-    for value in args.recheck:
-        area, _, claim = value.partition("/")
-        recheck.setdefault(area, []).append(claim)
     return 0, {"status": "started", "capabilities": start_update(
-        read_json(args.plan), args.work, args.kb_root, _read_graph(args.graph), args.capability or None, args.at_once, recheck)}
+        read_json(args.plan), args.work, args.kb_root, _read_graph(args.graph), args.capability or None, args.at_once,
+        _recheck(args.recheck))}
 
 
 def _confirm_rule(args) -> tuple[int, dict]:
     rules = [tuple(value.partition("/")[::2]) for value in args.rule]
+    refuse_private_words(args.work, args.kb_root, {area for area, _ in rules}, [args.statement, args.role])
     disputed = disputed_by_rule(args.work, args.kb_root)
     rows = confirm_rules(args.kb_root, rules, args.decision, args.statement, args.role, disputed,
                          date.today().isoformat())
-    return 0, {"status": "recorded", "confirmations": rows,
-               "review_page": refresh_review_page(args.work, args.kb_root)}
+    return 0, {"status": "recorded", "confirmations": rows, **_refreshed(args.work, args.kb_root)}
 
 
 def _changed_sources(args) -> tuple[int, dict]:
@@ -515,11 +520,11 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--plan", type=Path, required=True, help="approved private repository plan")
         command.add_argument("--work", type=Path, required=True, help="private work folder with the published records")
         command.add_argument("--kb-root", type=Path, required=True)
+        command.add_argument("--recheck", action="append", default=[], metavar="AREA/STATEMENT",
+                             help="also take this rule although its files did not change; repeat for several")
     update.add_argument("--graph", type=Path, help="new source map; needed when code changed")
     update.add_argument("--capability", action="append", default=[], help="update only this one now; repeat for several")
     update.add_argument("--at-once", type=int, help="number of pages that the user wants to update at the same time")
-    update.add_argument("--recheck", action="append", default=[], metavar="AREA/STATEMENT",
-                        help="also reopen this rule although its files did not change; repeat for several")
     changes.set_defaults(run=_find_changes)
     update.set_defaults(run=_start_update)
 

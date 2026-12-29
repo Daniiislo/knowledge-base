@@ -2,13 +2,17 @@
 
 import json
 from pathlib import Path
+import re
 
 from tools.knowledge_base.contracts import parse_locator
 from tools.knowledge_base.publish.confirmations import rule_digest
 from tools.knowledge_base.sources.catalog import read_source
 
 
-_COMMENT_STARTS = ("//", "/*", "*", "#", "--", "<!--")
+_COMMENT = re.compile(r"//|/\*|\*/|\*(?:\s|$)|<!--")
+# In other languages these signs start a directive or an expression, such as `#define` in C.
+_COMMENT_IN = {**dict.fromkeys((".conf", ".env", ".ini", ".ps1", ".py", ".rb", ".sh", ".toml", ".yaml", ".yml"),
+                               re.compile("#")), ".sql": re.compile(r"--|/\*|\*/"), ".vb": re.compile("'")}
 
 
 def rejection_reasons(path: Path) -> dict[str, str]:
@@ -59,8 +63,8 @@ def _same_cause(first: dict, second: dict) -> bool:
 
 def _side(catalog: dict, claim: dict) -> str:
     """Name what a statement rests on. A comment only describes the code, so it is never what the code does."""
-    kinds = {source["id"]: source["kind"] for source in catalog["sources"]}
-    if any(kinds.get(name) == "document" for name in claim["evidence_ids"]):
+    sources = {source["id"]: source for source in catalog["sources"]}
+    if any(name in sources and sources[name]["kind"] == "document" for name in claim["evidence_ids"]):
         return "document"
     for reference in claim["locator_refs"]:
         name, form, first, last = parse_locator(reference)
@@ -68,7 +72,8 @@ def _side(catalog: dict, claim: dict) -> str:
             lines = read_source(catalog, name)["text"].splitlines()[first - 1:last]
         except (OSError, ValueError):
             return "code"
-        if form != "lines" or not all(line.strip().startswith(_COMMENT_STARTS) for line in lines if line.strip()):
+        comment = _COMMENT_IN.get(Path(sources[name]["relative_path"]).suffix.lower(), _COMMENT)
+        if form != "lines" or not all(comment.match(line.strip()) for line in lines if line.strip()):
             return "code"
     return "comment"
 
@@ -80,15 +85,19 @@ def _joined(pairs: list[set[str]]) -> list[set[str]]:
     return groups
 
 
-def _conflicts(area: str, catalog: dict, claims: dict[str, dict], intended: set[str]) -> list[dict]:
+def _conflicts(area: str, catalog: dict, claims: dict[str, dict], decided: dict[str, dict]) -> list[dict]:
     """Join the approved claims of one area that contradict each other, directly or through a third one.
 
-    A decision settles only the contradictions of its own rule. Others that touch the same rules stay open.
+    A decision settles only the contradictions that the person saw. Others that touch the same rules stay open.
     """
+    def is_settled(pair: set[str]) -> bool:
+        return any(decided.get(name, {}).get(other) == rule_digest(claims[other])
+                   for name in pair for other in pair - {name})
+
     pairs = [{name, other} for name, claim in claims.items() for other in claim["conflicts_with"] if other in claims]
     points = []
-    for group, settled in [*((group, False) for group in _joined([pair for pair in pairs if not pair & intended])),
-                           *((group, True) for group in _joined([pair for pair in pairs if pair & intended]))]:
+    for group, settled in [*((group, False) for group in _joined([pair for pair in pairs if not is_settled(pair)])),
+                           *((group, True) for group in _joined([pair for pair in pairs if is_settled(pair)]))]:
         rows = [{"area": area, "claim_id": name, "text": claims[name]["text"],
                  "kind": claims[name]["kind"], "role": claims[name]["role"],
                  "locator_refs": claims[name]["locator_refs"], "side": _side(catalog, claims[name])}
@@ -107,12 +116,7 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]], confirmations:
     The command and the page number the points alike, because both call this function on the same records.
     """
     found, others = [], []
-    decided = {(row["area"], row["claim_id"], row["rule_digest"]) for row in confirmations
-               if row["decision"] in ("intended", "left_out")}
-
-    def is_decided(area: str, name: str, rule: dict) -> bool:
-        """A person has already decided about this rule, and it still says the same."""
-        return (area, name, rule_digest(rule)) in decided
+    decisions = {(row["decision"], row["area"], row["claim_id"], row["rule_digest"]): row for row in confirmations}
 
     for catalog, draft, review, disputed in rules:
         area, coverage = draft["capability_id"], review["reviewed_coverage"]
@@ -122,7 +126,9 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]], confirmations:
         def asked(key: str, names: set[str], entries: list[dict]) -> list[str]:
             return [f"{area}/{entry['question_id']}" for entry in entries if names & set(entry[key])]
 
-        intended = {name for name, claim in claims.items() if is_decided(area, name, claim)}
+        # A decision counts while its rule still says the same.
+        intended = {name: row["against"] for name, claim in claims.items()
+                    if (row := decisions.get(("intended", area, name, rule_digest(claim))))}
         for point in _conflicts(area, catalog, claims, intended):
             names = {row["claim_id"] for row in point["statements"]}
             found.append({**point, "areas": [area], "questions": asked("claim_ids", names, coverage)})
@@ -134,7 +140,7 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]], confirmations:
                 others.append({"area": area, "text": gap["text"], "settled_by": gap.get("settled_by")})
         found += [{"kind": "disputed", "areas": [area], "area": area, "claim_id": row["id"], "text": row["text"],
                    "reason": row["reason"], "locator_refs": row["locator_refs"],
-                   "settled": is_decided(area, row["id"], {"text": row["text"]}),
+                   "settled": ("left_out", area, row["id"], rule_digest({"text": row["text"]})) in decisions,
                    "questions": asked("claim_ids", {row["id"]}, draft["question_coverage"])} for row in disputed]
 
     joined: list[dict] = []

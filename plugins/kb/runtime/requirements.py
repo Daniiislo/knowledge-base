@@ -256,8 +256,8 @@ def select_runtimes(paths: list[str], plugin: Path, repo: Path, cache: Path, cat
     rules = [rule for rule in _RULES if suffixes.intersection(profiles[rule.profile].suffixes)]
     # Vue remains a separately prebundled preview. Do not auto-select a compiler major.
     vue_entries = {
-        "2": plugin / "preview/vue-2/node_modules/vue-template-compiler/index.js",
-        "3": plugin / "preview/vue-3/node_modules/@vue/compiler-sfc/dist/compiler-sfc.cjs.js",
+        "2": plugin / "engine/vue-2/node_modules/vue-template-compiler/index.js",
+        "3": plugin / "engine/vue-3/node_modules/@vue/compiler-sfc/dist/compiler-sfc.cjs.js",
     }
     if ".vue" in suffixes:
         if vue_major is None and any(_inside(entry, plugin) for entry in vue_entries.values()):

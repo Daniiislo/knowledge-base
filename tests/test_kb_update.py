@@ -1,5 +1,6 @@
 """An update finds what changed by itself."""
 
+import os
 import shutil
 import subprocess
 import unittest
@@ -127,6 +128,63 @@ class FindTest(UpdateCase):
         (folder / "fees.md").write_text("Archiving is free.\n", encoding="utf-8")
         result = self.find()
         self.assertEqual((result["status"], result["documents_not_in_git"]), ("changed", ["fees.md"]))
+
+    def test_document_that_cannot_be_read_is_named_but_is_no_change(self):
+        (self.docs / "terms.docx").write_bytes(b"word")
+        result = self.find()
+        self.assertEqual((result["status"], [row["path"] for row in result["unread_documents"]]), ("unchanged", ["terms.docx"]))
+        (self.docs / "guide.pdf").write_bytes(b"new version")
+        (self.docs / "guide.md").write_text("Converted.\n", encoding="utf-8")
+        os.utime(self.docs / "guide.md", (1, 1))
+        self.assertIn("guide.pdf", [row["path"] for row in self.find()["unread_documents"]])
+
+    def test_other_line_endings_are_no_change(self):
+        policy = self.code / "src/Policy.cs"
+        policy.write_bytes(policy.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.assertEqual(self.find()["status"], "unchanged")
+
+    def test_file_deleted_without_a_commit_counts_as_removed(self):
+        subprocess.run(["git", "-C", str(self.code), "add", "."], check=True, capture_output=True)
+        (self.code / "src/Policy.cs").unlink()
+        result = self.find()
+        self.assertEqual((result["missing_paths"], result["unreadable_files"]), ([{"owner": SHARE, "path": "src/Policy.cs"}], []))
+        self.plan["capabilities"][1]["files"] = []
+        self.assertEqual(self.update()[ARCHIVE], "started")
+
+    def test_copy_of_a_document_does_not_replace_the_registered_one(self):
+        shutil.copyfile(self.docs / "rules.md", self.docs / "a copy.md")
+        self.plan["capabilities"][0]["documents"].append("a copy.md")
+        self.assertEqual(self.find()["areas"], [])
+
+    def test_file_too_large_to_read_is_named(self):
+        (self.docs / "rules.md").write_text("a" * (2 * 1024 * 1024 + 1), encoding="utf-8")
+        self.assertEqual((self.find()["status"], self.find()["unreadable_files"]), ("changed", ["rules.md"]))
+        with self.assertRaisesRegex(ValueError, "too large to read: rules.md"):
+            self.update()
+
+    def test_estimate_covers_new_files_and_rules_that_a_person_calls_wrong(self):
+        (self.docs / "fees.md").write_text("# Fees\n\nArchiving is free.\n", encoding="utf-8")
+        self.assertEqual(self.find()["estimate"]["areas"], 0)
+        self.plan["capabilities"][0]["documents"].append("fees.md")
+        self.assertEqual(self.find()["estimate"]["areas"], 1)
+        result = find_changes(self.plan, self.work, self.kb, {SHARE: ["hidden"]})
+        self.assertEqual((result["estimate"]["areas"], result["areas"][1]["affected_rules"]), (2, ["hidden"]))
+
+    def test_area_that_left_the_plan_is_named(self):
+        del self.plan["capabilities"][1]
+        self.assertEqual(self.find()["pages_outside_plan"], [SHARE])
+
+    def test_lost_work_folder_leads_to_a_new_build_of_the_same_area(self):
+        shutil.rmtree(self.work)
+        self.work.mkdir()
+        self.assertEqual(self.entry()["next"], "done")
+        start_build(self.plan, self.work, "reader_approved")
+        self.assertEqual((self.entry()["next"], self.entry()["snapshot_id"]), ("draft", self.first[ARCHIVE]))
+        self.longer()
+        shutil.rmtree(self.work)
+        self.work.mkdir()
+        self.publish_both()
+        self.assertEqual((self.entry()["next"], len(linked_snapshots(self.kb / "index.md"))), ("done", 2))
 
     def test_page_without_records_is_reported(self):
         shutil.rmtree(self.work / SHARE / "published" / self.first[SHARE])

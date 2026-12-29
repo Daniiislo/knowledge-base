@@ -194,6 +194,27 @@ class SetupPackagesTest(unittest.TestCase):
         self.assertIsNone(installed_package(unrelated_cache, package))
 
 
+class VueSelectionTest(unittest.TestCase):
+    def test_compiler_is_found_where_the_assembled_plugin_keeps_it(self):
+        from plugins.kb.runtime.requirements import select_runtimes
+        from tools.source_map.adapters.catalog import PROFILES
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            plugin = root / "plugin"
+
+            def select(major):
+                return select_runtimes(["src/App.vue"], plugin, root / "repo", root / "cache", {}, PROFILES, root, major)
+
+            with self.assertRaisesRegex(ValueError, "Install the separate"):
+                select("3")
+            entry = plugin / "engine/vue-3/node_modules/@vue/compiler-sfc/dist/compiler-sfc.cjs.js"
+            entry.parent.mkdir(parents=True)
+            entry.write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Select the project's Vue major"):
+                select(None)
+
+
 class SetupPackageOriginsTest(unittest.TestCase):
     def test_initial_and_redirect_origins_are_strict(self):
         from plugins.kb.runtime.packages import _release_url

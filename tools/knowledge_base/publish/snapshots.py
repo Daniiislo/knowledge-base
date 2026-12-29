@@ -193,7 +193,7 @@ def _same_place(first: str, second: str) -> bool:
     return long.startswith(short) and ("/" in short or long[len(short):][:1] in ("", "/"))
 
 
-def _refuse_private_text(catalog: dict, published: list[str]) -> None:
+def refuse_private_text(catalog: dict, published: list[str]) -> None:
     """Block private paths and literal quotes. A paraphrase still needs the reviewer's judgment."""
     published = [_fold(value) for value in published]
     body = " ".join(published)
@@ -307,7 +307,7 @@ def _render(draft: dict, catalog: dict, review: dict) -> dict[str, str]:
     evidence = _public_ids(draft, review)
     gaps = {gap["id"]: gap["text"] for gap in draft["gaps"]}
     used_gaps = {name for entry in review["reviewed_coverage"] for name in entry["gap_ids"]}
-    _refuse_private_text(catalog, [
+    refuse_private_text(catalog, [
         capability, catalog["tool_identity"], review["reviewer_role"], *catalog["vocabulary"], *gaps.values(),
         *(claim["text"] for claim in claims), *public, *gaps,
         *(entry["question_id"] for entry in review["reviewed_coverage"]),

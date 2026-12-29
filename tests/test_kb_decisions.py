@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import shutil
 import unittest
 
 from test_kb_repository_build import ARCHIVE
@@ -53,11 +54,15 @@ class DecisionTest(updates.UpdateCase):
                 for number, (name, other) in enumerate(links.items(), 1)]
         draft = {"capability_id": ARCHIVE, "claims": rows, "gaps": [], "question_coverage": []}
         review = {"approved_claim_ids": list(links), "reviewed_coverage": []}
-        settled = [{"area": ARCHIVE, "claim_id": "free-day", "decision": "intended", "rule_digest": rule_digest(rows[0])}]
+        settled = [{"area": ARCHIVE, "claim_id": "free-day", "decision": "intended", "rule_digest": rule_digest(rows[0]),
+                    "against": {"fee": rule_digest(rows[1])}}]
         before, after = (list_points([(catalog, draft, review, [])], known) for known in ([], settled))
         self.assertEqual(([len(row["statements"]) for row in before["points"]], before["settled"]), ([3], 0))
         self.assertEqual([[row["claim_id"] for row in point["statements"]] for point in after["points"]], [["fee", "maximum"]])
         self.assertEqual(after["settled"], 1)
+        # The person never saw a side that was added or reworded later.
+        rows[1]["text"] = "Another fee."
+        self.assertEqual(list_points([(catalog, draft, review, [])], settled)["settled"], 0)
 
     def test_other_side_replaces_an_earlier_decision(self):
         self.confirm("intended", f"{ARCHIVE}/comments-allowed")
@@ -70,6 +75,29 @@ class DecisionTest(updates.UpdateCase):
                                           ("confirmed", "elsewhere/kept", "Yes.")):
             self.assertEqual(self.confirm(decision, rule, statement=statement)[0], 1, (decision, rule))
         self.assertFalse((self.kb / "confirmations.json").exists())
+
+    def test_both_sides_cannot_be_intended(self):
+        self.assertEqual(self.confirm("intended", f"{ARCHIVE}/comments-allowed", f"{ARCHIVE}/comments-block")[0], 1)
+
+    def test_words_of_a_person_do_not_share_private_places(self):
+        code, result = self.confirm("confirmed", f"{ARCHIVE}/kept", statement=f"See {self.docs / 'rules.md'}")
+        self.assertEqual((code, "private path" in json.dumps(result)), (1, True))
+        self.assertFalse((self.kb / "confirmations.json").exists())
+
+    def test_decision_is_reported_as_saved_when_the_page_cannot_be_written(self):
+        shutil.rmtree(self.work)
+        self.work.mkdir()
+        code, result = self.confirm("confirmed", f"{ARCHIVE}/kept")
+        self.assertEqual((code, result["status"], "error" in result["review_page"]), (0, "recorded", True))
+
+    def test_damaged_decisions_stop_a_publication_before_it_starts(self):
+        self.longer()
+        self.update()
+        self.answer(self.longer_rule())
+        (self.kb / "confirmations.json").write_text("<<<<<<< ours", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "confirmations.json is damaged"):
+            self.publish()
+        self.assertEqual(self.pages(), self.first)
 
     def test_disputed_rule_can_be_left_out_for_good(self):
         self.longer()

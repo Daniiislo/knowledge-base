@@ -1,6 +1,7 @@
 """Check that one run builds every planned capability and continues after an interruption."""
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -38,7 +39,7 @@ class BuildCase(KnowledgeWorkspace):
         return read_json(self.work / name / "catalog.json")
 
     def source(self, name, stem):
-        [found] = [entry["id"] for entry in self.catalog_of(name)["sources"] if entry["reader_label"] == stem]
+        [found] = [entry["id"] for entry in self.catalog_of(name)["sources"] if Path(entry["relative_path"]).stem == stem]
         return found
 
     def put(self, name, file, document):
@@ -91,7 +92,7 @@ class StartTest(BuildCase):
         policy = self.code / "src/Policy.cs"
         policy.write_text(policy.read_text(encoding="utf-8") + "// local\n", encoding="utf-8")
         self.start()
-        versions = {entry["reader_label"]: entry["version"] for entry in self.catalog_of(ARCHIVE)["sources"]}
+        versions = {Path(entry["relative_path"]).stem: entry["version"] for entry in self.catalog_of(ARCHIVE)["sources"]}
         self.assertEqual(versions["Action"], head)
         self.assertIn("local content", versions["Policy"])
         self.assertTrue(versions["rules"].startswith("content "))
@@ -271,6 +272,16 @@ class PublishTest(BuildCase):
         empty = self.write("none.json", [])
         settled = run("start-settling", "--kb-root", self.kb, "--conflicts", empty, "--gaps", empty)
         self.assertEqual([entry["status"] for entry in settled["capabilities"]], ["nothing_to_settle", "not_published"])
+
+
+class HiddenNamesTest(BuildCase):
+    def test_names_stay_hidden_in_every_area_once_the_user_wants_it(self):
+        start_build(self.plan, self.work, "private", only=[ARCHIVE])
+        start_build(self.plan, self.work, "reader_approved", only=[SHARE])
+        for name in (ARCHIVE, SHARE):
+            sources = read_json(self.work / name / "catalog.json")["sources"]
+            self.assertEqual({row["classification"] for row in sources}, {"private"})
+            self.assertTrue(all(row["reader_label"].startswith("Private ") for row in sources), name)
 
 
 if __name__ == "__main__":

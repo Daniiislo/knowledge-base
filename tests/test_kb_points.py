@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import re
+import subprocess
 import unittest
 
 import test_kb_repository_build as builds
@@ -12,7 +13,7 @@ from kb_test_support import claim, investigation_for, review_for
 from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.build.repository import points_for_person, publish_ready, refresh_review_page
 from tools.knowledge_base.contracts import canonical_digest, read_json, validate
-from tools.knowledge_base.read.points import disputed_rules, rejection_reasons
+from tools.knowledge_base.read.points import _side, disputed_rules, rejection_reasons
 
 
 ARCHIVE, SHARE = builds.ARCHIVE, builds.SHARE
@@ -134,6 +135,19 @@ class PointsTest(builds.BuildCase):
         for source in changed["sources"]:
             source["sha256"] = "0" * 64
         self.assertEqual(disputed_rules(changed, later, clean, {}, earlier), [])
+
+    def test_sign_that_starts_a_comment_depends_on_the_language(self):
+        rows = {"rule.h": ("#define DAYS 14", "code"), "job.py": ("# 14 days", "comment"), "view.sql": ("-- 14 days", "comment"),
+                "Rule.cs": ("// 14 days", "comment"), "rule.c": ("*days = 14;", "code"), "Doc.cs": (" * 14 days", "comment")}
+        for name, (line, expected) in rows.items():
+            (self.code / "src" / name).write_text(line + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.code), "add", "."], check=True, capture_output=True)
+        self.start()
+        catalog = self.catalog_of(ARCHIVE)
+        for name, (_, expected) in rows.items():
+            [source] = [row["id"] for row in catalog["sources"] if row["relative_path"] == f"src/{name}"]
+            found = _side(catalog, {"evidence_ids": [source], "locator_refs": [f"{source}#L1-L1"]})
+            self.assertEqual(found, expected, name)
 
     def test_reasons_in_another_shape_are_ignored(self):
         path = self.private / "notes.json"

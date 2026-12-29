@@ -119,9 +119,69 @@ class PassTest(updates.UpdateCase):
         # The other rule from the same document could contain the same mistake.
         self.assertEqual(([row["id"] for row in opened["affected_claims"]], [row["id"] for row in opened["nearby_claims"]]),
                          (["kept"], ["comments-allowed"]))
-        self.assertEqual(self.update(recheck={ARCHIVE: ["comments-allowed"]})[ARCHIVE], "kept")
+        # A rule that is doubted later joins the first one in a new pass, and readers are warned about both.
+        self.assertEqual(self.update(recheck={ARCHIVE: ["comments-allowed"]})[ARCHIVE], "started")
+        self.assertEqual(self.marks(), ["comments-allowed", "kept"])
+        self.assertEqual(self.update()[ARCHIVE], "kept")
         self.answer(self.longer_rule("An archived notebook is kept for 30 days, then deleted."))
         self.assertEqual(self.publish(), ["published"])
+
+    def marks(self):
+        return read_json(self.kb / "status.json")["capabilities"][0]["affected_claim_ids"]
+
+    def test_rule_that_was_right_loses_its_mark(self):
+        self.update(recheck={ARCHIVE: ["kept"]})
+        self.assertEqual(self.marks(), ["kept"])
+        self.answer(self.carried())
+        self.assertEqual((self.publish(), self.pages(), self.marks()), (["published"], self.first, []))
+
+    def test_change_that_was_undone_closes_its_pass(self):
+        before = (self.docs / "rules.md").read_bytes()
+        self.longer()
+        self.update()
+        (self.docs / "rules.md").write_bytes(before)
+        self.assertEqual((self.find()["status"], self.find()["unfinished_areas"]), ("changed", [ARCHIVE]))
+        self.assertEqual((self.update()[ARCHIVE], self.marks()), ("unchanged", []))
+        self.assertEqual((self.find()["status"], self.entry()["next"], "update_failed" in self.entry()), ("unchanged", "done", False))
+
+    def test_interrupted_start_still_warns_readers(self):
+        self.longer()
+        self.update()
+        (self.kb / "status.json").unlink()
+        self.assertEqual((self.update()[ARCHIVE], self.marks()), ("kept", ["kept"]))
+
+    def test_area_without_code_left_needs_no_map(self):
+        for folder in (self.work, self.kb):
+            shutil.rmtree(folder)
+        self.work.mkdir()
+        self.publish_both(map_for(self.code))
+        self.plan["capabilities"][1]["files"] = []
+        self.plan["excluded"] = [{"files": ["src/Policy.cs"], "documents": [], "reason": "Replaced."}]
+        self.assertEqual(self.update(graph=map_for(self.code))[SHARE], "started")
+        self.assertIsNone(read_json(self.work / SHARE / "updating/catalog.json")["map"])
+
+    def test_removed_paragraph_never_lends_its_number_to_another_one(self):
+        rules = self.docs / "rules.md"
+        self.change(rules, "30 days before deletion.", "30 days before deletion.\n\nThe owner can restore one.")
+        self.update()
+        draft = self.carried()
+        [place] = draft["claims"][0]["locator_refs"]
+        draft["claims"][0]["locator_refs"].append(place[:-1] + "2")
+        self.answer(draft)
+        self.publish()
+        self.change(rules, "An archived notebook is kept for 30 days before deletion.\n\n", "")
+        self.update()
+        [claim_] = [row for row in self.carried()["claims"] if row["id"] == "kept"]
+        opened = read_json(self.work / ARCHIVE / "updating/open.json")["affected_claims"]
+        self.assertEqual((claim_["locator_refs"], opened[0]["changed_locators"]), ([place], [place]))
+
+    def test_failed_update_does_not_hide_later_work(self):
+        self.longer()
+        self.update()
+        self.put(ARCHIVE, "updating/failed.json", {"reason": "No agent finished."})
+        shutil.copytree(self.work / ARCHIVE / "updating", self.work / ARCHIVE / "settling")
+        (self.work / ARCHIVE / "settling/failed.json").unlink()
+        self.assertEqual(self.entry()["reopened"], "settling")
 
     def test_file_that_changes_again_opens_a_new_pass(self):
         self.longer()

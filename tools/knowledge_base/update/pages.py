@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from functools import partial
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -9,10 +10,11 @@ import shutil
 from tools.knowledge_base.build.progress import estimate_update, record_update
 from tools.knowledge_base.build.repository import (
     SETTLING, UPDATING, active_snapshots, assigned_paths, check_work_folder, planned_paths, reader_draft, register_files,
-    registered_paths, set_aside, write_record,
+    registered_paths, set_aside, source_versions, write_record,
 )
 from tools.knowledge_base.contracts import SCHEMA, read_json, validate
 from tools.knowledge_base.publish.snapshots import file_digest, index_digest, load_snapshot, make_staging_dir
+from tools.knowledge_base.read.retrieval import read_status
 from tools.knowledge_base.sources.documents import check_folder
 from tools.knowledge_base.sources.ingest import document_blocks, ingest_document
 from tools.knowledge_base.sources.maps import record_map
@@ -26,13 +28,20 @@ def _current_catalog(plan: dict, entry: dict, assigned: dict, planned: set, git:
     """Register the same files again. A file with the same content keeps its record, so only real changes differ."""
     paths = assigned_paths(assigned["sources"])
     # Authors may have added files of other areas. They stay while the plan still names them.
-    paths += sorted((registered_paths(previous) & planned) - set(paths))
+    registered = registered_paths(previous)
+    paths += sorted((registered & planned) - set(paths))
+    # Of two files with the same content only the first is read, and that must stay the one that the page cites.
+    paths.sort(key=lambda path: path not in registered)
     classification = previous["sources"][0]["classification"] if previous["sources"] else "private"
     current, skipped = register_files(plan, entry, paths, git, classification, previous["context"])
     known = {(source["root_id"], source["relative_path"]): source for source in previous["sources"]}
     sources = []
     for source in current["sources"]:
         old = known.get((source["root_id"], source["relative_path"]))
+        if old is not None and old["classification"] == "private" and (
+                old["reader_label"] == Path(old["relative_path"]).stem):
+            # Earlier versions showed the name of a private file. The next page must not repeat it.
+            old = {**old, "reader_label": source["reader_label"]}
         if old is not None and old["sha256"] == source["sha256"]:
             source = old
         elif old is not None:
@@ -46,9 +55,29 @@ def _code(catalog: dict) -> dict[str, str]:
     return {source["relative_path"]: source["sha256"] for source in catalog["sources"] if source["kind"] != "document"}
 
 
+def _same_text(old: dict, current: dict, source: dict) -> bool:
+    """Tell whether only the line endings of a file differ, for example after a checkout with other Git settings."""
+    data = (Path(current["roots"][source["root_id"]]) / source["relative_path"]).read_bytes().replace(b"\r\n", b"\n")
+    return old["sha256"] in {hashlib.sha256(body).hexdigest() for body in (data, data.replace(b"\n", b"\r\n"))}
+
+
+def _doubts(folder: Path, page: dict) -> list[str]:
+    """Return the rules that an unfinished pass had to check again although their files did not change."""
+    if (folder / "updated.json").is_file():
+        return []
+    try:
+        named = json.loads((folder / "recheck.json").read_text(encoding="utf-8"))
+        if read_json(folder / "open.json")["snapshot_id"] != page["snapshot_id"]:
+            return []
+    except (KeyError, OSError, ValueError):
+        return []
+    return [name for name in named if name in page["dependencies"]["claims"]] if isinstance(named, list) else []
+
+
 def _pages(plan: dict, work: Path, kb_root: Path, checked: dict) -> Iterator[dict]:
     """Compare every published page with the current files of its area."""
     active, planned, git = active_snapshots(kb_root), planned_paths(checked), checked_out(Path(plan["code_root"]))
+    marked = {row["snapshot_id"] for row in read_status(kb_root) or [] if row["affected_claim_ids"]}
     for entry, assigned in zip(plan["capabilities"], checked["capabilities"], strict=True):
         name = entry["id"]
         if name not in active:
@@ -66,10 +95,15 @@ def _pages(plan: dict, work: Path, kb_root: Path, checked: dict) -> Iterator[dic
         changes = detect_changes(previous, current, dependencies, document_blocks(current))
         before = {source["id"]: source["relative_path"] for source in previous["sources"]}
         after = {source["id"]: source["relative_path"] for source in current["sources"]}
+        old, folder = {source["id"]: source for source in previous["sources"]}, work / name / UPDATING
+        edited = {source["id"] for source in current["sources"] if source["id"] in changes["changed"]
+                  and not _same_text(old[source["id"]], current, source)}
         yield {"id": name, "snapshot_id": active[name], "records": records, "previous": previous, "current": current,
                "dependencies": dependencies, "draft": draft, "review": review, "changes": changes, "skipped": skipped,
-               "register": register,
-               "files": {"changed": sorted(after[key] for key in changes["changed"]),
+               "register": register, "folder": folder,
+               # Readers still see its marks, also when the change behind them was undone.
+               "unfinished": active[name] in marked or folder.is_dir() and not (folder / "updated.json").is_file(),
+               "files": {"changed": sorted(after[key] for key in edited),
                          "removed": sorted(before[key] for key in changes["removed"]),
                          "added": sorted(after[key] for key in changes["added"])}}
 
@@ -82,35 +116,47 @@ def _changed_bytes(page: dict) -> int:
     return total
 
 
-def find_changes(plan: dict, work: Path, kb_root: Path) -> dict:
-    """List changed, removed and new files with the rules that they concern. Nothing is written."""
+def find_changes(plan: dict, work: Path, kb_root: Path, recheck: dict[str, list[str]] | None = None) -> dict:
+    """List changed, removed and new files with the rules that they concern. Nothing is written.
+
+    `recheck` names rules that somebody called wrong; their pages count as changed.
+    """
+    recheck = recheck or {}
     check_work_folder(plan, work)
     checked = check_plan(plan)
-    areas, unchanged, missing, sizes = [], [], [], []
+    areas, unchanged, unfinished, missing, sizes = [], [], [], [], []
     code_changed = bool(checked["unassigned"]["files"])
     for page in _pages(plan, work, kb_root, checked):
         if "without_records" in page:
             missing.append(page["id"])
-        elif not any(page["files"].values()):
+            continue
+        doubted = sorted({*recheck.get(page["id"], ()), *_doubts(page["folder"], page)})
+        if page["unfinished"]:
+            unfinished.append(page["id"])
+        if not any(page["files"].values()) and not doubted:
             unchanged.append(page["id"])
         else:
             code_changed |= _code(page["previous"]) != _code(page["current"])
             sizes.append(_changed_bytes(page))
-            areas.append({"id": page["id"], **page["files"], "affected_rules": page["changes"]["affected_claim_ids"],
+            affected = sorted({*page["changes"]["affected_claim_ids"], *doubted})
+            areas.append({"id": page["id"], **page["files"], "affected_rules": affected,
                           "rules": len(page["review"]["approved_claim_ids"]),
                           **({"skipped": page["skipped"]} if page["skipped"] else {})})
     # Git decides which files belong to the project, so a new document can stay unseen until it is added there.
     folder = plan["document_root"]
-    not_in_git = check_folder(Path(plan["code_root"]), Path(folder))["not_in_git"] if folder is not None else []
-    found = areas or any(checked["unassigned"].values()) or checked["unmatched"] or not_in_git
+    documents = check_folder(Path(plan["code_root"]), Path(folder)) if folder is not None else {}
+    not_in_git = documents.get("not_in_git", [])
+    found = (areas or unfinished or any(checked["unassigned"].values()) or checked["unmatched"] or checked["unreadable"]
+             or not_in_git)
+    planned_areas = {entry["id"] for entry in plan["capabilities"]}
     return {"schema": SCHEMA, "status": "changed" if found else "unchanged", "areas": areas, "unchanged_areas": unchanged,
-            "new_files": checked["unassigned"], "missing_paths": checked["unmatched"], "documents_not_in_git": not_in_git,
+            "unfinished_areas": unfinished, "new_files": checked["unassigned"], "missing_paths": checked["unmatched"],
+            "unreadable_files": checked["unreadable"], "documents_not_in_git": not_in_git,
+            # These need a person, and they stay listed until somebody acts. So they alone do not count as a change.
+            "unread_documents": documents.get("unread", []),
+            "pages_outside_plan": sorted(active_snapshots(kb_root).keys() - planned_areas),
             "code_changed": code_changed, "estimate": estimate_update(sizes),
             **({"without_records": missing} if missing else {})}
-
-
-def _inputs(catalog: dict) -> set[tuple]:
-    return {(source["root_id"], source["relative_path"], source["sha256"]) for source in catalog["sources"]}
 
 
 def _obsolete(folder: Path, page: dict) -> bool:
@@ -121,7 +167,7 @@ def _obsolete(folder: Path, page: dict) -> bool:
         opened = validate(read_json(folder / "catalog.json"), "catalog")
         # Its author may have added files, so compare it with the current versions of its own files.
         return (read_json(folder / "open.json")["snapshot_id"] != page["snapshot_id"]
-                or _inputs(opened) != _inputs(page["register"](opened)[0]))
+                or source_versions(opened) != source_versions(page["register"](opened)[0]))
     except (OSError, ValueError):
         return True
 
@@ -135,6 +181,8 @@ def start_update(plan: dict, work: Path, kb_root: Path, graph: dict | None = Non
     recheck = recheck or {}
     checked = check_plan(plan)
     if checked["status"] != "ready":
+        if checked["unreadable"]:
+            raise ValueError(f"Files are missing or too large to read: {', '.join(checked['unreadable'][:5])}")
         raise ValueError("The plan is not ready; assign new files and remove missing paths first")
     check_work_folder(plan, work)
     if {*(only or ()), *recheck} - {entry["id"] for entry in plan["capabilities"]}:
@@ -145,21 +193,34 @@ def start_update(plan: dict, work: Path, kb_root: Path, graph: dict | None = Non
         if "without_records" in page:
             results.append({"id": name, "status": "without_records"})
             continue
-        doubted = recheck.get(name, [])
-        if not any(page["files"].values()) and not doubted:
+        folder, earlier = page["folder"], _doubts(page["folder"], page)
+        doubted, same_files = sorted({*recheck.get(name, ()), *earlier}), not any(page["files"].values())
+        if same_files and not doubted and not page["unfinished"]:
             results.append({"id": name, "status": "unchanged"})
             continue
-        if only is not None and name not in only and not doubted:
+        if only is not None and name not in only and name not in recheck:
             results.append({"id": name, "status": "later"})
             continue
-        folder = work / name / UPDATING
-        if folder.is_dir() and not _obsolete(folder, page):
-            _doubt(folder, doubted, page["dependencies"])
+        if same_files and not doubted:
+            # The change behind an earlier pass was undone, so the page is right again.
+            _mark(kb_root, page, page["changes"])
+            if folder.is_dir():
+                set_aside(folder)
+            results.append({"id": name, "status": "unchanged"})
+            continue
+        # A rule that is doubted later needs a new pass, because the author may already have finished this one.
+        if folder.is_dir() and doubted == earlier and not _obsolete(folder, page):
+            catalog = validate(read_json(folder / "catalog.json"), "catalog")
+            # An interruption may have come between opening the pass and marking its rules.
+            _mark(kb_root, page, detect_changes(page["previous"], catalog, page["dependencies"],
+                                                document_blocks(catalog), doubted))
             opened.append(name)
             results.append({"id": name, "status": "kept"})
             continue
         current = page["current"]
-        if _code(page["previous"]) != _code(current):
+        if not _code(current):
+            current = {**current, "map": None}
+        elif _code(page["previous"]) != _code(current):
             if graph is not None:
                 current = record_map(current, graph)
             elif current["map"] is not None:
@@ -168,14 +229,19 @@ def start_update(plan: dict, work: Path, kb_root: Path, graph: dict | None = Non
         changes = detect_changes(page["previous"], current, page["dependencies"], blocks, doubted)
         require_base(load_snapshot(kb_root, page["snapshot_id"])["manifest"], changes)
         _open(work, name, page, current, changes, doubted)
-        status = kb_root / "status.json"
-        update_status(kb_root, page["snapshot_id"], changes, file_digest(status) if status.is_file() else None,
-                      index_digest(kb_root), now())
+        _mark(kb_root, page, changes)
         opened.append(name)
         results.append({"id": name, "status": "started", "affected_rules": len(changes["affected_claim_ids"])})
     if opened:
         record_update(work, opened, at_once)
     return results
+
+
+def _mark(kb_root: Path, page: dict, changes: dict) -> None:
+    """Show readers which rules of the page need another check."""
+    status = kb_root / "status.json"
+    update_status(kb_root, page["snapshot_id"], changes, file_digest(status) if status.is_file() else None,
+                  index_digest(kb_root), now())
 
 
 def _doubt(folder: Path, claims: list[str], dependencies: dict) -> None:
@@ -195,8 +261,13 @@ def _open(work: Path, name: str, page: dict, current: dict, changes: dict, doubt
     # The old text of a code file is not kept, so nobody can say where its lines are now.
     unknown = {*changes["changed"], *changes["removed"]} - changes["document_blocks"].keys()
     affected = set(changes["affected_claim_ids"])
+    open_again = {claim["id"]: [entry for entry in claim["locator_refs"] if entry in lost or entry.split("#")[0] in unknown]
+                  for claim in draft["claims"] if claim["id"] in affected}
+    # The place of an edited paragraph stays, but the number of a removed one may now belong to other text.
+    edited = {reference for entry in changes["document_blocks"].values() for reference in entry["added"]}
     draft = {**draft, "source_manifest_digest": changes["current_manifest_digest"], "claims": [
-        {**claim, "locator_refs": [changes["relocated"].get(entry, entry) for entry in claim["locator_refs"]]}
+        {**claim, "locator_refs": [changes["relocated"].get(entry, entry) for entry in claim["locator_refs"]
+                                   if entry not in lost or entry in edited]}
         for claim in draft["claims"]]}
     paths = {source["id"]: source["relative_path"] for source in (*page["previous"]["sources"], *current["sources"])}
     # Whoever misread a source once may have misread it elsewhere on the page.
@@ -216,8 +287,7 @@ def _open(work: Path, name: str, page: dict, current: dict, changes: dict, doubt
             "files": {kind: {key: paths[key] for key in changes[kind]} for kind in ("changed", "added", "removed")},
             "document_blocks": changes["document_blocks"],
             "affected_claims": [{**{key: claim[key] for key in ("id", "text", "locator_refs")},
-                                 "changed_locators": [
-                                     entry for entry in claim["locator_refs"] if entry in lost or entry.split("#")[0] in unknown]}
+                                 "changed_locators": open_again[claim["id"]]}
                                 for claim in draft["claims"] if claim["id"] in affected],
             "nearby_claims": [{"id": claim["id"], "text": claim["text"]} for claim in draft["claims"] if claim["id"] in nearby]})
         _doubt(working, doubted, page["dependencies"])

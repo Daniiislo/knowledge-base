@@ -51,6 +51,16 @@ class DocumentsTest(KnowledgeWorkspace):
         self.assertIn("copy.txt", self.reasons(result)["good.md"])
         self.assertTrue(all(row["action"] for row in result["unread"]))
 
+    def test_files_that_git_ignores_are_not_offered_for_git(self):
+        self.put(".gitignore", "packages/\ndraft.md\n")
+        for name in ("rules.md", "draft.md", "packages/tool/README.md"):
+            self.put(name)
+        self.track("rules.md", ".gitignore")
+        result = documents.check_folder(self.code, self.code)
+        self.assertEqual((result["readable"], result["not_in_git"], result["ignored_by_git"]),
+                         (["rules.md"], [], ["draft.md", "packages"]))
+        self.assertEqual(documents.check_folder(self.code, self.code / "packages/tool")["ignored_by_git"], ["."])
+
     def test_private_folder_needs_no_git(self):
         private = self.root / "private"
         self.put("rules.md", root=private)

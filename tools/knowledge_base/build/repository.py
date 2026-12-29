@@ -25,7 +25,7 @@ from tools.knowledge_base.update.freshness import apply_proposal, compare_update
 from tools.knowledge_base.publish.confirmations import carry_confirmations, read_confirmations
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, build_snapshot, check_review, create_snapshot, index_digest, linked_snapshots, make_staging_dir,
-    verify_snapshot,
+    refuse_private_text, verify_snapshot,
 )
 from tools.knowledge_base.read.points import disputed_rules, list_points, rejection_reasons
 from tools.knowledge_base.read.review_page import render_review_page
@@ -93,10 +93,12 @@ def register_files(plan: dict, entry: dict, paths: list[tuple[str, str]], git: t
             version = revision if clean else f"{revision[:12]} with local content {digest[:12]}"
         if kind == "documents":
             documents.add(digest)
-        sources.append({"id": _source_id(f"{root_id}/{path}"),
-                        "kind": "document" if kind == "documents" else source_kind(path), "root_id": root_id,
+        form = "document" if kind == "documents" else source_kind(path)
+        # Readers see this label. A private file must not give away its name, not even without the suffix.
+        label = Path(path).stem if classification == "reader_approved" else f"Private {form}"
+        sources.append({"id": _source_id(f"{root_id}/{path}"), "kind": form, "root_id": root_id,
                         "relative_path": path, "sha256": digest, "version": version,
-                        "classification": classification, "reader_label": Path(path).stem})
+                        "classification": classification, "reader_label": label})
     return check_scope(validate({**catalog, "sources": sources}, "catalog")), skipped
 
 
@@ -115,6 +117,17 @@ def check_work_folder(plan: dict, work: Path) -> None:
     private_output(work / "x", {"roots": dict(enumerate(roots))})
 
 
+def _keeps_names_hidden(work: Path) -> bool:
+    """Tell whether an earlier area of this knowledge base was built with hidden file names."""
+    for path in work.glob("*/catalog.json"):
+        try:
+            if any(source["classification"] == "private" for source in validate(read_json(path), "catalog")["sources"]):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def start_build(plan: dict, work: Path, classification: str, context: dict | None = None,
                 graph: dict | None = None, only: list[str] | None = None, at_once: int | None = None) -> list[dict]:
     """Create one work folder per capability with its catalog, document extracts, and overview packet.
@@ -125,6 +138,9 @@ def start_build(plan: dict, work: Path, classification: str, context: dict | Non
     if checked["status"] != "ready":
         raise ValueError("The plan is not ready; run check-plan and resolve what it reports")
     check_work_folder(plan, work)
+    if _keeps_names_hidden(work):
+        # The user decided this once for the whole knowledge base, so an area that is added later follows it.
+        classification = "private"
     chosen = choose_areas(work, [entry["id"] for entry in plan["capabilities"]], only, at_once)
     git, results = checked_out(Path(plan["code_root"])), []
     for entry, assigned in zip(plan["capabilities"], checked["capabilities"], strict=True):
@@ -166,11 +182,11 @@ def start_build(plan: dict, work: Path, classification: str, context: dict | Non
 
 def _open_folder(work: Path, name: str) -> Path:
     """Return the folder where the next draft of this capability belongs."""
-    for reopened, marker in _FINISHED.items():
-        folder = work / name / reopened
-        if folder.is_dir() and not (folder / marker).is_file():
-            return folder
-    return work / name
+    unfinished = [folder for reopened, marker in _FINISHED.items()
+                  if (folder := work / name / reopened).is_dir() and not (folder / marker).is_file()]
+    # A pass that failed must not hide a later one that still has work to do.
+    unfinished.sort(key=lambda folder: (folder / "failed.json").is_file())
+    return unfinished[0] if unfinished else work / name
 
 
 def set_aside(folder: Path) -> None:
@@ -232,7 +248,7 @@ def active_snapshots(kb_root: Path) -> dict[str, str]:
     return {read_json(kb_root / "snapshots" / name / "manifest.json")["capability_id"]: name for name in names}
 
 
-def _inputs(catalog: dict) -> set[tuple]:
+def source_versions(catalog: dict) -> set[tuple]:
     return {(source["root_id"], source["relative_path"], source["sha256"]) for source in catalog["sources"]}
 
 
@@ -266,7 +282,7 @@ def _progress(folder: Path, current: dict | None, reopened: str | None = None,
         catalog = load_catalog(folder / "catalog.json")
     except (OSError, ValueError):
         catalog = None
-    if catalog is None or current is None or _inputs(catalog) != _inputs(current):
+    if catalog is None or current is None or source_versions(catalog) != source_versions(current):
         return step("restart", "The sources or the plan of this capability changed after its build started")
 
     number = latest_draft(folder)
@@ -336,7 +352,8 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
             snapshot = active[entry["id"]]
             records = work / entry["id"] / "published" / snapshot
             published = {"snapshot_id": snapshot, **({"records": str(records)} if records.is_dir() else {})}
-            if reopened is None:
+            # Without records nobody can update the page. An area that was started again then replaces it.
+            if reopened is None and ("records" in published or not (folder / "catalog.json").is_file()):
                 capabilities.append({"id": entry["id"], "next": "done", **published})
                 continue
         if run is not None and entry["id"] not in run["areas"] and not folder.is_dir():
@@ -358,7 +375,7 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
         if published and progress["next"] in ("failed", "restart"):
             # Readers keep the reviewed page that they already have. Its folder holds the records of that page, so the
             # run never asks to start it again.
-            progress = {"next": "done", "update_failed" if reopened == UPDATING else "settling_failed":
+            progress = {"next": "done", "settling_failed" if reopened == SETTLING else "update_failed":
                         progress["detail"] if progress["next"] == "failed" else
                         "Its sources changed during the pass; update the page"}
         capabilities.append({"id": entry["id"], **published, **({"reopened": reopened} if reopened else {}), **progress})
@@ -370,6 +387,8 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
 def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
     """Export and activate every capability whose review is complete, one after another."""
     results = []
+    # Each new page carries the decisions on, so a damaged file has to be repaired before the first one.
+    read_confirmations(kb_root)
     for entry in build_status(plan, work, kb_root)["capabilities"]:
         if entry["next"] != "publish":
             continue
@@ -391,7 +410,8 @@ def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
                 create_snapshot(draft, catalog, review, kb_root / "snapshots")
             if active_snapshots(kb_root).get(entry["id"]) != name:
                 activate_snapshot(kb_root, name, index_digest(kb_root))
-                confirm_status(kb_root, read_json(kb_root / "snapshots" / name / "manifest.json"))
+            # Also a page that was found right as it is loses its marks.
+            confirm_status(kb_root, read_json(kb_root / "snapshots" / name / "manifest.json"))
             carry_confirmations(kb_root, entry["id"])
             if folder.name in _FINISHED:
                 write_record(folder / _FINISHED[folder.name], {"schema": SCHEMA, "snapshot_id": name})
@@ -443,6 +463,13 @@ def points_for_person(work: Path, kb_root: Path) -> dict:
     """List what only a person can settle in the published pages."""
     rules, missing = _published_rules(work, kb_root.resolve(strict=True))
     return {**list_points(rules, read_confirmations(kb_root)), **({"without_records": missing} if missing else {})}
+
+
+def refuse_private_words(work: Path, kb_root: Path, areas: set[str], words: list[str]) -> None:
+    """The words of a person are shared like a page, so they must keep the same things private."""
+    for catalog, draft, *_ in _published_rules(work, kb_root.resolve(strict=True))[0]:
+        if draft["capability_id"] in areas:
+            refuse_private_text(catalog, words)
 
 
 def disputed_by_rule(work: Path, kb_root: Path) -> dict[tuple[str, str], dict]:
