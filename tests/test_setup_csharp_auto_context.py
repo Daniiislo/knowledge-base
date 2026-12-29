@@ -28,8 +28,8 @@ class SetupCsharpAutoContextTest(unittest.TestCase):
                 encoding="utf-8",
             )
             subprocess.run(["git", "-C", str(repo), "add", "src"], check=True)
-            runner = Path(_PLUGIN) / "skills/setup/run.py"
-            args = [sys.executable, "-I", "-S", str(runner), "--repo", str(repo), "--allow", "src"]
+            runner = Path(_PLUGIN) / "skills/init/run.py"
+            args = [sys.executable, "-I", "-S", str(runner), "map", "--repo", str(repo), "--allow", "src"]
 
             def run(*extra):
                 return subprocess.run([*args, *extra], text=True, capture_output=True, timeout=90)

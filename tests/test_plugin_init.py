@@ -16,7 +16,7 @@ class PluginInitTest(unittest.TestCase):
     def run_launcher(self, launcher, repo, *options):
         # Use the invocation documented by the shared skill, not the library API.
         return subprocess.run(
-            [sys.executable, "-I", "-S", str(launcher), "--repo", str(repo), "--allow", "src", *options],
+            [sys.executable, "-I", "-S", str(launcher), "map", "--repo", str(repo), "--allow", "src", *options],
             capture_output=True, text=True, timeout=60,
         )
 

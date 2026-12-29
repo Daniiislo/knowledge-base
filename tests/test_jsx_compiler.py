@@ -230,7 +230,7 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
         import tempfile
         plugin = os.environ.get("KB_TEST_JSX_PLUGIN")
         if not plugin:
-            self.skipTest("Stage a JS/TS-only preview bundle")
+            self.skipTest("Stage a JS/TS-only bundle")
         launcher = Path(plugin) / "skills/init/run.py"
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
@@ -240,7 +240,7 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
             env = os.environ | {"PATH": str(Path(git).parent),
                                 "NODE_OPTIONS": "--require invalid-and-untrusted"}
             result = subprocess.run(
-                [sys.executable, "-I", "-S", str(launcher), "--repo", str(repo), "--allow", "src"],
+                [sys.executable, "-I", "-S", str(launcher), "map", "--repo", str(repo), "--allow", "src"],
                 capture_output=True, text=True, check=False, env=env,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -254,7 +254,7 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
         import tempfile
         plugin = os.environ.get("KB_TEST_INIT_PLUGIN")
         if not plugin:
-            self.skipTest("Stage the C#-only preview bundle")
+            self.skipTest("Stage the C#-only bundle")
         plugin_path = Path(plugin)
         if (plugin_path / "engine/jsx-compiler").exists():
             self.skipTest("Requires a C#-only bundle")
@@ -263,11 +263,11 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
             repo = scratch / "repo"
             _fixture(repo)
             result = subprocess.run(
-                [sys.executable, "-I", "-S", str(plugin_path / "skills/init/run.py"),
+                [sys.executable, "-I", "-S", str(plugin_path / "skills/init/run.py"), "map",
                  "--repo", str(repo), "--allow", "src", "--cache", str(scratch / "cache")],
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 1)
             self.assertIn("typescript", result.stderr)
-            self.assertIn("Run kb:setup first", result.stderr)
+            self.assertIn("No approved runtime artifact", result.stderr)
             self.assertFalse((repo / "docs/kb/source-map.json").exists())

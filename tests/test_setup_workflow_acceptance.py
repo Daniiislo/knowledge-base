@@ -47,7 +47,7 @@ def _status(repo):
 
 
 def _setup(plugin, repo, cache, *, allow=("src",), exclude=("src/ignored",), approve=None):
-    command = [sys.executable, "-I", "-S", str(plugin / "skills/setup/run.py"),
+    command = [sys.executable, "-I", "-S", str(plugin / "skills/init/run.py"), "map",
                "--repo", str(repo), "--cache", str(cache)]
     for argument, paths in (("--allow", allow), ("--exclude", exclude)):
         for path in paths:

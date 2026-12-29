@@ -747,7 +747,7 @@ class SetupSupportWorkflowTest(unittest.TestCase):
     def run_setup(self, allow, *extra, supports_projects=True, supports_compilation_support=True):
         subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True, capture_output=True)
         argv = ["--repo", str(self.repo), *(f"--allow={a}" for a in allow), *extra]
-        _, args = workflow._args("setup", argv)
+        _, args = workflow._args(argv)
         inputs = workflow.Inputs(
             self.plugin, self.repo, self.cache,
             tuple(sorted(set(args.allow))), tuple(sorted(set(args.exclude))),
@@ -764,7 +764,7 @@ class SetupSupportWorkflowTest(unittest.TestCase):
               patch("tools.source_map.adapters.dotnet.csharp.roslyn.accepts_compilation_support", return_value=supports_compilation_support),
               patch.object(installer, "_open_registry", side_effect=AssertionError("network")),
               redirect_stdout(out)):
-            code = workflow._execute("setup", args, inputs, self.program)
+            code = workflow._execute(args, inputs, self.program)
         lines = out.getvalue().splitlines()
         return SimpleNamespace(code=code, plan=json.loads(lines[-1]) if lines else None)
 
@@ -827,13 +827,13 @@ class SetupSupportWorkflowTest(unittest.TestCase):
             return real_open(self_path, *a, **kw)
 
         argv = ["--repo", str(self.repo), "--allow=App", f"--csharp-context={manifest}"]
-        _, args = workflow._args("setup", argv)
+        _, args = workflow._args(argv)
         inputs = workflow.Inputs(self.plugin, self.repo, self.cache, ("App",), (), None, manifest)
         with (patch.object(Path, "open", spy_open),
               patch.object(Path, "home", return_value=self.home),
               patch("tools.source_map.adapters.dotnet.csharp.roslyn.accepts_project_context", return_value=True)):
             with self.assertRaisesRegex(ValueError, "compilation-support scope"):
-                workflow._execute("setup", args, inputs, self.program)
+                workflow._execute(args, inputs, self.program)
         self.assertEqual(opened, [])
 
     def test_workflow_manifest_accepts_valid_support_subset_without_reading_uncompiled_files(self):
@@ -1227,7 +1227,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
 
         def run_wf(*extra):
             argv = ["--repo", str(self.repo), "--allow=App", "--allow=TargetLib", "--support-allow=Core", *extra]
-            _, args = workflow._args("setup", argv)
+            _, args = workflow._args(argv)
             inputs = workflow.Inputs(
                 plugin, self.repo, cache,
                 tuple(sorted(set(args.allow))), tuple(sorted(set(args.exclude))),
@@ -1240,7 +1240,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
                   patch.dict(requirements._BUNDLE_PROBES, roslyn=("roslyn", lambda _: options, lambda _: options)),
                   patch.object(installer, "_open_registry", side_effect=AssertionError("network")),
                   redirect_stdout(out)):
-                code = workflow._execute("setup", args, inputs, self.root)
+                code = workflow._execute(args, inputs, self.root)
             return code, out.getvalue().splitlines()
 
         code1, lines1 = run_wf()
@@ -1294,7 +1294,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
 
         def run_wf(*extra):
             argv = ["--repo", str(self.repo), "--allow=App", "--support-allow=Core", *extra]
-            _, args = workflow._args("setup", argv)
+            _, args = workflow._args(argv)
             inputs = workflow.Inputs(
                 plugin, self.repo, cache,
                 tuple(sorted(set(args.allow))), tuple(sorted(set(args.exclude))),
@@ -1307,7 +1307,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
                   patch.dict(requirements._BUNDLE_PROBES, roslyn=("roslyn", lambda _: options, lambda _: options)),
                   patch.object(installer, "_open_registry", side_effect=AssertionError("network")),
                   redirect_stdout(out)):
-                code = workflow._execute("setup", args, inputs, self.root)
+                code = workflow._execute(args, inputs, self.root)
             return code, out.getvalue().splitlines()
 
         code1, lines1 = run_wf()

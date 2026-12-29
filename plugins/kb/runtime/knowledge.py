@@ -27,7 +27,7 @@ def main(plugin: Path, argv: list[str] | None = None) -> int:
         if not sys.flags.isolated or not sys.flags.no_site:
             raise ValueError("Start the installed runner with Python -I -S")
         if sys.version_info[:2] != (3, 14):
-            raise ValueError("This preview requires Python 3.14")
+            raise ValueError("The knowledge commands require Python 3.14")
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(_engine(plugin)))
         from tools.knowledge_base.__main__ import build_parser, main as knowledge

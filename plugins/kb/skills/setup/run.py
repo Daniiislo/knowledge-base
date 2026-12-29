@@ -12,4 +12,4 @@ if __name__ == "__main__":
     sys.path.insert(0, str(plugin))
     from runtime.workflow import main
 
-    raise SystemExit(main("setup", plugin))
+    raise SystemExit(main(plugin))

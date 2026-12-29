@@ -116,7 +116,7 @@ class StagedPluginTest(KnowledgeWorkspace):
         environment = {**os.environ, "USERPROFILE": str(home), "HOME": str(home)}
 
         def setup(*extra):
-            return launch(self.plugin, "setup", "--repo", repo, "--allow", "App", "--allow", "Other",
+            return launch(self.plugin, "init", "map", "--repo", repo, "--allow", "App", "--allow", "Other",
                           "--cache", self.root / "cache", *extra, env=environment)
 
         planned = setup()
@@ -296,7 +296,7 @@ class StagedPluginTest(KnowledgeWorkspace):
         existing = self.code / "docs/kb/source-map.json"
         existing.parent.mkdir(parents=True)
         existing.write_text("owner content", encoding="utf-8")
-        result = launch(self.plugin, "init", "--repo", self.code, "--allow", "src")
+        result = launch(self.plugin, "init", "map", "--repo", self.code, "--allow", "src")
         self.assertEqual((result.returncode, existing.read_text(encoding="utf-8")), (1, "owner content"))
         self.assertIn("already exists", result.stderr)
 
