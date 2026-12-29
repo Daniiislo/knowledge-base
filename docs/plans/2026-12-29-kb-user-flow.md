@@ -102,4 +102,5 @@ Approval of this plan covers these runs. One failed build may be repeated once; 
 - The whole-flow run used more than its 0.7 million tokens. A second whole build was not made.
 - The owner accepted part 1, the extra tokens included, and approved one pull request for parts 1, 2 and step 3.2, with commits during the work and a code review before the pull request.
 - Steps 2.1 to 2.5 and 3.2 are done. [The report](../reports/2026-12-29-kb-user-flow-part-2.md) holds the evidence. The manual commands of `curate` are gone, because `find-changes` and `start-update` replace them.
-- Next: after the merge, build the runtime packages (3.1) and the candidate (3.3), then test the installation in both hosts (3.4). The merge and the publication need the owner's go-ahead.
+- The owner approved the merge and the publication. Version 0.3.0 is published and installs from GitHub in both hosts; [the report](../reports/2026-12-29-kb-user-flow-part-2.md#release-030) lists what was checked. Two parts of the plan were not done: the compile reference list of 3.1, and the full run of `init`, `ask` and `update` in both hosts of 3.4.
+- Next: run the whole flow of the published version in Codex and in Claude Code.

@@ -2,7 +2,7 @@
 
 [Bản tiếng Anh](ROADMAP.md) · [Thiết kế sản phẩm](PRODUCT_DESIGN.vi.md) · [Quyết định kiến trúc](decisions/2026-12-16-kb-build-storage-and-access.vi.md)
 
-**Trạng thái, 2026-12-29:** bản 0.3.0 đang được phát triển và chưa phát hành. Bản này có `kb:init`, `kb:ask` và `kb:update`, bao phủ phần engine của các mốc 2 đến 4 cho KB nằm trong chính repo. Chúng đã được thử với một [dự án giả lập](reports/2026-12-29-kb-user-flow-part-2.vi.md) và, riêng phần dựng và hỏi, với một [repo công khai](reports/2026-12-27-whole-repository-kb.vi.md). Còn mở: cài từ GitHub trên cả hai host, đọc KB qua URL, và nghiệm thu trên dự án thật. [Đặc tả luồng người dùng](specs/2026-12-29-kb-user-flow.vi.md) thay cho lối vào riêng cho tài liệu ở mốc 3 và việc một người duyệt từng trang.
+**Trạng thái, 2026-12-29:** bản 0.3.0 đã phát hành dưới dạng preview cho Windows. Bản này có `kb:init`, `kb:ask` và `kb:update`, bao phủ phần engine của các mốc 2 đến 4 cho KB nằm trong chính repo. Chúng đã được thử với một [dự án giả lập](reports/2026-12-29-kb-user-flow-part-2.vi.md) và, riêng phần dựng và hỏi, với một [repo công khai](reports/2026-12-27-whole-repository-kb.vi.md). Bản này cài được từ GitHub trên cả hai host, và `about` cùng `ask` đã chạy trong Claude Code. Còn mở: chạy các lệnh của bản này trong một phiên Codex, đọc KB qua URL, và nghiệm thu trên dự án thật. [Đặc tả luồng người dùng](specs/2026-12-29-kb-user-flow.vi.md) thay cho lối vào riêng cho tài liệu ở mốc 3 và việc một người duyệt từng trang.
 
 Bản đầu cần giúp agent tìm đúng code, giải thích quy tắc có dẫn chứng và dùng được KB đã cập nhật trong phiên mới. Cùng một plugin đóng gói `init` để tạo KB và `ask` để đọc. Bốn mốc dưới đây xác định phần cần xây và cách kiểm chứng.
 
@@ -15,7 +15,7 @@ Bản đầu cần giúp agent tìm đúng code, giải thích quy tắc có d�
 
 ## 1. Marketplace và plugin
 
-**Trạng thái:** Repo phân phối đã public. Đã xác nhận cài và gọi `about` trong Codex. Claude Code chưa kiểm tra nên mốc này vẫn mở.
+**Trạng thái:** Repo phân phối đã public. Đã xác nhận cài và gọi `about` trong Codex. Bản 0.3.0 cũng đã được cài từ GitHub trong Claude Code, và `about` đã chạy ở đó.
 
 1. Duy trì hai mục marketplace và hai manifest theo host trong cùng repo GitHub, trỏ tới cùng gói `kb` và skill `about`.
 2. Kiểm tra cấu trúc gói của cả hai host và tài liệu cài đặt. `about` không đọc source, chạy lệnh hay ghi file trong project.
@@ -66,4 +66,4 @@ Kiến trúc cần lưu ý: [Tạo quy tắc nghiệp vụ từ code](decisions/
 - Kiểm chứng riêng việc cài, sinh KB, tra cứu local/từ xa và cập nhật. Fixture dùng cho kiểm tra nhỏ, không thay cho thử nghiệm trên project đã duyệt.
 - Không đưa code, tài liệu, thông tin đăng nhập, log hay KB của project đích vào repo phân phối public. Chỉ dùng đầu vào, nơi lưu, công cụ và model đã được duyệt.
 - Tên ngắn cho URL, MCP dùng chung, S3 hoặc object storage khác, vector search và lịch curator là phần mở rộng tùy nhu cầu. Không bắt buộc repo Git thứ hai.
-- Tiếp theo: kiểm tra Claude Code bằng cách cài plugin và gọi skill. Trước khi quét hoặc ingest, chốt project, module, bộ phân tích, nguồn, quyền và host thử nghiệm.
+- Tiếp theo: chạy `init`, `ask` và `update` của bản đã phát hành trên cả hai host. Trước khi quét hoặc ingest, chốt project, module, bộ phân tích, nguồn, quyền và host thử nghiệm.

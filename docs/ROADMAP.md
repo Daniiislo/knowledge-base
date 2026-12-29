@@ -2,7 +2,7 @@
 
 [Product design](PRODUCT_DESIGN.md) · [Architecture decisions](decisions/2026-12-16-kb-build-storage-and-access.md) · [Vietnamese](ROADMAP.vi.md)
 
-**Status, 2026-12-29:** version 0.3.0 is in development and not published. It contains `kb:init`, `kb:ask` and `kb:update`, which cover the engine work of milestones 2 to 4 for a KB inside its repository. They were tested with a [synthetic project](reports/2026-12-29-kb-user-flow-part-2.md) and, for building and asking, with a [public repository](reports/2026-12-27-whole-repository-kb.md). Still open: the installation from GitHub in both hosts, reading a KB by URL, and acceptance on a real project. The [user flow specification](specs/2026-12-29-kb-user-flow.md) replaces the separate entry point for documents in milestone 3 and the approval of every page by a person.
+**Status, 2026-12-29:** version 0.3.0 is published as a preview for Windows. It contains `kb:init`, `kb:ask` and `kb:update`, which cover the engine work of milestones 2 to 4 for a KB inside its repository. They were tested with a [synthetic project](reports/2026-12-29-kb-user-flow-part-2.md) and, for building and asking, with a [public repository](reports/2026-12-27-whole-repository-kb.md). It installs from GitHub in both hosts, and `about` and `ask` ran in Claude Code. Still open: running the commands of this version in a Codex session, reading a KB by URL, and acceptance on a real project. The [user flow specification](specs/2026-12-29-kb-user-flow.md) replaces the separate entry point for documents in milestone 3 and the approval of every page by a person.
 
 The first release should let an agent locate code, explain a rule from cited evidence, and answer from an updated KB in a fresh session. One plugin bundles `init` to build the KB and `ask` to read it. The four milestones below specify what to build and how to verify it.
 
@@ -15,7 +15,7 @@ The first release should let an agent locate code, explain a rule from cited evi
 
 ## 1. Marketplace and plugin
 
-**Status:** The distribution repository is public. Codex installation and `about` invocation have been verified. Claude Code verification is pending; the milestone remains open.
+**Status:** The distribution repository is public. Codex installation and `about` invocation have been verified. Version 0.3.0 was also installed from GitHub in Claude Code, and `about` ran there.
 
 1. Maintain both marketplace entries and host manifests in the same GitHub repo, pointing to one `kb` package and its shared `about` skill.
 2. Validate both package layouts and document the two installation paths. `about` performs no source reads, commands, or project writes.
@@ -64,4 +64,4 @@ Future architecture: [Business rules from source code](decisions/2026-12-17-kb-b
 - Verify installation, generation, local and remote retrieval, and curation separately. Fixtures support focused checks, not pilot acceptance.
 - Keep downstream source, documents, credentials, logs, and KB artifacts out of the public distribution repository. Use only approved inputs, destinations, tools, and models.
 - Project aliases, a shared MCP service, S3 or other object storage, vector search, and scheduled curation are optional extensions. A second Git repo is not required.
-- Next: verify Claude Code installation and invocation. Before any scanning or ingestion, confirm the pilot project, module, language adapter, sources, permissions, and host.
+- Next: run `init`, `ask` and `update` of the published version in both hosts. Before any scanning or ingestion, confirm the pilot project, module, language adapter, sources, permissions, and host.

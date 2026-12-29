@@ -33,11 +33,10 @@ You can write what you want after the command, for example:
 
 | Where | What works |
 | --- | --- |
-| Published version 0.2.0, Codex on Windows | Only source maps, for C#, JavaScript and TypeScript, with other command names |
-| Version 0.3.0, not published yet | All commands above. This guide describes it. |
+| Version 0.3.0, a preview for Codex and Claude Code | All commands above. This guide describes it. |
 | A clone of this repository, on any system | The map commands from the command line, also for Go. See [Use a clone](#use-a-clone). |
 
-A plugin that is installed straight from the source folder has no engine. Its commands then stop with "engine is missing". This is what Claude Code installs until version 0.3.0 is published.
+A plugin that is installed straight from the source folder has no engine. Its commands then stop with "engine is missing".
 
 ## Install
 
@@ -136,7 +135,7 @@ Run `kb:view`. Open the page in a browser:
 
 ## Use a clone
 
-Use this for Go, for macOS and Linux, or to try the commands before the next release. The examples use a Unix shell.
+Use this for Go, for macOS and Linux, or to try changes that are not released yet. The examples use a Unix shell.
 
 ```bash
 KB=/path/to/knowledge-base       # your clone of this repository

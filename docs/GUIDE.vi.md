@@ -33,11 +33,10 @@ Bạn viết điều mình muốn ngay sau lệnh, ví dụ:
 
 | Ở đâu | Dùng được gì |
 | --- | --- |
-| Bản đã phát hành 0.2.0, Codex trên Windows | Chỉ có source map, cho C#, JavaScript và TypeScript, với tên lệnh khác |
-| Bản 0.3.0, chưa phát hành | Mọi lệnh ở trên. Hướng dẫn này mô tả bản đó. |
+| Bản 0.3.0, bản preview cho Codex và Claude Code | Mọi lệnh ở trên. Hướng dẫn này mô tả bản đó. |
 | Bản clone của repo này, trên mọi hệ điều hành | Các lệnh về map chạy từ dòng lệnh, có cả Go. Xem [Dùng bản clone](#dùng-bản-clone). |
 
-Plugin cài thẳng từ thư mục mã nguồn thì không có engine. Khi đó các lệnh dừng lại với thông báo "engine is missing". Đây là thứ Claude Code cài được cho đến khi bản 0.3.0 phát hành.
+Plugin cài thẳng từ thư mục mã nguồn thì không có engine. Khi đó các lệnh dừng lại với thông báo "engine is missing".
 
 ## Cài đặt
 
@@ -136,7 +135,7 @@ Chạy `kb:view`. Mở trang bằng trình duyệt:
 
 ## Dùng bản clone
 
-Dùng cách này cho Go, cho macOS và Linux, hoặc để thử các lệnh trước bản phát hành tiếp theo. Các ví dụ dùng shell kiểu Unix.
+Dùng cách này cho Go, cho macOS và Linux, hoặc để thử những thay đổi chưa phát hành. Các ví dụ dùng shell kiểu Unix.
 
 ```bash
 KB=/path/to/knowledge-base       # bản clone của repo này

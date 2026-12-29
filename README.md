@@ -23,7 +23,7 @@ The project must be a Git repository. The source map covers C#, JavaScript and T
 
 ## Install
 
-> **Version 0.3.0 is not published yet.** This page describes it. Until then, the marketplace installs version 0.2.0 in Codex, which only creates source maps, and Claude Code gets a plugin without its engine.
+> The current version is [0.3.0](https://github.com/Daniiislo/knowledge-base/releases/tag/v0.3.0), a preview for Windows. If you have version 0.2.0 in Codex, remove the plugin and its marketplace as in [Remove](#remove), then install again.
 
 Codex, in a terminal:
 
