@@ -33,7 +33,7 @@ def estimate(sizes: list[int]) -> dict:
             choices.append({"at_once": at_once, "minutes": needed * _MINUTES_PER_AREA})
             rounds = needed
     return {"areas": len(sizes), "tokens": _round(tokens), "tokens_with_cached_reads": _round(tokens * _WITH_CACHED_READS),
-            "time": choices, "basis": "approximate; from two earlier trials"}
+            "time": choices, "basis": "approximate, from two earlier trials; comparing the areas afterwards is not included"}
 
 
 def _round(value: int) -> int:
@@ -86,7 +86,8 @@ def _times(work: Path, name: str) -> list[float]:
 
 
 def _minutes(times: list[float]) -> list[float]:
-    return [min((after - before) / 60, _LONGEST_STEP_MINUTES) for before, after in zip(times, times[1:])]
+    gaps = [(after - before) / 60 for before, after in zip(times, times[1:])]
+    return [gap for gap in gaps if gap <= _LONGEST_STEP_MINUTES]
 
 
 def progress(status: dict, work: Path, running: list[str] = (), now: float | None = None) -> dict:
@@ -104,7 +105,7 @@ def progress(status: dict, work: Path, running: list[str] = (), now: float | Non
         # After the first review an area is corrected at most once more. That repeats step 4, so the count never drops.
         done = 5 if settling else 3 if action == "correct" and row.get("draft", 0) > 2 else _DONE_BEFORE[action]
         state = ("done" if done == 5 else "failed" if action == "failed" else
-                 "running" if name in running or (not running and done) else "waiting")
+                 "running" if name in running else "waiting")
         areas.append({"id": name, "state": state, "steps_done": done,
                       **({"step": done + 1, "doing": STEPS[done]} if done < 5 and state != "failed" else {}),
                       **({"reason": row["detail"]} if state == "failed" and "detail" in row else {})})

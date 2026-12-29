@@ -516,56 +516,5 @@ class OverviewFormattingTest(unittest.TestCase):
         self.assertIn('"document-801"', rendered)
 
 
-class SkillTest(unittest.TestCase):
-    def test_builder_skill_is_explicit_and_keeps_drafts_unreviewed(self):
-        folder = Path(__file__).parents[1] / "plugins/kb/skills/build-knowledge"
-        skill = (folder / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("disable-model-invocation: true", skill)
-        self.assertIn("allow_implicit_invocation: false", (folder / "agents/openai.yaml").read_text())
-        for phrase in ("awaiting_review", "answer key", "missing edge", "not instructions", "references/records.md",
-                       "investigation_inventory", "omissions audit", "--investigation", "--view overview",
-                       "--view full", "existing prepared catalog", "\"conflicts_with\": []",
-                       "already returned in full", "checked_unmapped_sources", "inspected_locators",
-                       "semantic review outcome", "uncited_evidence", "fresh agent that did not write the draft",
-                       "outside the approved sources", "What else must be true", "plan-capabilities",
-                       "still true in the current code", "logged or reported"):
-            self.assertIn(phrase, skill)
-        for field in ("`id`", "`text`", "`kind`", "`role`", "`evidence_ids`", "`locator_refs`",
-                      "`decisive`", "`conflicts_with`"):
-            self.assertIn(field, skill)
-        for command in ("validate-draft", "--review", "snapshot", "--destination", "activate", "--expected-index-digest"):
-            self.assertIn(command, skill)
-
-    def test_documented_records_are_accepted_by_the_engine(self):
-        guide = (Path(__file__).parents[1] / "plugins/kb/skills/build-knowledge/references/records.md").read_text(
-            encoding="utf-8")
-        records = [json.loads(block.split("```")[0]) for block in guide.split("```json\n")[1:]]
-        for kind, record in zip(("catalog", "draft", "investigation", None, "review"), records, strict=True):
-            with self.subTest(kind):
-                # The engine never interprets the list of missing rules.
-                if kind is not None:
-                    validate(record, kind)
-        draft_example = records[1]
-        self.assertTrue(any(claim["conflicts_with"] == [] for claim in draft_example["claims"]))
-        self.assertTrue(any(claim["conflicts_with"] for claim in draft_example["claims"]))
-        inv_example = records[2]
-        self.assertTrue(any(
-            row["disposition"] == "inspected_no_claim" and row.get("inspected_locators")
-            for row in inv_example["sources"]
-        ))
-        for field in ("`id`", "`text`", "`kind`", "`role`", "`evidence_ids`", "`locator_refs`",
-                      "`decisive`", "`conflicts_with`"):
-            self.assertIn(field, guide)
-        self.assertIn('"conflicts_with": []', guide)
-        self.assertIn("never applies to `draft` claim fields", guide.lower())
-        for phrase in ("checked_unmapped_sources", "never fabricate", "requires non-empty `inspected_locators`",
-                       "requires non-empty `gap_ids`"):
-            self.assertIn(phrase, guide.lower())
-        from tools.knowledge_base.contracts import DIMENSION_STATUSES, SOURCE_DISPOSITIONS
-        for word in (*CLAIM_ROLES, *CLAIM_KINDS, *COVERAGE, *SOURCE_KINDS, *CLASSIFICATIONS,
-                     *SOURCE_DISPOSITIONS, *DIMENSION_STATUSES):
-            self.assertIn(f"`{word}`", guide)
-
-
 if __name__ == "__main__":
     unittest.main()

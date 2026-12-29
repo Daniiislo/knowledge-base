@@ -7,9 +7,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 # A removed command keeps its place here, so that no later text brings it back.
-REMOVED = ("setup",)
+REMOVED = ("setup", "build-knowledge")
 CURRENT_TEXT = ("tools/knowledge_base/**/*.py", "tools/source_map/**/*.py", "plugins/kb/runtime/*.py",
-                "plugins/kb/skills/*/run.py")
+                "plugins/kb/skills/**/*.py", "plugins/kb/skills/**/*.md")
 
 
 def named(text: str, command: str) -> bool:

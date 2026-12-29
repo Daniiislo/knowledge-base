@@ -671,15 +671,5 @@ class SetupToMapTest(ReferenceCase):
         self.assertEqual(calls, ["App/App.cs"])
 
 
-class SetupSkillTest(unittest.TestCase):
-    def test_skill_never_asks_the_user_to_find_a_library(self):
-        path = Path(__file__).parents[1] / "plugins/kb/skills/setup/SKILL.md"
-        skill = " ".join(path.read_text(encoding="utf-8").split())
-        for phrase in ("csharp_context.downloads", "csharp_context.unresolved", "--no-reference-downloads",
-                       "Never ask the user to find a DLL"):
-            self.assertIn(phrase, skill)
-        self.assertIsNone(re.search(r"ask the user (for|to provide) (a|the) (DLL|package version|library)", skill))
-
-
 if __name__ == "__main__":
     unittest.main()

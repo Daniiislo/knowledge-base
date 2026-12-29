@@ -1,13 +1,17 @@
 """The numbers that a user sees during a build must match the files on disk."""
 
+import contextlib
+import io
 import json
 import os
 import unittest
 
 import test_kb_repository_build as builds
 from kb_test_support import review_for
+from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.build.progress import estimate, progress, read_run
 from tools.knowledge_base.build.repository import build_status, publish_ready, start_build
+from tools.knowledge_base.publish.snapshots import planned_capabilities
 
 
 ARCHIVE, SHARE = builds.ARCHIVE, builds.SHARE
@@ -73,6 +77,14 @@ class ProgressTest(builds.BuildCase):
         self.assertEqual(self.progress()["areas_total"], 1)
         self.assertEqual((self.work / SHARE / "draft-2.json").stat().st_mtime_ns, before)
 
+    def test_start_lists_the_planned_areas_for_readers_and_can_be_repeated(self):
+        plan = self.write("plan.json", self.plan)
+        for _ in range(2):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["start-build", "--plan", str(plan), "--work", str(self.work), "--kb-root", str(self.kb),
+                                       "--classification", "private", "--capability", SHARE]), 0)
+            self.assertEqual(set(planned_capabilities(self.kb / "index.md")), {ARCHIVE, SHARE})
+
     def test_interrupted_run_keeps_its_choice_and_its_start(self):
         start_build(self.plan, self.work, "private", only=[SHARE], at_once=2)
         before = read_run(self.work)
@@ -96,7 +108,7 @@ class ProgressTest(builds.BuildCase):
         # The other area still needs five steps of four minutes.
         result = self.progress(now=start + 21 * 60)
         self.assertEqual((result["minutes_worked"], result["minutes_left"], result["minutes_left_basis"]), (21, 20, "measured"))
-        self.assertEqual(self.progress(now=start + 20 * 60 + 9 * 3600)["minutes_worked"], 65)
+        self.assertEqual(self.progress(now=start + 20 * 60 + 9 * 3600)["minutes_worked"], 20)
 
     def test_a_work_folder_from_an_older_version_still_shows_its_steps(self):
         self.start()

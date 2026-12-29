@@ -253,8 +253,12 @@ def _check_plan(args) -> tuple[int, dict]:
 
 def _start_build(args) -> tuple[int, dict]:
     context = read_json(args.context) if args.context is not None else None
-    results = start_build(read_json(args.plan), args.work, args.classification, context, _read_graph(args.graph),
+    plan = read_json(args.plan)
+    results = start_build(plan, args.work, args.classification, context, _read_graph(args.graph),
                           args.capability or None, args.at_once)
+    if args.kb_root is not None:
+        # Readers then see from the start which areas are planned but have no page yet.
+        plan_capabilities(args.kb_root, public_plan(plan), index_digest(args.kb_root))
     return 0, {"status": "started", "capabilities": results}
 
 
@@ -552,6 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--work", type=Path, required=True, help="existing private work folder")
     for command in (status, publish, settle):
         command.add_argument("--kb-root", type=Path, required=True)
+    start.add_argument("--kb-root", type=Path, help="also list the planned capabilities for readers")
     start.add_argument("--classification", choices=("private", "reader_approved"), required=True)
     start.add_argument("--context", type=Path)
     start.add_argument("--graph", type=Path)
@@ -633,7 +638,8 @@ def main(argv: list[str] | None = None) -> int:
         status, result = args.run(args)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, CalledProcessError) as error:
         # Operating-system messages can contain private paths, so only our own wording is shown.
-        detail = str(error) if type(error) is ValueError else type(error).__name__
+        detail = (str(error) if type(error) is ValueError else "The output already exists; name a new one"
+                  if isinstance(error, FileExistsError) else type(error).__name__)
         status, result = 1, {"status": "error", "detail": detail}
     print(_json(result), end="")
     return status

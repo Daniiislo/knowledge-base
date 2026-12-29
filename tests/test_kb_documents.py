@@ -26,11 +26,13 @@ class DocumentsTest(KnowledgeWorkspace):
         return {row["path"]: row["reason"] for row in result["unread"]}
 
     def test_folders_are_offered_by_size_without_the_finished_knowledge_base(self):
-        for path in ("docs/specs/a.md", "docs/specs/b.docx", "docs/kb/index.md", "manual/c.pdf", "build/ignored.md"):
+        for path in ("docs/specs/a.md", "docs/specs/b.docx", "docs/guide/c.md", "docs/kb/index.md", "manual/c.pdf", "build/ignored.md", "handbook/en/d.md"):
             self.put(path)
         self.put(".gitignore", "build/\n")
         rows = {row["folder"]: (row["readable"], row["other_formats"]) for row in documents.find_folders(self.code)}
-        self.assertEqual((rows["docs"], rows["docs/specs"], rows["manual"]), ((1, 1), (1, 1), (0, 1)))
+        self.assertEqual((rows["docs"], rows["docs/specs"], rows["manual"]), ((2, 1), (1, 1), (0, 1)))
+        # Everything below "handbook" sits in one folder, so only that folder is offered.
+        self.assertEqual((rows["handbook/en"], "handbook" in rows), ((1, 0), False))
         self.assertFalse({"docs/kb", "build"} & rows.keys())
 
     def test_every_file_of_a_project_folder_is_read_or_has_a_reason(self):

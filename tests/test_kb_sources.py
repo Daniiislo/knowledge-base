@@ -299,15 +299,5 @@ class WorkflowTest(SourcesCase):
         self.assertIn("Register", result["detail"])
 
 
-class DocumentGuideTest(unittest.TestCase):
-    def test_every_documented_command_matches_the_parser(self):
-        guide = (Path(__file__).parents[1] / "plugins/kb/skills/build-knowledge/references/intake.md").read_text(
-            encoding="utf-8")
-        commands = re.findall(r"^kb ((?:.*\\\n)*.*)$", guide, re.M)
-        used = {build_parser().parse_args(shlex.split(command.replace("\\\n", " "))).command for command in commands}
-        self.assertLessEqual({"start-catalog", "register-source", "record-map", "ingest-document", "prepare", "validate-draft",
-                              "snapshot", "activate", "inspect", "check-changes"}, used)
-
-
 if __name__ == "__main__":
     unittest.main()

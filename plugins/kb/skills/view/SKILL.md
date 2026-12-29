@@ -33,6 +33,6 @@ An existing file is never replaced. Choose a new name after a code change. The o
 ## Report the result
 
 - Give the path of the page, and the numbers of functions, calls and requests.
-- `changed_files` counts files whose text no longer matches the map. They are drawn without code. Rebuild the map with `kb:setup` to see them.
+- `changed_files` counts files whose text no longer matches the map. They are drawn without code. Rebuild the map with `kb:init` to see them.
 - `files_without_folder` counts files of a repository that you left out. That is no problem of the map.
 - Tell the user where to start: search for a function or a route, then choose the network view and a direction.

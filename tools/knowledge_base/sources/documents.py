@@ -37,8 +37,11 @@ def find_folders(code_root: Path) -> list[dict]:
         parts = path.split("/")[:-1]
         for depth in range(min(len(parts), 2) + 1):
             folders.setdefault("/".join(parts[:depth]) or ".", Counter())[kind] += 1
+    # A folder whose documents all sit in one folder below it is the same choice, so only the deeper one is offered.
     rows = [{"folder": name, "readable": count["readable"], "other_formats": count["other_formats"]}
-            for name, count in folders.items()]
+            for name, count in folders.items() if not any(
+                count == inner and other != name and (name == "." or other.startswith(f"{name}/"))
+                for other, inner in folders.items())]
     return sorted(rows, key=lambda row: (-row["readable"] - row["other_formats"], row["folder"]))[:_MOST_FOLDERS]
 
 

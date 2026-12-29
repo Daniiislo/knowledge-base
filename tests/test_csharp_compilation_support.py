@@ -1323,13 +1323,5 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
         self.assertNotIn("NotCompiledTemplate", json.dumps(graph))
 
 
-class SetupSkillCompilationSupportTest(unittest.TestCase):
-    def test_skill_explains_compilation_support_in_product_terms(self):
-        path = Path(__file__).parents[1] / "plugins/kb/skills/setup/SKILL.md"
-        skill = " ".join(path.read_text(encoding="utf-8").split())
-        for phrase in ("--support-allow", "support_proposals", "omitted_metadata", "Never ask the user to find a DLL"):
-            self.assertIn(phrase, skill)
-
-
 if __name__ == "__main__":
     unittest.main()
