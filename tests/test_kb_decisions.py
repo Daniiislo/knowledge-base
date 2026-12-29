@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 import unittest
+from unittest import mock
 
 from test_kb_repository_build import ARCHIVE
 import test_kb_update as updates
@@ -84,11 +85,34 @@ class DecisionTest(updates.UpdateCase):
         self.assertEqual((code, "private path" in json.dumps(result)), (1, True))
         self.assertFalse((self.kb / "confirmations.json").exists())
 
+        # Another area may hold the private document that the person names.
+        path = self.work / "share-notebook/published" / self.pages()["share-notebook"] / "catalog.json"
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        for source in catalog["sources"]:
+            source["classification"] = "private"
+        path.write_text(json.dumps(catalog), encoding="utf-8")
+        self.assertEqual(self.confirm("confirmed", f"{ARCHIVE}/kept", statement="See guide.txt")[0], 1)
+
     def test_decision_is_reported_as_saved_when_the_page_cannot_be_written(self):
+        with mock.patch("tools.knowledge_base.__main__.refresh_review_page", side_effect=OSError):
+            code, result = self.confirm("confirmed", f"{ARCHIVE}/kept")
+        self.assertEqual((code, result["status"], "error" in result["review_page"]), (0, "recorded", True))
+
+    def test_decision_needs_the_private_records(self):
         shutil.rmtree(self.work)
         self.work.mkdir()
-        code, result = self.confirm("confirmed", f"{ARCHIVE}/kept")
-        self.assertEqual((code, result["status"], "error" in result["review_page"]), (0, "recorded", True))
+        self.assertEqual(self.confirm("confirmed", f"{ARCHIVE}/kept")[0], 1)
+        self.assertFalse((self.kb / "confirmations.json").exists())
+
+    def test_decision_ends_when_the_other_side_is_reworded(self):
+        self.confirm("intended", f"{ARCHIVE}/comments-allowed")
+        policy = self.code / "src/Policy.cs"
+        policy.write_text(policy.read_text(encoding="utf-8") + "// changed\n", encoding="utf-8")
+        self.update()
+        draft = self.carried()
+        draft["claims"][1]["text"] = "Comments of guests block archiving."
+        self.answer(draft)
+        self.assertEqual((self.publish(), read_confirmations(self.kb)), (["published"], []))
 
     def test_damaged_decisions_stop_a_publication_before_it_starts(self):
         self.longer()

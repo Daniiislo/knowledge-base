@@ -104,8 +104,16 @@ def carry_confirmations(kb_root: Path, area: str) -> None:
         return
     before, rows = file_digest(path), read_confirmations(root)
     snapshot, claims = _active(root)[area]
-    kept = [row if row["area"] != area else {**row, "snapshot_id": snapshot} for row in rows
-            if row["area"] != area or row["decision"] == "left_out"
-            or (row["claim_id"] in claims and rule_digest(claims[row["claim_id"]]) == row["rule_digest"])]
+    digests, kept = {name: rule_digest(claim) for name, claim in claims.items()}, []
+    for row in rows:
+        if row["area"] != area:
+            kept.append(row)
+            continue
+        row = {**row, "snapshot_id": snapshot}
+        if row["decision"] == "intended":
+            # The person decided against these exact statements. A reworded one is a new question.
+            row["against"] = {name: value for name, value in row["against"].items() if digests.get(name) == value}
+        if row["decision"] == "left_out" or (digests.get(row["claim_id"]) == row["rule_digest"] and row.get("against", True)):
+            kept.append(row)
     if kept != rows:
         _write(root, kept, before)

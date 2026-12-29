@@ -162,6 +162,27 @@ class FindTest(UpdateCase):
         with self.assertRaisesRegex(ValueError, "too large to read: rules.md"):
             self.update()
 
+    def test_document_that_git_ignores_is_named(self):
+        folder = self.code / "docs/references"
+        shutil.copytree(self.docs, folder)
+        (self.code / ".gitignore").write_text("fees.md\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.code), "add", "."], check=True, capture_output=True)
+        (folder / "fees.md").write_text("Archiving is free.\n", encoding="utf-8")
+        self.plan["document_root"] = str(folder)
+        self.assertEqual(self.find()["documents_ignored_by_git"], ["fees.md"])
+
+    def test_unknown_rule_is_refused_before_a_cost_is_shown(self):
+        for recheck in ({ARCHIVE: ["unknown"]}, {"elsewhere": ["kept"]}):
+            with self.assertRaises(ValueError):
+                find_changes(self.plan, self.work, self.kb, recheck)
+
+    def test_rebuild_after_a_loss_starts_again_when_a_source_changes(self):
+        shutil.rmtree(self.work)
+        self.work.mkdir()
+        start_build(self.plan, self.work, "reader_approved")
+        self.longer()
+        self.assertEqual(self.entry()["next"], "restart")
+
     def test_estimate_covers_new_files_and_rules_that_a_person_calls_wrong(self):
         (self.docs / "fees.md").write_text("# Fees\n\nArchiving is free.\n", encoding="utf-8")
         self.assertEqual(self.find()["estimate"]["areas"], 0)

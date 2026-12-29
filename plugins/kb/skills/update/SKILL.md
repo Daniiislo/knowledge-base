@@ -37,13 +37,14 @@ The user may only want the KB to be current. When they also answered open points
 
 Run `kb find-changes --plan "<plan>" --work "<work>" --kb-root "<kb>"`, with `--recheck <area>/<statement name>` for each rule that step 2 reopens.
 
-- `areas` lists changed, removed and added files with the names of the rules that they concern. A file under `skipped` could not be read, which is not the same as removed: have it repaired first.
+- `areas` lists changed, removed and added files with the names of the rules that they concern. A file under `skipped` was not read, which is not the same as removed. A copy of another file needs nothing; have the others repaired first.
 - `unfinished_areas` still have an earlier pass or its marks. `start-update` goes on with the pass, or closes it when its change was undone.
 - `unreadable_files` are too large or cannot be read. The update cannot start before they are split or left out of the plan.
 - `new_files` are in the approved scope but belong to no area yet. Suggest an area for each by what it is about, a new area, or an exclusion with a reason. [The areas guide](../init/references/areas.md) explains the plan.
 - `missing_paths` are paths of the plan that no longer exist. Remove them, or name the new place of a moved file.
 - `documents_not_in_git` are read only after `git add`, which needs the user's yes.
 - `unread_documents` cannot be read as they are. Name those that the user asked about or does not know yet, with the reason and what to do.
+- `documents_ignored_by_git` are left out on purpose. Mention one only when the user expects it in the KB.
 - `pages_outside_plan` belong to areas that left the plan. Readers still see them, and no command removes them.
 
 [The documents guide](../init/references/documents.md) covers the first document of a KB, PDF files, and documents in another folder.

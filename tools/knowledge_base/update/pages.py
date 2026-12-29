@@ -9,8 +9,8 @@ import shutil
 
 from tools.knowledge_base.build.progress import estimate_update, record_update
 from tools.knowledge_base.build.repository import (
-    SETTLING, UPDATING, active_snapshots, assigned_paths, check_work_folder, planned_paths, reader_draft, register_files,
-    registered_paths, set_aside, source_versions, write_record,
+    SETTLING, UPDATING, active_snapshots, assigned_paths, build_status, check_work_folder, planned_paths, reader_draft,
+    register_files, registered_paths, set_aside, source_versions, write_record,
 )
 from tools.knowledge_base.contracts import SCHEMA, read_json, validate
 from tools.knowledge_base.publish.snapshots import file_digest, index_digest, load_snapshot, make_staging_dir
@@ -19,7 +19,7 @@ from tools.knowledge_base.sources.documents import check_folder
 from tools.knowledge_base.sources.ingest import document_blocks, ingest_document
 from tools.knowledge_base.sources.maps import record_map
 from tools.knowledge_base.sources.plan import check_plan
-from tools.knowledge_base.update.freshness import detect_changes, now, require_base, update_status
+from tools.knowledge_base.update.freshness import confirm_status, detect_changes, now, require_base, update_status
 from tools.source_map.pipeline.revision import checked_out
 
 
@@ -116,12 +116,23 @@ def _changed_bytes(page: dict) -> int:
     return total
 
 
+def _check_recheck(name: str, claims: list[str], dependencies: dict) -> None:
+    if set(claims) - dependencies["claims"].keys():
+        raise ValueError(f"A rule to recheck is not part of the page {name}")
+
+
+def _check_areas(plan: dict, names: set[str]) -> None:
+    if names - {entry["id"] for entry in plan["capabilities"]}:
+        raise ValueError("Name areas of the approved plan")
+
+
 def find_changes(plan: dict, work: Path, kb_root: Path, recheck: dict[str, list[str]] | None = None) -> dict:
     """List changed, removed and new files with the rules that they concern. Nothing is written.
 
     `recheck` names rules that somebody called wrong; their pages count as changed.
     """
     recheck = recheck or {}
+    _check_areas(plan, {*recheck})
     check_work_folder(plan, work)
     checked = check_plan(plan)
     areas, unchanged, unfinished, missing, sizes = [], [], [], [], []
@@ -130,6 +141,7 @@ def find_changes(plan: dict, work: Path, kb_root: Path, recheck: dict[str, list[
         if "without_records" in page:
             missing.append(page["id"])
             continue
+        _check_recheck(page["id"], recheck.get(page["id"], []), page["dependencies"])
         doubted = sorted({*recheck.get(page["id"], ()), *_doubts(page["folder"], page)})
         if page["unfinished"]:
             unfinished.append(page["id"])
@@ -154,6 +166,7 @@ def find_changes(plan: dict, work: Path, kb_root: Path, recheck: dict[str, list[
             "unreadable_files": checked["unreadable"], "documents_not_in_git": not_in_git,
             # These need a person, and they stay listed until somebody acts. So they alone do not count as a change.
             "unread_documents": documents.get("unread", []),
+            "documents_ignored_by_git": documents.get("ignored_by_git", []),
             "pages_outside_plan": sorted(active_snapshots(kb_root).keys() - planned_areas),
             "code_changed": code_changed, "estimate": estimate_update(sizes),
             **({"without_records": missing} if missing else {})}
@@ -185,14 +198,16 @@ def start_update(plan: dict, work: Path, kb_root: Path, graph: dict | None = Non
             raise ValueError(f"Files are missing or too large to read: {', '.join(checked['unreadable'][:5])}")
         raise ValueError("The plan is not ready; assign new files and remove missing paths first")
     check_work_folder(plan, work)
-    if {*(only or ()), *recheck} - {entry["id"] for entry in plan["capabilities"]}:
-        raise ValueError("Name areas of the approved plan")
+    _check_areas(plan, {*(only or ()), *recheck})
     results, opened = [], []
+    # An update that used up its corrections has no marker of its own; only the status knows it.
+    stuck = {row["id"] for row in build_status(plan, work, kb_root)["capabilities"] if "update_failed" in row}
     for page in _pages(plan, work, kb_root, checked):
         name = page["id"]
         if "without_records" in page:
             results.append({"id": name, "status": "without_records"})
             continue
+        _check_recheck(name, recheck.get(name, []), page["dependencies"])
         folder, earlier = page["folder"], _doubts(page["folder"], page)
         doubted, same_files = sorted({*recheck.get(name, ()), *earlier}), not any(page["files"].values())
         if same_files and not doubted and not page["unfinished"]:
@@ -203,13 +218,13 @@ def start_update(plan: dict, work: Path, kb_root: Path, graph: dict | None = Non
             continue
         if same_files and not doubted:
             # The change behind an earlier pass was undone, so the page is right again.
-            _mark(kb_root, page, page["changes"])
+            confirm_status(kb_root, load_snapshot(kb_root, page["snapshot_id"])["manifest"])
             if folder.is_dir():
                 set_aside(folder)
             results.append({"id": name, "status": "unchanged"})
             continue
         # A rule that is doubted later needs a new pass, because the author may already have finished this one.
-        if folder.is_dir() and doubted == earlier and not _obsolete(folder, page):
+        if folder.is_dir() and doubted == earlier and name not in stuck and not _obsolete(folder, page):
             catalog = validate(read_json(folder / "catalog.json"), "catalog")
             # An interruption may have come between opening the pass and marking its rules.
             _mark(kb_root, page, detect_changes(page["previous"], catalog, page["dependencies"],
@@ -244,10 +259,8 @@ def _mark(kb_root: Path, page: dict, changes: dict) -> None:
                   index_digest(kb_root), now())
 
 
-def _doubt(folder: Path, claims: list[str], dependencies: dict) -> None:
+def _doubt(folder: Path, claims: list[str]) -> None:
     """Add claims to those that the author may change although their sources stayed the same."""
-    if set(claims) - dependencies["claims"].keys():
-        raise ValueError("A claim to recheck is not part of the reviewed draft")
     path = folder / "recheck.json"
     known = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
     if set(claims) - set(known):
@@ -290,7 +303,7 @@ def _open(work: Path, name: str, page: dict, current: dict, changes: dict, doubt
                                  "changed_locators": open_again[claim["id"]]}
                                 for claim in draft["claims"] if claim["id"] in affected],
             "nearby_claims": [{"id": claim["id"], "text": claim["text"]} for claim in draft["claims"] if claim["id"] in nearby]})
-        _doubt(working, doubted, page["dependencies"])
+        _doubt(working, doubted)
         write_record(working / "draft-1.json", draft)
         write_record(working / "catalog.json", current)
         # The folder of the last pass moves away only after the new one is complete.

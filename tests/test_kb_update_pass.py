@@ -144,6 +144,26 @@ class PassTest(updates.UpdateCase):
         self.assertEqual((self.update()[ARCHIVE], self.marks()), ("unchanged", []))
         self.assertEqual((self.find()["status"], self.entry()["next"], "update_failed" in self.entry()), ("unchanged", "done", False))
 
+    def test_undone_code_change_with_other_line_endings_closes_its_pass(self):
+        policy = self.code / "src/Policy.cs"
+        before = policy.read_bytes().replace(b"\r\n", b"\n")
+        policy.write_bytes(before + b"// changed\n")
+        self.update()
+        self.assertEqual(self.marks(), ["comments-block"])
+        policy.write_bytes(before.replace(b"\n", b"\r\n"))
+        self.update()
+        self.assertEqual((self.marks(), self.find()["status"]), ([], "unchanged"))
+
+    def test_update_that_used_up_its_corrections_can_start_again(self):
+        self.longer()
+        self.update()
+        coverage = [{"question_id": "how-long", "status": "partial", "claim_ids": ["kept"], "gap_ids": ["who-deletes"]},
+                    {"question_id": "comments", "status": "partial", "claim_ids": ["comments-allowed"], "gap_ids": []}]
+        for number in (2, 3, 4):
+            self.answer(self.longer_rule(), number=number, rejected=["comments-block"], coverage=coverage)
+        self.assertIn("update_failed", self.entry())
+        self.assertEqual((self.update()[ARCHIVE], self.entry()["next"]), ("started", "update"))
+
     def test_interrupted_start_still_warns_readers(self):
         self.longer()
         self.update()

@@ -372,7 +372,7 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
             current = None
         progress = _progress(folder, current, {SETTLING: "settle", UPDATING: "update"}.get(reopened), (
             partial(compare_update, work, kb_root, entry["id"], folder) if reopened == UPDATING else None))
-        if published and progress["next"] in ("failed", "restart"):
+        if "records" in published and progress["next"] in ("failed", "restart"):
             # Readers keep the reviewed page that they already have. Its folder holds the records of that page, so the
             # run never asks to start it again.
             progress = {"next": "done", "settling_failed" if reopened == SETTLING else "update_failed":
@@ -467,9 +467,11 @@ def points_for_person(work: Path, kb_root: Path) -> dict:
 
 def refuse_private_words(work: Path, kb_root: Path, areas: set[str], words: list[str]) -> None:
     """The words of a person are shared like a page, so they must keep the same things private."""
-    for catalog, draft, *_ in _published_rules(work, kb_root.resolve(strict=True))[0]:
-        if draft["capability_id"] in areas:
-            refuse_private_text(catalog, words)
+    rules, missing = _published_rules(work, kb_root.resolve(strict=True))
+    if areas & set(missing):
+        raise ValueError("The private records of this area are needed, and they are not on this computer")
+    for catalog, *_ in rules:
+        refuse_private_text(catalog, words)
 
 
 def disputed_by_rule(work: Path, kb_root: Path) -> dict[tuple[str, str], dict]:
