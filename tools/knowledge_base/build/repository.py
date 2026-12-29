@@ -14,7 +14,7 @@ import shutil
 import tempfile
 
 from tools.knowledge_base.build.drafts import prepare_draft, validate_draft
-from tools.knowledge_base.build.progress import choose_areas, read_run
+from tools.knowledge_base.build.progress import choose_areas, compared_pages, read_run, record_compared
 from tools.knowledge_base.contracts import SCHEMA, canonical_digest, read_json, validate
 from tools.knowledge_base.sources.catalog import check_scope, contained_file, load_catalog, private_output
 from tools.knowledge_base.sources.ingest import hash_text, ingest_document, start_catalog
@@ -408,6 +408,10 @@ def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
                 verify_snapshot(kb_root, name)
             else:
                 create_snapshot(draft, catalog, review, kb_root / "snapshots")
+            compared = compared_pages(work)
+            if folder.name == SETTLING and compared.get(entry["id"]) == entry["snapshot_id"]:
+                # This page is the result of the comparison. Comparing it again could go on forever.
+                record_compared(work, {**compared, entry["id"]: name})
             if active_snapshots(kb_root).get(entry["id"]) != name:
                 activate_snapshot(kb_root, name, index_digest(kb_root))
             # Also a page that was found right as it is loses its marks.

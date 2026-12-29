@@ -10,7 +10,7 @@ from statistics import median
 
 
 RUN = "run.json"
-# Names the areas that were published when an agent last compared the pages.
+# Names the pages that an agent last compared with each other, by area and snapshot.
 COMPARED = "compared.json"
 STEPS = ("draft", "find missing rules", "correct", "review", "publish")
 # A page that already exists needs only the rules behind changed files.
@@ -46,7 +46,7 @@ def estimate_update(sizes: list[int]) -> dict:
     """Name the approximate cost of correcting pages whose changed files have these numbers of bytes."""
     tokens = sum(_TOKENS_PER_UPDATE + _TOKENS_PER_BYTE * size for size in sizes)
     return {"areas": len(sizes), "tokens": _round(tokens), "minutes_one_at_a_time": len(sizes) * _MINUTES_PER_UPDATE,
-            "basis": "approximate, from one trial"}
+            "basis": "approximate, from one trial; comparing the areas afterwards is not included"}
 
 
 def _round(value: int) -> int:
@@ -64,9 +64,19 @@ def read_run(work: Path) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def compared_areas(work: Path) -> set[str]:
+def compared_pages(work: Path) -> dict[str, str]:
     path = work / COMPARED
-    return set(json.loads(path.read_text(encoding="utf-8"))["areas"]) if path.is_file() else set()
+    return json.loads(path.read_text(encoding="utf-8"))["pages"] if path.is_file() else {}
+
+
+def record_compared(work: Path, pages: dict[str, str]) -> None:
+    _write(work / COMPARED, {"schema": 1, "pages": pages})
+
+
+def not_compared(work: Path, active: dict[str, str]) -> list[str]:
+    """Name the areas whose page is new or was replaced after the last comparison."""
+    compared = compared_pages(work)
+    return sorted(name for name, snapshot in active.items() if compared.get(name) != snapshot)
 
 
 def _published(work: Path, name: str) -> bool:
@@ -161,12 +171,14 @@ def progress(status: dict, work: Path, running: list[str] = (), now: float | Non
         if state not in ("done", "failed"):
             left.append(len(steps) - done)
     finished = [area for area in areas if area["state"] == "done"]
-    published = {name for name, row in rows.items() if "snapshot_id" in row}
+    published = {name: row["snapshot_id"] for name, row in rows.items() if "snapshot_id" in row}
+    to_compare = not_compared(work, published) if len(published) > 1 else []
     settling = any(row.get("reopened") == "settling" and row["next"] != "done" for row in rows.values())
     stage = ("areas" if left else
-             "comparing" if settling or (len(published) > 1 and published - compared_areas(work)) else "finished")
+             "comparing" if settling or to_compare else "finished")
     result = {"areas_done": len(finished), "areas_total": len(areas), "steps_done": sum(area["steps_done"] for area in areas),
               "steps_total": sum(area["steps_total"] for area in areas), "stage": stage, "areas": areas,
+              "to_compare": to_compare,
               "later": [name for name, row in rows.items() if row["next"] == "later"]}
     if run is None:
         return result

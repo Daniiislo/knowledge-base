@@ -3,12 +3,13 @@
 import shutil
 import unittest
 
-from kb_test_support import claim, map_for
+from kb_test_support import claim, investigation_for, map_for, review_for
 from test_kb_repository_build import ARCHIVE, SHARE
 import test_kb_update as updates
 from tools.knowledge_base.build.progress import progress
 from tools.knowledge_base.build.repository import add_sources, build_status, start_build
-from tools.knowledge_base.contracts import read_json
+from tools.knowledge_base.build.settling import start_settling
+from tools.knowledge_base.contracts import canonical_digest, read_json
 from tools.knowledge_base.publish.snapshots import load_snapshot
 
 
@@ -163,6 +164,29 @@ class PassTest(updates.UpdateCase):
             self.answer(self.longer_rule(), number=number, rejected=["comments-block"], coverage=coverage)
         self.assertIn("update_failed", self.entry())
         self.assertEqual((self.update()[ARCHIVE], self.entry()["next"]), ("started", "update"))
+
+    def test_updated_page_is_compared_with_the_others_again(self):
+        def compared():
+            result = progress(build_status(self.plan, self.work, self.kb), self.work)
+            return result["stage"], result["to_compare"]
+
+        start_settling(self.plan, self.work, self.kb, [], [])
+        self.assertEqual(compared(), ("finished", []))
+        self.longer()
+        self.update()
+        self.answer(self.longer_rule())
+        self.publish()
+        self.assertEqual(compared(), ("comparing", [ARCHIVE]))
+        # The page that the comparison itself corrects does not start another one.
+        gap = {"capability_id": ARCHIVE, "gap_id": "who-deletes", "look_at": "guide.txt"}
+        self.assertEqual(start_settling(self.plan, self.work, self.kb, [], [gap])[0]["status"], "started")
+        catalog = read_json(self.work / ARCHIVE / "settling/catalog.json")
+        draft = {**read_json(self.work / ARCHIVE / "settling/draft-1.json"), "source_manifest_digest": canonical_digest(catalog)}
+        draft["claims"][0]["text"] = "Archived notebooks are kept for 60 days before deletion."
+        self.put(ARCHIVE, "settling/draft-2.json", draft)
+        self.put(ARCHIVE, "settling/investigation-2.json", investigation_for(draft, catalog))
+        self.put(ARCHIVE, "settling/review-2.json", review_for(draft))
+        self.assertEqual((self.publish(), compared()), (["published"], ("finished", [])))
 
     def test_interrupted_start_still_warns_readers(self):
         self.longer()

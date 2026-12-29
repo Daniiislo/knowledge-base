@@ -62,19 +62,25 @@ Hai agent mới đã review nhánh này: một agent xem engine, một agent xem
 | Lời của một người có thể mang đường dẫn riêng tư vào thư mục chia sẻ | Lời đó qua cùng bước kiểm tra như một trang | Test của engine |
 | Sau khi mất thư mục làm việc riêng tư, lần dựng mới kết thúc ngay mà không làm gì | Mảng được dựng lại, và người đọc giữ trang cũ cho đến lúc đó | Test của engine |
 
+Review tự động của pull request tìm thêm hai vấn đề. Cả hai đã được tái hiện và sửa, mỗi vấn đề có một test của engine:
+
+- Trang vừa cập nhật không được so sánh lại với các mảng khác. Nay chỉ các trang đã đổi được so sánh, một lần cho mỗi lần cập nhật.
+- `kb:ask` không nhận ra file đã sửa khi trong dự án còn một bản sao chưa đổi. Nay trang ghi vị trí của từng file dưới dạng hash, trừ khi tên file được giấu.
+
 ## Chưa được xác lập
 
 - Toàn bộ lần cập nhật sau các sửa đổi trong bảng trên. Từng phần đã được test.
 - Plugin được cài thật trong Codex hoặc Claude Code. Việc này thuộc về bước phát hành.
 - Dự án lớn, chạy lặp lại, và cập nhật sau khi có phiên bản compiler mới. Trường hợp cuối sẽ kiểm tra mọi quy tắc trích dẫn code trong các mảng được cập nhật.
-- Các mảng đã cập nhật không được so sánh lại với nhau. Mâu thuẫn giữa hai mảng vừa cập nhật có thể không bị phát hiện.
+- Việc so sánh sau khi cập nhật với agent thật. Phần này có test của engine, và ước tính chi phí cập nhật chưa gồm nó.
+- Khi tên file được giấu, `kb:ask` có thể bỏ sót một file đã đổi nếu còn một bản sao chưa đổi. `kb:update` vẫn tìm ra.
 - Trang của mảng đã bị đưa ra khỏi kế hoạch vẫn hiện. `kb:update` nêu tên chúng, nhưng chưa có lệnh nào gỡ bỏ.
 - Khi chỉ kiểu xuống dòng thay đổi, trang được giữ nguyên. Nếu một file khác của cùng mảng cũng đổi, các quy tắc của nó vẫn được kiểm tra lại.
 - File được chuyển chỗ bị tính là xóa rồi thêm. Quy tắc của nó được kiểm tra lại dù nội dung không đổi.
 
 ## Test
 
-Toàn bộ có 946 test; 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và không test nào thất bại. Năm file test cần plugin đã lắp ráp và compiler C# hoặc TypeScript được chạy riêng với các bản plugin lắp ráp từ code cuối cùng: 33 test, 2 bị bỏ qua, không test nào thất bại.
+Toàn bộ có 947 test; 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và không test nào thất bại. Năm file test cần plugin đã lắp ráp và compiler C# hoặc TypeScript được chạy riêng với các bản plugin lắp ráp từ code cuối cùng: 33 test, 2 bị bỏ qua, không test nào thất bại.
 
 ## Số phận của từng quy tắc cũ trong `curate`
 

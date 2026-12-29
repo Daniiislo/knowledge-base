@@ -459,7 +459,9 @@ def _provenance(value: object) -> None:
     for name, source in value["sources"].items():
         if not _PUBLIC_EVIDENCE.fullmatch(name):
             raise ValueError("Invalid snapshot evidence ID")
-        fields(source, {"kind", "version", "sha256"}, "source version")
+        fields(source, {"kind", "version", "sha256", *({"location"} & source.keys())}, "source version")
+        if "location" in source:
+            digest(source["location"], "source location")
         choice(source["kind"], SOURCE_KINDS, "source kind")
         text(source["version"], "source version", 256)
         digest(source["sha256"], "source hash")

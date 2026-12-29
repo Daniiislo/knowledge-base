@@ -67,7 +67,7 @@ Then show in one message: what changed in words that the user knows, the areas a
 
    If it reopens clearly more rules than you showed, for example because compiler settings changed, tell the user and ask again before you start agents.
 4. For a new area, run `kb start-build` with `--capability <id>`, as in the build guide.
-5. Follow the loop of [the build guide](../init/references/build.md) until `stage` is `finished`. An updated page has three steps: correct, review, publish. Show the progress in the same way as `kb:init`: a short line after each step, and the table when an area finishes or fails, when you need the user, and when the user asks.
+5. Follow the loop of [the build guide](../init/references/build.md) until `stage` is `finished`. An updated page has three steps: correct, review, publish. With several areas, the changed pages are then compared with the others, which the estimate does not include. Show the progress in the same way as `kb:init`: a short line after each step, and the table when an area finishes or fails, when you need the user, and when the user asks.
 
 While a page is open, `kb:ask` warns about the rules that are being checked.
 

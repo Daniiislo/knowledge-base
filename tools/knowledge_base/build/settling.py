@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 from tools.knowledge_base.build.drafts import validate_draft
-from tools.knowledge_base.build.progress import COMPARED, compared_areas
+from tools.knowledge_base.build.progress import not_compared, record_compared
 from tools.knowledge_base.build.repository import (
     SETTLING, active_snapshots, check_work_folder, latest_draft, reader_draft, set_aside, write_record,
 )
@@ -108,8 +108,8 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
     _check_lists(plan, conflicts, gaps)
     check_work_folder(plan, work)
     active, results = active_snapshots(kb_root), []
-    # A new area makes a new comparison necessary, so the pass before it no longer blocks one.
-    due = set(active) - compared_areas(work)
+    # A new or updated page makes a new comparison necessary, so the pass before it no longer blocks one.
+    due = not_compared(work, active)
     cited = {(name, claim["id"]): {"text": claim["text"], "locator_refs": claim["locator_refs"]}
              for name, draft, _ in _reviewed(plan, work, kb_root) for claim in draft["claims"]}
     # Each author must open the lines behind both statements, so the engine adds them instead of the agent.
@@ -167,5 +167,5 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
         results.append({"id": name, "status": "started", "gaps": len(listed), "conflicts": len(own)})
     if not any(row["status"] == "refused" for row in results):
         # The lists were empty or every page they name is open, so this comparison need not be repeated.
-        write_record(work / COMPARED, {"schema": SCHEMA, "areas": sorted(active)})
+        record_compared(work, active)
     return results

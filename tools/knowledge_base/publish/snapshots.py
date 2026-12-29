@@ -243,6 +243,23 @@ def _public_ids(draft: dict, review: dict) -> dict[str, str]:
     return {name: f"e{number:02d}" for number, name in enumerate(cited, 1)}
 
 
+def location_digest(path: str) -> str:
+    """Identify a file of the project without naming it."""
+    return hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def _location(catalog: dict, source: dict) -> dict:
+    """Let a reader with the project find the same file again.
+
+    A private file has no location, because somebody could test guessed names against it.
+    """
+    root = Path(catalog["roots"][catalog["code_root"]])
+    path = Path(catalog["roots"][source["root_id"]], source["relative_path"])
+    if source["classification"] == "private" or not path.is_relative_to(root) or not catalog["allow"]:
+        return {}
+    return {"location": location_digest(path.relative_to(root).as_posix())}
+
+
 def _provenance(catalog: dict, evidence: dict[str, str]) -> dict:
     """Name the versions behind a snapshot. A missing record is published as unknown, never guessed."""
     code = any(source["kind"] != "document" for source in catalog["sources"])
@@ -259,7 +276,8 @@ def _provenance(catalog: dict, evidence: dict[str, str]) -> dict:
         "compiler_context": source_map.get("compiler_context") or absent,
         "approved_context": canonical_digest(context) if context is not None else absent,
         "tool_identity": catalog["tool_identity"], "engine_digest": package_digest(_ENGINE),
-        "sources": {evidence[source["id"]]: {key: source[key] for key in ("kind", "version", "sha256")}
+        "sources": {evidence[source["id"]]: {**{key: source[key] for key in ("kind", "version", "sha256")},
+                                             **_location(catalog, source)}
                     for source in catalog["sources"] if source["id"] in evidence}}
 
 

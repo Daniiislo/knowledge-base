@@ -62,19 +62,25 @@ Two fresh agents reviewed the branch: one the engine, one the skills and documen
 | The words of a person could carry a private path into the shared folder | They pass the same check as a page | Engine test |
 | After the private work folder was lost, a new build ended at once without doing anything | The area is built again, and readers keep the old page until then | Engine test |
 
+The automated review of the pull request found two more problems. Both were reproduced and fixed, each with an engine test:
+
+- A page that was updated was not compared with the other areas again. Now only the changed pages are compared, once for each update.
+- `kb:ask` did not notice an edited file when an unchanged copy of it existed in the project. A page now records the place of each file as a hash, unless the names of files are hidden.
+
 ## Not established
 
 - The whole update after the corrections in the table above. Their parts were tested.
 - The installed plugin in Codex or Claude Code. This belongs to the release.
 - Large projects, repeated runs, and an update after a new compiler version. The last one checks every rule that cites code in the areas that are updated.
-- Updated areas are not compared with each other again. A contradiction between two updated areas can stay unnoticed.
+- The comparison after an update with real agents. It is covered by an engine test, and the estimate of an update does not include it.
+- When the names of files are hidden, `kb:ask` can miss a changed file if an unchanged copy of it exists. `kb:update` still finds it.
 - Pages of an area that was taken out of the plan stay visible. `kb:update` names them, but no command removes them.
 - After a change of line endings only, a page is left alone. When another file of the same area changes too, its rules are checked again.
 - A moved file counts as removed and added. Its rules are checked again even when the text is the same.
 
 ## Tests
 
-The full suite has 946 tests; 176 were skipped because their compiler, Go, Poppler or assembled plugin was not configured, and none failed. The five test files that need an assembled plugin and the C# or TypeScript compiler ran separately against plugins assembled from the final code: 33 tests, 2 skipped, none failed.
+The full suite has 947 tests; 176 were skipped because their compiler, Go, Poppler or assembled plugin was not configured, and none failed. The five test files that need an assembled plugin and the C# or TypeScript compiler ran separately against plugins assembled from the final code: 33 tests, 2 skipped, none failed.
 
 ## What happened to each old rule of `curate`
 

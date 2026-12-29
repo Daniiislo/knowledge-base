@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
 import unittest
 from unittest import mock
 
@@ -151,6 +152,12 @@ class ChangedSourcesTest(updates.UpdateCase):
         policy.write_bytes(original + b"// changed\n")
         result = changed_sources(self.kb, self.code)
         self.assertEqual((result["status"], result["changed_files"], result["areas"]), ("changed", 1, {ARCHIVE: ["comments-block"]}))
+        # An unchanged copy does not hide the edit, but a moved file is still current.
+        (self.code / "src/Copy.cs").write_bytes(original)
+        subprocess.run(["git", "-C", str(self.code), "add", "."], check=True, capture_output=True)
+        self.assertEqual(changed_sources(self.kb, self.code)["changed_files"], 1)
+        policy.unlink()
+        self.assertEqual(changed_sources(self.kb, self.code)["status"], "unchanged")
         self.assertEqual(changed_sources(self.kb, None)["status"], "project_not_available")
         self.assertTrue(changed_sources(self.kb, None)["reviewed_at"])
 
