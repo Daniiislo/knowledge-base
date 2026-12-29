@@ -7,7 +7,7 @@ Point numbers come from `kb list-points --work "<work>" --kb-root "<kb>"`. Look 
 | says which side of a conflict is intended | `kb confirm-rule` with `--decision intended` and every statement of that side. Both sides stay visible, because the other one still describes what happens. When the page also asks which side is right, offer to answer that question as described below. |
 | says that a rule is right | `--decision confirmed`, only for the rules they named |
 | wants a disputed rule left out | `--decision left_out` |
-| answers a question that no source answers, or settles a disputed rule | Show the sentence that you would add to `project-decisions.md` in the document folder: the question, the answer, the role and the date. After their yes, add it. It is a document like any other from then on. |
+| answers a question that no source answers, or settles a disputed rule | Show the sentence that you would add to `project-decisions.md` in the document folder: the question, the answer, the role and the date. Ask for `git add` of this file in the same question if it lies in the project. After their yes, add it, and assign the file in the plan to each area that asks the question. It is a document like any other from then on. |
 | names a document that has the answer, or adds one | Treat it as a new file |
 | says that a rule is wrong or missing | Look at the sources of that rule. If they support the user, reopen it with `--recheck`, for a missing rule with the nearest existing one. If they do not, show what they say and ask whether the source is outdated. If it is, handle the correct rule like an answer that no source contains, and say that the program and the old document stay as they are. |
 

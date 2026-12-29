@@ -48,11 +48,11 @@ Run `kb find-changes --plan "<plan>" --work "<work>" --kb-root "<kb>"`, with `--
 
 [The documents guide](../init/references/documents.md) covers the first document of a KB, PDF files, and documents in another folder.
 
-If nothing changed and nothing has to be reopened, say so, list what you recorded and what could not be read, and stop. Start no agents.
+If there is nothing that an update could take in, say so, list what you recorded and what could not be read, and stop. Start no agents.
 
-If files are new, write your suggestion to `plan-<n>.json` in `<work>` and run `find-changes` again with it, because only then does the estimate include them. For a new area, add what `kb check-plan --capability <id>` estimates.
+First settle in one message what the estimate depends on: the sentences for `project-decisions.md`, the files for `git add`, and the areas of new files. Then write the result to `plan-<n>.json` in `<work>` and run `find-changes` again with it, because only then does the estimate include new files. For a new area, add what `kb check-plan --capability <id>` estimates.
 
-Then show in one message: what changed in words that the user knows, the areas and the number of rules concerned, your suggestion for new files, and the estimated tokens and time, called approximate. Ask for approval, and with several areas how many at once. Do not ask again for what the user already answered or approved.
+Then show in one message: what changed in words that the user knows, the areas and the number of rules concerned, that new files can add rules, and the estimated tokens and time, called approximate. Ask for approval, and with several areas how many at once. Do not ask again for what the user already answered or approved.
 
 ## 4. Update
 
