@@ -12,6 +12,7 @@ import shutil
 import tempfile
 
 from tools.knowledge_base.build.drafts import prepare_draft, validate_draft
+from tools.knowledge_base.build.progress import choose_areas, read_run
 from tools.knowledge_base.contracts import SCHEMA, canonical_digest, read_json, validate
 from tools.knowledge_base.sources.catalog import check_scope, contained_file, load_catalog, private_output
 from tools.knowledge_base.sources.ingest import hash_text, ingest_document, start_catalog
@@ -106,17 +107,24 @@ def check_work_folder(plan: dict, work: Path) -> None:
 
 
 def start_build(plan: dict, work: Path, classification: str, context: dict | None = None,
-                graph: dict | None = None) -> list[dict]:
-    """Create one work folder per capability with its catalog, document extracts, and overview packet."""
+                graph: dict | None = None, only: list[str] | None = None, at_once: int | None = None) -> list[dict]:
+    """Create one work folder per capability with its catalog, document extracts, and overview packet.
+
+    `only` limits this run to some capabilities. The others keep their place in the plan and can be built later.
+    """
     checked = check_plan(plan)
     if checked["status"] != "ready":
         raise ValueError("The plan is not ready; run check-plan and resolve what it reports")
     check_work_folder(plan, work)
+    chosen = choose_areas(work, [entry["id"] for entry in plan["capabilities"]], only, at_once)
     git, results = checked_out(Path(plan["code_root"])), []
     for entry, assigned in zip(plan["capabilities"], checked["capabilities"], strict=True):
         folder = work / entry["id"]
         if folder.exists():
             results.append({"id": entry["id"], "status": "kept"})
+            continue
+        if entry["id"] not in chosen:
+            results.append({"id": entry["id"], "status": "later"})
             continue
         catalog, skipped = _catalog(plan, entry, _paths(assigned["sources"]), git, classification, context)
         if graph is not None and any(source["kind"] != "document" for source in catalog["sources"]):
@@ -281,7 +289,7 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
     """Name the next action of every capability in the plan."""
     checked, active = check_plan(plan), active_snapshots(kb_root)
     check_work_folder(plan, work)
-    capabilities, planned = [], _planned(checked)
+    capabilities, planned, run = [], _planned(checked), read_run(work)
     for entry, assigned in zip(plan["capabilities"], checked["capabilities"], strict=True):
         folder = _open_folder(work, entry["id"])
         settling, published = folder.name == SETTLING, {}
@@ -292,6 +300,9 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
             if not settling:
                 capabilities.append({"id": entry["id"], "next": "done", **published})
                 continue
+        if run is not None and entry["id"] not in run["areas"] and not folder.is_dir():
+            capabilities.append({"id": entry["id"], "next": "later"})
+            continue
         paths = _paths(assigned["sources"])
         try:
             # Authors may have added files of other capabilities. They count while the plan still names them.
@@ -310,7 +321,7 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
             progress = {"next": "done", "settling_failed": progress["detail"] if progress["next"] == "failed" else
                         "Its sources changed during the pass; update the page"}
         capabilities.append({"id": entry["id"], **published, **progress})
-    remaining = [entry for entry in capabilities if entry["next"] not in ("done", "failed")]
+    remaining = [entry for entry in capabilities if entry["next"] not in ("done", "failed", "later")]
     return {"schema": SCHEMA, "status": "unfinished" if remaining else "finished", "plan": checked["status"],
             "capabilities": capabilities}
 

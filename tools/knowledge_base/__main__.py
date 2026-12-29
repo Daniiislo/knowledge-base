@@ -17,6 +17,7 @@ from tools.knowledge_base.contracts import (
     CLASSIFICATIONS, MAX_JSON_BYTES, SOURCE_KINDS, canonical_digest, decode_json,
     read_json, status_entries, unknown_provenance, validate,
 )
+from tools.knowledge_base.build.progress import estimate, progress
 from tools.knowledge_base.sources.catalog import load_catalog, private_output
 from tools.knowledge_base.sources.documents import check_folder, find_folders
 from tools.knowledge_base.sources.ingest import document_blocks, ingest_document, register_source, start_catalog
@@ -237,7 +238,12 @@ def _check_plan(args) -> tuple[int, dict]:
     if args.public_plan is not None and result["status"] == "ready":
         _write_new(private_output(args.public_plan, roots), public_plan(plan))
         ready = True
-    return 0, {"status": result["status"], **result["totals"], "unmatched": len(result["unmatched"]),
+    sizes = {entry["id"]: entry["bytes"] for entry in result["capabilities"]}
+    if set(args.capability) - sizes.keys():
+        raise ValueError("Name areas of the approved plan")
+    chosen = [sizes[name] for name in args.capability or sizes]
+    return 0, {"status": result["status"], **result["totals"], "estimate": estimate(chosen),
+               "unmatched": len(result["unmatched"]),
                "unreadable": len(result["unreadable"]),
                "excluded_code_in_use": len(result["excluded_code_in_use"]), "plan_digest": result["plan_digest"],
                "public_plan_written": ready}
@@ -245,7 +251,8 @@ def _check_plan(args) -> tuple[int, dict]:
 
 def _start_build(args) -> tuple[int, dict]:
     context = read_json(args.context) if args.context is not None else None
-    results = start_build(read_json(args.plan), args.work, args.classification, context, _read_graph(args.graph))
+    results = start_build(read_json(args.plan), args.work, args.classification, context, _read_graph(args.graph),
+                          args.capability or None, args.at_once)
     return 0, {"status": "started", "capabilities": results}
 
 
@@ -264,6 +271,7 @@ def _start_settling(args) -> tuple[int, dict]:
 def _build_status(args) -> tuple[int, dict]:
     plan = read_json(args.plan)
     result = build_status(plan, args.work, args.kb_root)
+    result = {**result, "progress": progress(result, args.work, args.running)}
     if args.output is not None:
         # The groups quote unpublished claims, so they stay in the private file.
         roots = {name: plan[name] for name in ("code_root", "document_root") if plan[name] is not None}
@@ -515,6 +523,8 @@ def build_parser() -> argparse.ArgumentParser:
     scope.add_argument("--plan", type=Path, required=True, help="private repository plan")
     scope.add_argument("--output", type=Path, required=True, help="new private result with unassigned files")
     scope.add_argument("--public-plan", type=Path, help="new list for plan-capabilities; written only when ready")
+    scope.add_argument("--capability", action="append", default=[],
+                       help="estimate the cost of only this capability; repeat for several")
     scope.set_defaults(run=_check_plan)
 
     start = commands.add_parser("start-build", help="register the sources of every planned capability")
@@ -530,6 +540,10 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--classification", choices=("private", "reader_approved"), required=True)
     start.add_argument("--context", type=Path)
     start.add_argument("--graph", type=Path)
+    start.add_argument("--capability", action="append", default=[], help="build only this one now; repeat for several")
+    start.add_argument("--at-once", type=int, help="number of capabilities that the user wants to build at the same time")
+    status.add_argument("--running", action="append", default=[], metavar="CAPABILITY",
+                        help="capability that an agent works on now; repeat, so that the progress can show it")
     add.add_argument("--capability", required=True)
     add.add_argument("--file", action="append", default=[], help="code file, relative to the code root")
     add.add_argument("--document", action="append", default=[], help="document, relative to the document root")
