@@ -380,7 +380,7 @@ class DiscoveryTest(ReferenceCase):
         self.assertNotIn("Microsoft.AspNetCore.Http.dll", names["Other"])
 
 
-@unittest.skipUnless(os.name == "nt", "the preview installs packages on Windows only")
+@unittest.skipUnless(os.name == "nt", "the runner installs packages on Windows only")
 class InstallTest(ReferenceCase):
     def test_cold_cache_and_staging_preserve_inherited_windows_acl(self):
         from test_setup_packages import assert_inherited_windows_acl
@@ -499,7 +499,7 @@ class SetupCase(ReferenceCase):
     def setUp(self):
         super().setUp()
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        bundle = self.plugin / "preview/roslyn"
+        bundle = self.plugin / "engine/roslyn"
         (bundle / "refs/net8.0").mkdir(parents=True)
         (bundle / "refs/net8.0/System.Runtime.dll").write_bytes(b"framework metadata")
         (bundle / "RoslynHelper.exe").write_bytes(b"synthetic helper; never started")
@@ -508,9 +508,9 @@ class SetupCase(ReferenceCase):
     def scope(self):
         return tuple(sorted({path.split("/")[0] for path in self.files}))
 
-    def setup(self, *extra, supports=True, mode="setup"):
+    def setup(self, *extra, supports=True):
         subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True, capture_output=True)
-        _, args = workflow._args(mode, ["--repo", str(self.repo), "--allow", "all", *extra])
+        _, args = workflow._args(["--repo", str(self.repo), "--allow", "all", *extra])
         inputs = workflow.Inputs(self.plugin, self.repo, self.cache, self.scope(), (), None, args.csharp_context)
 
         def build(_, __, ___, context=None):
@@ -522,22 +522,22 @@ class SetupCase(ReferenceCase):
               patch("tools.source_map.adapters.dotnet.csharp.roslyn.accepts_project_context", return_value=supports),
               patch.object(installer, "_open_registry", side_effect=AssertionError("network")),
               redirect_stdout(output)):
-            code = workflow._execute(mode, args, inputs, self.program)
+            code = workflow._execute(args, inputs, self.program)
         lines = output.getvalue().splitlines()
         return SimpleNamespace(code=code, plan=json.loads(lines[-1]) if lines else None)
 
 
-@unittest.skipUnless(os.name == "nt", "the preview installs packages on Windows only")
+@unittest.skipUnless(os.name == "nt", "the runner installs packages on Windows only")
 class SetupFlowTest(SetupCase):
     def test_sparse_omitted_approved_csharp_fails_before_runtime_or_context_read(self):
         self.add("App")
         subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True, capture_output=True)
         (self.repo / "App/AppCode.cs").unlink()
-        _, args = workflow._args("setup", ["--repo", str(self.repo), "--allow", "App"])
+        _, args = workflow._args(["--repo", str(self.repo), "--allow", "App"])
         inputs = workflow.Inputs(self.plugin, self.repo, self.cache, ("App",), (), None, None)
         with (patch.object(workflow, "load_catalog", side_effect=AssertionError("runtime discovery started")),
               self.assertRaisesRegex(ValueError, "missing from the working tree.*sparse checkout")):
-            workflow._execute("setup", args, inputs, self.program)
+            workflow._execute(args, inputs, self.program)
         self.assertFalse(self.cache.exists())
 
     def test_missing_reference_is_planned_approved_installed_and_then_reused(self):
@@ -606,8 +606,6 @@ class HelperCompatibilityTest(SetupCase):
         self.catalog()
         with self.assertRaisesRegex(ValueError, "no compatible helper to offer"):
             self.setup(supports=False)
-        with self.assertRaisesRegex(ValueError, "Run kb:setup"):
-            self.setup(supports=False, mode="init")
         self.assertEqual((self.contexts, self.cache.exists()), ([], False))
 
     def test_compatible_candidate_is_offered_when_the_catalog_has_one(self):
@@ -657,11 +655,11 @@ class SetupToMapTest(ReferenceCase):
         inputs = workflow.Inputs(self.plugin, self.repo, self.cache, ("App", "Other"), (), None)
 
         def run(*extra):
-            _, args = workflow._args("setup", ["--repo", str(self.repo), "--allow", "all", *extra])
+            _, args = workflow._args(["--repo", str(self.repo), "--allow", "all", *extra])
             output = StringIO()
             with (patch.object(Path, "home", return_value=self.home), redirect_stdout(output),
                   patch.dict(requirements._BUNDLE_PROBES, roslyn=("roslyn", lambda _: options, lambda _: options))):
-                return workflow._execute("setup", args, inputs, self.program), output.getvalue()
+                return workflow._execute(args, inputs, self.program), output.getvalue()
 
         code, output = run()
         self.assertEqual(code, workflow.APPROVAL_REQUIRED)
@@ -671,16 +669,6 @@ class SetupToMapTest(ReferenceCase):
         nodes = {node["id"]: node for node in graph["nodes"]}
         calls = [nodes[edge["target"]]["path"] for edge in graph["edges"] if edge["relation"] == "calls"]
         self.assertEqual(calls, ["App/App.cs"])
-
-
-class SetupSkillTest(unittest.TestCase):
-    def test_skill_never_asks_the_user_to_find_a_library(self):
-        path = Path(__file__).parents[1] / "plugins/kb/skills/setup/SKILL.md"
-        skill = " ".join(path.read_text(encoding="utf-8").split())
-        for phrase in ("csharp_context.downloads", "csharp_context.unresolved", "--no-reference-downloads",
-                       "Never ask the user to find a DLL"):
-            self.assertIn(phrase, skill)
-        self.assertIsNone(re.search(r"ask the user (for|to provide) (a|the) (DLL|package version|library)", skill))
 
 
 if __name__ == "__main__":

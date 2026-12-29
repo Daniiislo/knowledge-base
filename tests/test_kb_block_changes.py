@@ -1,21 +1,16 @@
 """An edited document flags the claims that cite changed text, and keeps moved citations exact."""
 
-import contextlib
 import copy
-import io
-import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from kb_test_support import claim, review_for
-from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import canonical_digest
-from tools.knowledge_base.intake.ingest import document_blocks, register_source, start_catalog
-from tools.knowledge_base.maintain.freshness import apply_proposal, detect_changes, make_proposal
+from tools.knowledge_base.sources.ingest import document_blocks, register_source, start_catalog
+from tools.knowledge_base.update.freshness import apply_proposal, detect_changes, make_proposal
 from tools.knowledge_base.publish.snapshots import activate_snapshot, create_snapshot, index_digest, load_snapshot
-from tools.knowledge_base.read.retrieval import retrieve_pages
 
 
 RULES = """# Rules
@@ -141,7 +136,7 @@ class DetectBlockTest(BlockCase):
         self.assertEqual((result["affected_claim_ids"], result["relocated"]),
                          ([], {"rules#H5P1": "rules#H5P2", "rules#H5P3": "rules#H5P4"}))
 
-    def test_curator_can_widen_the_result_but_not_invent_a_claim(self):
+    def test_author_can_widen_the_result_but_not_invent_a_claim(self):
         result = self.change(("One owner.", "Two owners."), recheck=("items",))
         self.assertEqual((result["affected_claim_ids"], result["nearby_claim_ids"]), (["items", "owner"], ["comments"]))
         with self.assertRaisesRegex(ValueError, "recheck"):
@@ -205,57 +200,6 @@ class CarryTest(BlockCase):
         proposal = make_proposal(snapshot, hidden, draft)
         with self.assertRaisesRegex(ValueError, "current documents"):
             apply_proposal(proposal, review_for(draft), self.new, self.kb, index_digest(self.kb))
-
-    def command(self, *arguments):
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            code = main([str(argument) for argument in arguments])
-        return code, json.loads(printed.getvalue())
-
-    def save(self, name, value):
-        path = self.root / name
-        path.write_text(json.dumps(value), encoding="utf-8")
-        return path
-
-    def test_commands_carry_a_draft_to_a_reviewed_update(self):
-        self.publish()
-        self.change(*self.EDITS)
-        old, new = self.save("old.json", self.old), self.save("new.json", self.new)
-        draft, changes = self.save("draft.json", self.draft), self.root / "changes.json"
-        validation = self.save("validation.json", self.validation)
-        check = ("check-changes", "--previous-catalog", old, "--current-catalog", new, "--dependencies", validation,
-                 "--snapshot", self.kb / "snapshots" / self.base)
-        code, result = self.command(*check, "--output", changes)
-        self.assertEqual((code, result["affected_claims"], result["added_blocks"], result["moved_locators"],
-                          result["nearby_claims"]), (0, 1, 2, 2, 2))
-        code, wider = self.command(*check, "--recheck", "note", "--output", self.root / "wider.json")
-        self.assertEqual((code, wider["affected_claims"]), (0, 2))
-
-        carried = self.root / "carried.json"
-        code, result = self.command("carry-draft", "--draft", draft, "--changes", changes, "--output", carried)
-        self.assertEqual((code, result["status"], result["claims_to_update"]), (0, "carried", {"owner": ["rules#H2P2"]}))
-        self.assertEqual(self.command("carry-draft", "--draft", draft, "--changes", changes, "--output", carried)[0], 1)
-        other = self.save("other.json", {**self.draft, "gaps": [{"id": "extra", "text": "Another draft."}]})
-        code, result = self.command("carry-draft", "--draft", other, "--changes", changes, "--output", self.root / "no.json")
-        self.assertEqual((code, (self.root / "no.json").exists()), (1, False))
-        self.assertIn("draft", result["detail"])
-
-        update = json.loads(carried.read_text(encoding="utf-8"))
-        self.assertEqual({entry["id"]: entry["locator_refs"][0] for entry in update["claims"]},
-                         {**CITED, **self.MOVED, "owner": "rules#H2P2"})
-        for entry in update["claims"]:
-            if entry["id"] == "owner":
-                entry.update(text="A notebook has two owners.", locator_refs=["rules#H2P3"])
-        proposal = self.root / "proposal.json"
-        self.assertEqual(self.command("propose-update", "--snapshot", self.kb / "snapshots" / self.base, "--changes",
-                                      changes, "--replacement-draft", self.save("update.json", update), "--output",
-                                      proposal)[1]["status"], "needs_review")
-        code, result = self.command("apply-update", "--proposal", proposal, "--review",
-                                    self.save("review.json", review_for(update)), "--catalog", new, "--kb-root", self.kb,
-                                    "--expected-index-digest", index_digest(self.kb), "--output", self.root / "applied.json")
-        self.assertEqual((code, result["status"]), (0, "applied"))
-        page = retrieve_pages(self.kb / "index.md", "archive")["matches"][0]
-        self.assertIn("A notebook has two owners.", [entry["text"] for entry in page["claims"]])
 
 
 if __name__ == "__main__":

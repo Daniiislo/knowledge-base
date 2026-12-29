@@ -12,7 +12,7 @@ A joined map is as private as the most private repository in it. Keep it, and th
 
 ## Prepare
 
-1. Ask which repositories belong together and where their maps are, usually `docs/kb/source-map.json` in each. A repository without a map needs `kb:setup` first.
+1. Ask which repositories belong together and where their maps are, usually `docs/kb/source-map.json` in each. A repository without a map needs `kb:init` first.
 2. Ask for the private folder. Write `links.json` there, with a short name for each map and no connection yet:
 
    ```json

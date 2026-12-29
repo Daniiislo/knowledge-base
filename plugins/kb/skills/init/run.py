@@ -1,4 +1,4 @@
-"""Host-neutral entry point for local Knowledge Base init."""
+"""Host-neutral entry point for building a Knowledge Base."""
 
 from pathlib import Path
 import sys
@@ -10,6 +10,6 @@ if __name__ == "__main__":
     plugin = Path(__file__).resolve().parents[2]
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(plugin))
-    from runtime.workflow import main
+    from runtime.launch import main
 
-    raise SystemExit(main("init", plugin))
+    raise SystemExit(main(plugin))

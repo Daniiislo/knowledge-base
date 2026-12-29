@@ -11,7 +11,7 @@ import _winapi
 
 from kb_test_support import KnowledgeWorkspace, draft_for, inherits_windows_permissions, map_for, review_for
 from tools.knowledge_base.contracts import canonical_digest, snapshot_identity, unknown_provenance
-from tools.knowledge_base.intake.maps import record_map
+from tools.knowledge_base.sources.maps import record_map
 from tools.knowledge_base.publish import snapshots
 from tools.knowledge_base.publish.snapshots import activate_snapshot, create_snapshot, load_snapshot
 from tools.knowledge_base.read.retrieval import retrieve_pages

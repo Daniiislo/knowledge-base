@@ -11,12 +11,12 @@ from .workflow import _trusted_git
 
 
 # These commands never inspect a repository, so a reader does not need Git.
-_WITHOUT_GIT = frozenset({"activate", "carry-draft", "convert-pdf", "inspect", "plan-capabilities",
-                          "prepare-folder", "propose-update", "start-catalog", "unpack-builder"})
+_WITHOUT_GIT = frozenset({"activate", "convert-pdf", "inspect", "plan-capabilities", "prepare-folder",
+                          "start-catalog", "unpack-builder"})
 
 
 def _engine(plugin: Path) -> Path:
-    engine = plugin / "preview/engine"
+    engine = plugin / "engine"
     if engine.resolve() != engine or not (engine / "tools/knowledge_base/__main__.py").is_file():
         raise ValueError("The knowledge engine is missing; use an assembled Windows x64 plugin")
     return engine
@@ -27,7 +27,7 @@ def main(plugin: Path, argv: list[str] | None = None) -> int:
         if not sys.flags.isolated or not sys.flags.no_site:
             raise ValueError("Start the installed runner with Python -I -S")
         if sys.version_info[:2] != (3, 14):
-            raise ValueError("This preview requires Python 3.14")
+            raise ValueError("The knowledge commands require Python 3.14")
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(_engine(plugin)))
         from tools.knowledge_base.__main__ import build_parser, main as knowledge

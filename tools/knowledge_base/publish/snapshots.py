@@ -17,7 +17,7 @@ from tools.knowledge_base.contracts import (
     NOT_APPLICABLE, SCHEMA, SNAPSHOT_SCHEMA, UNKNOWN, canonical_digest, digest as checked_digest, parse_locator,
     read_json, snapshot_identity, validate, validate_coverage,
 )
-from tools.knowledge_base.intake.catalog import is_link, read_source
+from tools.knowledge_base.sources.catalog import is_link, read_source
 from tools.source_map.identity import package_digest
 
 
@@ -193,7 +193,7 @@ def _same_place(first: str, second: str) -> bool:
     return long.startswith(short) and ("/" in short or long[len(short):][:1] in ("", "/"))
 
 
-def _refuse_private_text(catalog: dict, published: list[str]) -> None:
+def refuse_private_text(catalog: dict, published: list[str]) -> None:
     """Block private paths and literal quotes. A paraphrase still needs the reviewer's judgment."""
     published = [_fold(value) for value in published]
     body = " ".join(published)
@@ -243,6 +243,23 @@ def _public_ids(draft: dict, review: dict) -> dict[str, str]:
     return {name: f"e{number:02d}" for number, name in enumerate(cited, 1)}
 
 
+def location_digest(path: str) -> str:
+    """Identify a file of the project without naming it."""
+    return hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def _location(catalog: dict, source: dict) -> dict:
+    """Let a reader with the project find the same file again.
+
+    A private file has no location, because somebody could test guessed names against it.
+    """
+    root = Path(catalog["roots"][catalog["code_root"]])
+    path = Path(catalog["roots"][source["root_id"]], source["relative_path"])
+    if source["classification"] == "private" or not path.is_relative_to(root) or not catalog["allow"]:
+        return {}
+    return {"location": location_digest(path.relative_to(root).as_posix())}
+
+
 def _provenance(catalog: dict, evidence: dict[str, str]) -> dict:
     """Name the versions behind a snapshot. A missing record is published as unknown, never guessed."""
     code = any(source["kind"] != "document" for source in catalog["sources"])
@@ -259,7 +276,8 @@ def _provenance(catalog: dict, evidence: dict[str, str]) -> dict:
         "compiler_context": source_map.get("compiler_context") or absent,
         "approved_context": canonical_digest(context) if context is not None else absent,
         "tool_identity": catalog["tool_identity"], "engine_digest": package_digest(_ENGINE),
-        "sources": {evidence[source["id"]]: {key: source[key] for key in ("kind", "version", "sha256")}
+        "sources": {evidence[source["id"]]: {**{key: source[key] for key in ("kind", "version", "sha256")},
+                                             **_location(catalog, source)}
                     for source in catalog["sources"] if source["id"] in evidence}}
 
 
@@ -307,7 +325,7 @@ def _render(draft: dict, catalog: dict, review: dict) -> dict[str, str]:
     evidence = _public_ids(draft, review)
     gaps = {gap["id"]: gap["text"] for gap in draft["gaps"]}
     used_gaps = {name for entry in review["reviewed_coverage"] for name in entry["gap_ids"]}
-    _refuse_private_text(catalog, [
+    refuse_private_text(catalog, [
         capability, catalog["tool_identity"], review["reviewer_role"], *catalog["vocabulary"], *gaps.values(),
         *(claim["text"] for claim in claims), *public, *gaps,
         *(entry["question_id"] for entry in review["reviewed_coverage"]),
@@ -412,7 +430,7 @@ def build_snapshot(draft: dict, catalog: dict, review: dict) -> tuple[dict, dict
                 "source_manifest_digest": review["source_manifest_digest"],
                 "provenance": _provenance(catalog, _public_ids(draft, review)),
                 "draft_digest": review["draft_digest"],
-                # Curators must later present exactly this record, or an affected claim could be left out.
+                # An update must later present exactly this record, or an affected claim could be left out.
                 "dependencies_digest": canonical_digest(checked["dependencies"]),
                 "review_digest": canonical_digest(decisions), "reviewed_page_digest": review["reviewed_page_digest"],
                 "reviewer_role": review["reviewer_role"], "reviewed_at": review["reviewed_at"],

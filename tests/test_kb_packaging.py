@@ -14,7 +14,7 @@ from tools.knowledge_base.publish.snapshots import activate_snapshot, create_sna
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ("build-knowledge", "ask", "curate")
+SKILLS = ("init", "ask", "update")
 try:
     import tree_sitter
     SITE = Path(tree_sitter.__file__).resolve().parents[1]
@@ -67,14 +67,14 @@ class StagedPluginTest(KnowledgeWorkspace):
         (references.parent / "assets/synthetic.options.1.0.0.nupkg").write_bytes(body)
         references.write_text(json.dumps({"schema": 1, "packages": [
             pin("synthetic.options", "1.0.0", body, "lib/net8.0/Microsoft.Extensions.Options.dll")]}), encoding="utf-8")
-        cls.stage = [sys.executable, str(ROOT / "tools/stage_init_preview.py"), "--site-packages", str(SITE),
+        cls.stage = [sys.executable, str(ROOT / "tools/assemble_plugin.py"), "--site-packages", str(SITE),
                      "--runtime-catalog", str(catalog)]
         subprocess.run([*cls.stage, "--destination", str(base / "market"), "--reference-catalog", str(references)],
                        check=True, capture_output=True)
         cls.plugin = base / "market/plugins/kb"
 
     def test_payload_contains_production_modules_only(self):
-        engine = self.plugin / "preview/engine/tools"
+        engine = self.plugin / "engine/tools"
         self.assertEqual({path.name for path in engine.iterdir()}, {"source_map", "knowledge_base"})
         # the review page template is the only production file that is not a Python module.
         self.assertEqual({path.relative_to(engine).as_posix() for path in (engine / "knowledge_base").rglob("*")
@@ -116,7 +116,7 @@ class StagedPluginTest(KnowledgeWorkspace):
         environment = {**os.environ, "USERPROFILE": str(home), "HOME": str(home)}
 
         def setup(*extra):
-            return launch(self.plugin, "setup", "--repo", repo, "--allow", "App", "--allow", "Other",
+            return launch(self.plugin, "init", "map", "--repo", repo, "--allow", "App", "--allow", "Other",
                           "--cache", self.root / "cache", *extra, env=environment)
 
         planned = setup()
@@ -137,7 +137,7 @@ class StagedPluginTest(KnowledgeWorkspace):
     def test_missing_engine_is_reported(self):
         copy = self.root / "plugin"
         shutil.copytree(self.plugin, copy)
-        shutil.rmtree(copy / "preview/engine/tools/knowledge_base")
+        shutil.rmtree(copy / "engine/tools/knowledge_base")
         result = launch(copy, "ask", "inspect")
         self.assertEqual(result.returncode, 1)
         self.assertIn("assembled", result.stderr)
@@ -152,7 +152,7 @@ class StagedPluginTest(KnowledgeWorkspace):
         # A program named git.exe in the working folder must not replace the trusted Git.
         shutil.copy2(Path(sys.base_prefix) / "python.exe", self.code / "git.exe")
         catalog = self.write("catalog.json", self.manifest())
-        result = launch(self.plugin, "build-knowledge", "prepare", "--catalog", catalog, "--output",
+        result = launch(self.plugin, "init", "prepare", "--catalog", catalog, "--output",
                         self.private / "packet.json", cwd=self.code)
         self.assertEqual((result.returncode, marker.exists()), (0, False), result.stdout + result.stderr)
         packet = json.loads((self.private / "packet.json").read_text(encoding="utf-8"))
@@ -165,9 +165,9 @@ class StagedPluginTest(KnowledgeWorkspace):
         catalog = self.write("catalog.json", self.manifest())
         full_path = self.private / "packet-full.json"
         overview_path = self.private / "packet-overview.json"
-        full_run = launch(self.plugin, "build-knowledge", "prepare", "--catalog", catalog,
+        full_run = launch(self.plugin, "init", "prepare", "--catalog", catalog,
                           "--output", full_path, cwd=self.code)
-        overview_run = launch(self.plugin, "build-knowledge", "prepare", "--catalog", catalog,
+        overview_run = launch(self.plugin, "init", "prepare", "--catalog", catalog,
                               "--view", "overview", "--output", overview_path, cwd=self.code)
         self.assertEqual((full_run.returncode, overview_run.returncode), (0, 0),
                          full_run.stderr + overview_run.stderr)
@@ -193,12 +193,12 @@ class StagedPluginTest(KnowledgeWorkspace):
         draft_path = self.write("draft.json", draft_obj)
         inv_path = self.write("investigation.json", investigation_for(draft_obj, catalog))
         out_ok = self.private / "validation-ok.json"
-        ok = launch(self.plugin, "build-knowledge", "validate-draft", "--catalog", manifest, "--draft", draft_path,
+        ok = launch(self.plugin, "init", "validate-draft", "--catalog", manifest, "--draft", draft_path,
                     "--investigation", inv_path, "--output", out_ok, cwd=self.code)
         self.assertEqual((ok.returncode, json.loads(ok.stdout)["status"]), (0, "awaiting_review"), ok.stderr)
         self.assertFalse(json.loads(out_ok.read_text(encoding="utf-8"))["investigation_summary"]["proves_semantic_completeness"])
 
-        rel = launch(self.plugin, "build-knowledge", "validate-draft", "--catalog", manifest, "--draft", draft_path,
+        rel = launch(self.plugin, "init", "validate-draft", "--catalog", manifest, "--draft", draft_path,
                      "--investigation", "investigation.json", "--output", self.private / "validation-rel.json",
                      cwd=self.private)
         self.assertEqual(rel.returncode, 1)
@@ -212,34 +212,40 @@ class StagedPluginTest(KnowledgeWorkspace):
                                       "draft_digest": "pending_envelope_binding"}}
         response = self.write("locked-response.json", envelope)
         destination = self.private / "envelope-handoff"
-        unpacked = launch(self.plugin, "build-knowledge", "unpack-builder", "--catalog",
+        unpacked = launch(self.plugin, "init", "unpack-builder", "--catalog",
                           self.private / "catalog.json", "--envelope", response,
                           "--destination", destination)
         self.assertEqual(unpacked.returncode, 0, unpacked.stdout + unpacked.stderr)
         self.assertEqual((destination / "response.json").read_bytes(), response.read_bytes())
-        checked = launch(self.plugin, "build-knowledge", "validate-draft", "--catalog",
+        checked = launch(self.plugin, "init", "validate-draft", "--catalog",
                          self.private / "catalog.json", "--draft", destination / "draft.json",
                          "--investigation", destination / "investigation.json",
                          "--output", self.private / "envelope-validation.json")
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         review = self.write("envelope-review.json", review_for(draft))
-        created = launch(self.plugin, "build-knowledge", "snapshot", "--catalog",
+        created = launch(self.plugin, "init", "snapshot", "--catalog",
                          self.private / "catalog.json", "--draft", destination / "draft.json",
                          "--review", review, "--destination", self.root / "reader/snapshots")
         self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
         self.assertEqual(json.loads(created.stdout)["status"], "created")
 
+    def test_update_can_check_the_computer_and_create_a_map(self):
+        checked = launch(self.plugin, "update", "check-computer", "--repo", self.code, cwd=self.code)
+        self.assertEqual(json.loads(checked.stdout)["status"], "ready", checked.stderr)
+        created = launch(self.plugin, "update", "map", "--help", cwd=self.code)
+        self.assertIn("--replace-map", created.stdout, created.stderr)
+
     def test_installed_intake_registers_and_extracts_one_document(self):
         catalogs = [self.private / f"catalog-{number}.json" for number in range(2)]
-        started = launch(self.plugin, "build-knowledge", "start-catalog", "--capability", "archive-notebook",
+        started = launch(self.plugin, "init", "start-catalog", "--capability", "archive-notebook",
                          "--vocabulary", "archive", "--code-root", self.code, "--allow", "src", "--document-root",
                          self.docs, "--output", catalogs[0], cwd=self.code)
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        added = launch(self.plugin, "build-knowledge", "register-source", "--catalog", catalogs[0], "--file",
+        added = launch(self.plugin, "init", "register-source", "--catalog", catalogs[0], "--file",
                        self.docs / "rules.md", "--source-id", "doc-rule", "--version", "v1", "--classification",
                        "private", "--reader-label", "Archive rules", "--output", catalogs[1], cwd=self.code)
         self.assertEqual(json.loads(added.stdout)["status"], "new", added.stderr)
-        extract = launch(self.plugin, "curate", "ingest-document", "--catalog", catalogs[1], "--source-id", "doc-rule",
+        extract = launch(self.plugin, "init", "ingest-document", "--catalog", catalogs[1], "--source-id", "doc-rule",
                          "--output", self.private / "extract.json", cwd=self.code)
         self.assertEqual(json.loads(extract.stdout)["status"], "extracted", extract.stderr)
 
@@ -253,13 +259,13 @@ class StagedPluginTest(KnowledgeWorkspace):
                                               "vocabulary": ["archive"], "files": ["src"], "documents": []}],
         }), encoding="utf-8")
         shared = ("--plan", plan, "--work", work)
-        checked = launch(self.plugin, "build-knowledge", "check-plan", "--plan", plan, "--output",
+        checked = launch(self.plugin, "init", "check-plan", "--plan", plan, "--output",
                          self.private / "checked.json", cwd=self.code)
         self.assertEqual(json.loads(checked.stdout)["status"], "ready", checked.stderr)
-        started = launch(self.plugin, "build-knowledge", "start-build", *shared, "--classification", "private",
+        started = launch(self.plugin, "init", "start-build", *shared, "--classification", "private",
                          cwd=self.code)
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        status = launch(self.plugin, "build-knowledge", "build-status", *shared, "--kb-root", self.root / "kb",
+        status = launch(self.plugin, "init", "build-status", *shared, "--kb-root", self.root / "kb",
                         cwd=self.code)
         self.assertEqual(json.loads(status.stdout)["capabilities"][0]["next"], "draft", status.stderr)
 
@@ -268,7 +274,7 @@ class StagedPluginTest(KnowledgeWorkspace):
                         cwd=self.root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("absolute", result.stderr)
-        result = launch(self.plugin, "build-knowledge", "review-page", "--rules", self.root / "catalog.json", "draft.json",
+        result = launch(self.plugin, "init", "review-page", "--rules", self.root / "catalog.json", "draft.json",
                         "--output", self.root / "page.html", cwd=self.root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("absolute", result.stderr)
@@ -282,21 +288,21 @@ class StagedPluginTest(KnowledgeWorkspace):
                         "--output", self.root / "found.json", cwd=kb)
         self.assertEqual((result.returncode, json.loads(result.stdout)["matches"]), (0, 1), result.stderr)
 
-    def test_curator_reports_no_change(self):
-        from tools.knowledge_base.build.drafts import validate_draft
-
+    def test_reader_learns_that_a_file_changed(self):
         catalog = self.catalog()
-        recorded = self.write("validation.json", validate_draft(draft_for(catalog), catalog))
-        path = self.private / "catalog.json"
-        result = launch(self.plugin, "curate", "check-changes", "--previous-catalog", path, "--current-catalog", path,
-                        "--dependencies", recorded, "--output", self.private / "changes.json")
-        self.assertEqual(json.loads(result.stdout)["synthesis_required"], False, result.stderr)
+        draft = draft_for(catalog)
+        kb = self.code / "docs/kb"
+        activate_snapshot(kb, create_snapshot(draft, catalog, review_for(draft), kb / "snapshots")["snapshot_id"], None)
+        policy = self.code / "src/Policy.cs"
+        policy.write_text(policy.read_text(encoding="utf-8") + "// changed\n", encoding="utf-8")
+        result = launch(self.plugin, "ask", "changed-sources", "--kb-root", kb, "--repo", self.code, cwd=self.code)
+        self.assertEqual(json.loads(result.stdout)["changed_files"], 1, result.stderr)
 
     def test_init_still_refuses_to_replace_an_existing_map(self):
         existing = self.code / "docs/kb/source-map.json"
         existing.parent.mkdir(parents=True)
         existing.write_text("owner content", encoding="utf-8")
-        result = launch(self.plugin, "init", "--repo", self.code, "--allow", "src")
+        result = launch(self.plugin, "init", "map", "--repo", self.code, "--allow", "src")
         self.assertEqual((result.returncode, existing.read_text(encoding="utf-8")), (1, "owner content"))
         self.assertIn("already exists", result.stderr)
 

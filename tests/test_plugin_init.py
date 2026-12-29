@@ -16,7 +16,7 @@ class PluginInitTest(unittest.TestCase):
     def run_launcher(self, launcher, repo, *options):
         # Use the invocation documented by the shared skill, not the library API.
         return subprocess.run(
-            [sys.executable, "-I", "-S", str(launcher), "--repo", str(repo), "--allow", "src", *options],
+            [sys.executable, "-I", "-S", str(launcher), "map", "--repo", str(repo), "--allow", "src", *options],
             capture_output=True, text=True, timeout=60,
         )
 
@@ -25,7 +25,7 @@ class PluginInitTest(unittest.TestCase):
             repo = Path(temp)
             result = self.run_launcher(LAUNCHER, repo)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn("preview engine is missing", result.stderr)
+            self.assertIn("engine is missing", result.stderr)
             self.assertFalse((repo / "docs/kb/source-map.json").exists())
 
     @unittest.skipUnless(os.environ.get("KB_TEST_INIT_PLUGIN"), "Stage the Windows x64 preview")

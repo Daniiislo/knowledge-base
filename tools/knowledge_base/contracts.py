@@ -1,4 +1,4 @@
-"""Versioned JSON contracts shared by the builder, reviewer, reader, and curator steps."""
+"""Versioned JSON contracts shared by the build, review, read, and update steps."""
 
 from collections.abc import Callable
 import hashlib
@@ -20,6 +20,7 @@ CLASSIFICATIONS = frozenset({"private", "reader_approved"})
 CLAIM_KINDS = frozenset({"observed_implementation", "intended_policy", "confirmed_rationale"})
 CLAIM_ROLES = frozenset({"prerequisite", "blocker", "exception", "outcome", "runtime_dependency", "description"})
 COVERAGE = frozenset({"verified", "partial", "not_covered", "needs_reverification"})
+GAP_SETTLED_BY = frozenset({"person", "library_or_runtime", "outside_scope"})
 MAP_COVERAGE = frozenset({"current", "partial", "uncovered", "unknown"})
 SOURCE_DISPOSITIONS = frozenset({"cited", "inspected_no_claim", "excluded", "unresolved"})
 DIMENSION_STATUSES = frozenset({"checked", "open_gap", "not_applicable"})
@@ -289,7 +290,10 @@ def _draft(document: dict) -> dict:
                 raise ValueError("Conflicting claims must reference each other")
     gaps = set()
     for entry in items(document["gaps"], "gaps"):
-        fields(entry, {"id", "text"}, "gap")
+        # Drafts from earlier versions do not say who or what can settle a gap.
+        fields(entry, {"id", "text", *({"settled_by"} & entry.keys())}, "gap")
+        if "settled_by" in entry:
+            choice(entry["settled_by"], GAP_SETTLED_BY, "settled_by value")
         if identifier(entry["id"], "gap ID") in gaps:
             raise ValueError("Duplicate gap ID")
         gaps.add(entry["id"])
@@ -455,7 +459,9 @@ def _provenance(value: object) -> None:
     for name, source in value["sources"].items():
         if not _PUBLIC_EVIDENCE.fullmatch(name):
             raise ValueError("Invalid snapshot evidence ID")
-        fields(source, {"kind", "version", "sha256"}, "source version")
+        fields(source, {"kind", "version", "sha256", *({"location"} & source.keys())}, "source version")
+        if "location" in source:
+            digest(source["location"], "source location")
         choice(source["kind"], SOURCE_KINDS, "source kind")
         text(source["version"], "source version", 256)
         digest(source["sha256"], "source hash")

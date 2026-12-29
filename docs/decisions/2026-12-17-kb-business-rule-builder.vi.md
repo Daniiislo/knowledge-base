@@ -4,6 +4,8 @@
 
 [Bản tiếng Anh](2026-12-17-kb-business-rule-builder.md)
 
+> Cập nhật, 2026-12-29: [đặc tả luồng người dùng](../specs/2026-12-29-kb-user-flow.vi.md) chốt phần giao diện còn để mở. `kb:init` dựng KB, `kb:update` duy trì KB, và không có lệnh riêng cho builder. Một agent thứ hai kiểm tra các quy tắc; con người chỉ giải quyết điều mà nguồn không giải quyết được.
+
 ## Quyết định
 
 Source map chỉ đường tới code liên quan, không tự giải thích hành vi của sản phẩm. Knowledge Factory cần một **Knowledge Builder** dùng chung để biến code, test, cấu hình và tài liệu được phép đọc thành các trang quy tắc theo hành vi, có thể kiểm chứng và duyệt. `init` có thể tạo nền ban đầu, nhưng xây hoặc cập nhật kiến thức nghiệp vụ đã duyệt là một quy trình riêng. `build-knowledge` chỉ là tên tạm, chưa chốt CLI hay skill. Skill `ask` đọc kiến thức đã tạo, không cần repo nguồn.

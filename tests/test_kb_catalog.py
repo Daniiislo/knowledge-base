@@ -4,8 +4,8 @@ from unittest import mock
 
 from kb_test_support import KnowledgeWorkspace, sha256
 from tools.knowledge_base.contracts import canonical_digest, validate
-from tools.knowledge_base.intake.catalog import load_catalog, read_source
-from tools.knowledge_base.intake.ingest import locate
+from tools.knowledge_base.sources.catalog import load_catalog, read_source
+from tools.knowledge_base.sources.ingest import locate
 
 
 def claim(**changes):

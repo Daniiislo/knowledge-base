@@ -6,8 +6,8 @@ from textwrap import dedent
 
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import parse_locator, read_json, validate
-from tools.knowledge_base.intake.catalog import load_catalog, private_output, read_source
-from tools.knowledge_base.intake.ingest import blocks, locate
+from tools.knowledge_base.sources.catalog import load_catalog, private_output, read_source
+from tools.knowledge_base.sources.ingest import blocks, locate
 
 
 # Code is hard to judge without the lines around it. These lines are marked as context on the page.
@@ -16,6 +16,18 @@ _CONTEXT_LINES = 3
 LABELS = {
     "en": {
         "page_name": "KB check", "code_map": "Code map",
+        "view_points": "Needs a decision",
+        "points_none": "Nothing needs a decision from a person.",
+        "points_help": "Only people who know the project can settle these points. The knowledge base already works "
+                       "without them. Answer by number, for example “1 follows the document, skip 2”.",
+        "point_conflict": "The sources disagree. Which one is intended?", "point_question": "No source answers this.",
+        "point_disputed": "The author and the reviewer read the source differently. This rule was left out.",
+        "point_reason": "Reviewer: {reason}", "point_affects": "Affects {count} questions",
+        "code_findings": "For developers: places in the code that contradict each other",
+        "code_findings_note": "The behavior is known. Often only a comment is out of date.",
+        "other_gaps": "Other open matters", "settled_library_or_runtime": "A library or a running system can answer",
+        "settled_outside_scope": "A file outside the approved scope can answer",
+        "settled_not_recorded": "Not recorded who can answer",
         "view_overview": "Overview", "view_rules": "Rules", "view_links": "Links", "view_sources": "Sources",
         "checked": "Checked automatically",
         "check_citations": "{ok} of {all} citations point to text that exists in the reviewed file",
@@ -36,7 +48,7 @@ LABELS = {
         "search": "Search rules", "no_match": "No rule matches. Clear the search or choose another filter.",
         "unassigned": "Not linked to a question", "count_rules": "{count} rules",
         "previous": "Previous rule", "next": "Next rule",
-        "lane_document": "Document", "lane_code": "Code",
+        "lane_comment": "Comment", "lane_document": "Document", "lane_code": "Code",
         "lane_document_empty": "This rule cites no document.", "lane_code_empty": "This rule cites no code.",
         "line": "line {first}", "lines": "lines {first}–{last}",
         "state_changed": "This file changed or cannot be read, so its text is not shown. Compare the versions first.",
@@ -57,6 +69,18 @@ LABELS = {
     },
     "vi": {
         "page_name": "Kiểm tra KB", "code_map": "Bản đồ code",
+        "view_points": "Cần người quyết định",
+        "points_none": "Không có điểm nào cần người quyết định.",
+        "points_help": "Chỉ người hiểu dự án mới trả lời được các điểm này. KB vẫn dùng được khi chưa trả lời. "
+                       "Hãy trả lời theo số, ví dụ “1 theo tài liệu, bỏ qua 2”.",
+        "point_conflict": "Các nguồn nói khác nhau. Bên nào mới là ý định đúng?", "point_question": "Không nguồn nào trả lời.",
+        "point_disputed": "Người soạn và người kiểm tra hiểu nguồn khác nhau. Quy tắc này đã bị bỏ ra.",
+        "point_reason": "Người kiểm tra: {reason}", "point_affects": "Ảnh hưởng {count} câu hỏi",
+        "code_findings": "Cho lập trình viên: các chỗ trong code nói ngược nhau",
+        "code_findings_note": "Đã biết code chạy thế nào. Thường chỉ là một chú thích đã cũ.",
+        "other_gaps": "Các điểm chưa rõ khác", "settled_library_or_runtime": "Thư viện hoặc hệ thống đang chạy trả lời được",
+        "settled_outside_scope": "File ngoài phạm vi đã duyệt trả lời được",
+        "settled_not_recorded": "Chưa ghi ai trả lời được",
         "view_overview": "Tổng quan", "view_rules": "Quy tắc", "view_links": "Liên kết", "view_sources": "Nguồn",
         "checked": "Máy đã kiểm tra",
         "check_citations": "{ok}/{all} trích dẫn trỏ tới đoạn có thật trong file đã xem",
@@ -77,7 +101,7 @@ LABELS = {
         "search": "Tìm quy tắc", "no_match": "Không có quy tắc nào khớp. Hãy xóa từ khóa hoặc chọn bộ lọc khác.",
         "unassigned": "Chưa gắn với câu hỏi nào", "count_rules": "{count} quy tắc",
         "previous": "Quy tắc trước", "next": "Quy tắc sau",
-        "lane_document": "Tài liệu", "lane_code": "Code",
+        "lane_comment": "Chú thích", "lane_document": "Tài liệu", "lane_code": "Code",
         "lane_document_empty": "Quy tắc này không trích tài liệu.", "lane_code_empty": "Quy tắc này không trích code.",
         "line": "dòng {first}", "lines": "dòng {first}–{last}",
         "state_changed": "File đã đổi hoặc không đọc được, nên không hiện nội dung. Hãy so hai phiên bản trước.",
@@ -114,11 +138,12 @@ def create_review_page(args) -> tuple[int, dict]:
 
 
 def render_review_page(rules: list[tuple[dict, dict, dict | None]], language: str,
-                       code_map: str | None = None) -> tuple[str, dict]:
+                       code_map: str | None = None, points: dict | None = None) -> tuple[str, dict]:
     """Collect every rule, citation, and source state of (catalog, draft, review) and return the page.
 
     A broken draft still produces a page, because the page is where a reviewer looks for the fault.
     With a review, the page shows only what readers see. `code_map` is the page beside it that draws the code.
+    With `points`, the page opens with what only a person can settle.
     """
     capabilities = []
     for catalog, draft, review in rules:
@@ -197,8 +222,8 @@ def render_review_page(rules: list[tuple[dict, dict, dict | None]], language: st
             } for entry in catalog["sources"]]})
 
     # An escaped "<" keeps source text from ending the data block. The page then shows it only as text.
-    data = json.dumps({"code_map": code_map, "labels": LABELS[language], "capabilities": capabilities}, ensure_ascii=False,
-                      sort_keys=True).replace("<", "\\u003c")
+    data = json.dumps({"code_map": code_map, "points": points, "labels": LABELS[language], "capabilities": capabilities},
+                      ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     page = page.replace("{{language}}", language).replace("{{data}}", data)
     refs = [entry for capability in capabilities for claim in capability["claims"] for entry in claim["refs"]]
@@ -207,4 +232,5 @@ def render_review_page(rules: list[tuple[dict, dict, dict | None]], language: st
                   "unconfirmed_citations": sum(entry["state"] != "ok" for entry in refs),
                   "changed_sources": sum(source["state"] != "ok" for capability in capabilities
                                          for source in capability["sources"]),
+                  **({"points": len(points["points"])} if points is not None else {}),
                   "findings": sum(len(capability["findings"]) for capability in capabilities)}

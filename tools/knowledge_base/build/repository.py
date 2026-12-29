@@ -3,6 +3,8 @@
 There is no separate progress record. An interrupted run therefore continues from what was really finished.
 """
 
+from collections.abc import Callable
+from functools import partial
 import hashlib
 import json
 import os
@@ -12,17 +14,20 @@ import shutil
 import tempfile
 
 from tools.knowledge_base.build.drafts import prepare_draft, validate_draft
+from tools.knowledge_base.build.progress import choose_areas, compared_pages, read_run, record_compared
 from tools.knowledge_base.contracts import SCHEMA, canonical_digest, read_json, validate
-from tools.knowledge_base.intake.catalog import check_scope, contained_file, load_catalog, private_output
-from tools.knowledge_base.intake.ingest import hash_text, ingest_document, start_catalog
-from tools.knowledge_base.intake.maps import record_map
-from tools.knowledge_base.intake.plan import check_plan, source_kind
+from tools.knowledge_base.sources.catalog import check_scope, contained_file, load_catalog, private_output
+from tools.knowledge_base.sources.ingest import hash_text, ingest_document, start_catalog
+from tools.knowledge_base.sources.maps import record_map
+from tools.knowledge_base.sources.plan import check_plan, source_kind
 from tools.knowledge_base.layout import CODE_MAP, KB_FOLDER, REVIEW_PAGE
-from tools.knowledge_base.maintain.freshness import confirm_status
+from tools.knowledge_base.update.freshness import apply_proposal, compare_update, confirm_status
+from tools.knowledge_base.publish.confirmations import carry_confirmations, read_confirmations
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, build_snapshot, check_review, create_snapshot, index_digest, linked_snapshots, make_staging_dir,
-    verify_snapshot,
+    refuse_private_text, verify_snapshot,
 )
+from tools.knowledge_base.read.points import disputed_rules, list_points, rejection_reasons
 from tools.knowledge_base.read.review_page import render_review_page
 from tools.source_map.pipeline.inventory import list_tracked_paths
 from tools.source_map.pipeline.revision import checked_out, matches_blob
@@ -33,6 +38,11 @@ _DRAFT = re.compile(r"draft-([1-9]\d{0,3})\.json")
 _LAST_CORRECTION = 3
 # A published page that another page could correct or complete is opened once more in this folder.
 SETTLING = "settling"
+# A published page whose sources changed is corrected in this folder.
+UPDATING = "updating"
+# Each marker says that the pass in its folder is complete.
+_FINISHED = {UPDATING: "updated.json", SETTLING: "settled.json"}
+_DISPUTED = "disputed.json"
 
 
 def _source_id(path: str) -> str:
@@ -41,22 +51,22 @@ def _source_id(path: str) -> str:
     return f"{stem}-{hashlib.sha256(path.encode('utf-8', 'surrogateescape')).hexdigest()[:6]}"
 
 
-def _paths(assigned: dict) -> list[tuple[str, str]]:
+def assigned_paths(assigned: dict) -> list[tuple[str, str]]:
     return [(kind, name if folder == "." else f"{folder}/{name}") for kind in ("files", "documents")
             for folder, names in assigned[kind].items() for name in names]
 
 
-def _registered(catalog: dict) -> set[tuple[str, str]]:
+def registered_paths(catalog: dict) -> set[tuple[str, str]]:
     return {("documents" if source["root_id"] == "documents" else "files", source["relative_path"])
             for source in catalog["sources"]}
 
 
-def _planned(checked: dict) -> set[tuple[str, str]]:
+def planned_paths(checked: dict) -> set[tuple[str, str]]:
     """List what the owner approved for any capability. Files excluded from the plan are not part of it."""
-    return {path for row in checked["capabilities"] for path in _paths(row["sources"])}
+    return {path for row in checked["capabilities"] for path in assigned_paths(row["sources"])}
 
 
-def _catalog(plan: dict, entry: dict, paths: list[tuple[str, str]], git: tuple, classification: str,
+def register_files(plan: dict, entry: dict, paths: list[tuple[str, str]], git: tuple, classification: str,
              context: dict | None) -> tuple[dict, list[dict]]:
     """Register the given files at once. Files without usable text are reported, not hidden."""
     document_root = Path(plan["document_root"]) if plan["document_root"] is not None else None
@@ -83,10 +93,12 @@ def _catalog(plan: dict, entry: dict, paths: list[tuple[str, str]], git: tuple, 
             version = revision if clean else f"{revision[:12]} with local content {digest[:12]}"
         if kind == "documents":
             documents.add(digest)
-        sources.append({"id": _source_id(f"{root_id}/{path}"),
-                        "kind": "document" if kind == "documents" else source_kind(path), "root_id": root_id,
+        form = "document" if kind == "documents" else source_kind(path)
+        # Readers see this label. A private file must not give away its name, not even without the suffix.
+        label = Path(path).stem if classification == "reader_approved" else f"Private {form}"
+        sources.append({"id": _source_id(f"{root_id}/{path}"), "kind": form, "root_id": root_id,
                         "relative_path": path, "sha256": digest, "version": version,
-                        "classification": classification, "reader_label": Path(path).stem})
+                        "classification": classification, "reader_label": label})
     return check_scope(validate({**catalog, "sources": sources}, "catalog")), skipped
 
 
@@ -105,20 +117,41 @@ def check_work_folder(plan: dict, work: Path) -> None:
     private_output(work / "x", {"roots": dict(enumerate(roots))})
 
 
+def _keeps_names_hidden(work: Path) -> bool:
+    """Tell whether an earlier area of this knowledge base was built with hidden file names."""
+    for path in work.glob("*/catalog.json"):
+        try:
+            if any(source["classification"] == "private" for source in validate(read_json(path), "catalog")["sources"]):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def start_build(plan: dict, work: Path, classification: str, context: dict | None = None,
-                graph: dict | None = None) -> list[dict]:
-    """Create one work folder per capability with its catalog, document extracts, and overview packet."""
+                graph: dict | None = None, only: list[str] | None = None, at_once: int | None = None) -> list[dict]:
+    """Create one work folder per capability with its catalog, document extracts, and overview packet.
+
+    `only` limits this run to some capabilities. The others keep their place in the plan and can be built later.
+    """
     checked = check_plan(plan)
     if checked["status"] != "ready":
         raise ValueError("The plan is not ready; run check-plan and resolve what it reports")
     check_work_folder(plan, work)
+    if _keeps_names_hidden(work):
+        # The user decided this once for the whole knowledge base, so an area that is added later follows it.
+        classification = "private"
+    chosen = choose_areas(work, [entry["id"] for entry in plan["capabilities"]], only, at_once)
     git, results = checked_out(Path(plan["code_root"])), []
     for entry, assigned in zip(plan["capabilities"], checked["capabilities"], strict=True):
         folder = work / entry["id"]
         if folder.exists():
             results.append({"id": entry["id"], "status": "kept"})
             continue
-        catalog, skipped = _catalog(plan, entry, _paths(assigned["sources"]), git, classification, context)
+        if entry["id"] not in chosen:
+            results.append({"id": entry["id"], "status": "later"})
+            continue
+        catalog, skipped = register_files(plan, entry, assigned_paths(assigned["sources"]), git, classification, context)
         if graph is not None and any(source["kind"] != "document" for source in catalog["sources"]):
             catalog = record_map(catalog, graph)
         # Rename a finished folder into place, so an interrupted start never looks complete.
@@ -149,8 +182,27 @@ def start_build(plan: dict, work: Path, classification: str, context: dict | Non
 
 def _open_folder(work: Path, name: str) -> Path:
     """Return the folder where the next draft of this capability belongs."""
-    settling = work / name / SETTLING
-    return settling if settling.is_dir() and not (settling / "settled.json").is_file() else work / name
+    unfinished = [folder for reopened, marker in _FINISHED.items()
+                  if (folder := work / name / reopened).is_dir() and not (folder / marker).is_file()]
+    # A pass that failed must not hide a later one that still has work to do.
+    unfinished.sort(key=lambda folder: (folder / "failed.json").is_file())
+    return unfinished[0] if unfinished else work / name
+
+
+def set_aside(folder: Path) -> None:
+    """Keep the records of an earlier pass, and make room for a new one."""
+    number = 1
+    while (target := folder.with_name(f"{folder.name}-{number}")).exists():
+        number += 1
+    folder.rename(target)
+
+
+def reader_draft(draft: dict, review: dict) -> dict:
+    """Return the draft as readers see it, without the claims that the reviewer rejected."""
+    approved = set(review["approved_claim_ids"])
+    return {**draft, "question_coverage": review["reviewed_coverage"], "claims": [
+        {**claim, "conflicts_with": [other for other in claim["conflicts_with"] if other in approved]}
+        for claim in draft["claims"] if claim["id"] in approved]}
 
 
 def add_sources(plan: dict, work: Path, capability: str, files: list[str], documents: list[str],
@@ -167,12 +219,12 @@ def add_sources(plan: dict, work: Path, capability: str, files: list[str], docum
     folder = _open_folder(work, capability)
     catalog = load_catalog(folder / "catalog.json")
     wanted = {*(("files", path) for path in files), *(("documents", path) for path in documents)}
-    if wanted - _planned(checked):
+    if wanted - planned_paths(checked):
         raise ValueError("A file is not part of the approved plan")
-    new = sorted(wanted - _registered(catalog))
+    new = sorted(wanted - registered_paths(catalog))
     if not new:
         return {"status": "unchanged", "source_manifest_digest": canonical_digest(catalog), "added": []}
-    extra, skipped = _catalog(plan, entry, new, checked_out(Path(plan["code_root"])),
+    extra, skipped = register_files(plan, entry, new, checked_out(Path(plan["code_root"])),
                               catalog["sources"][0]["classification"], catalog["context"])
     known = {source["sha256"] for source in catalog["sources"] if source["kind"] == "document"}
     if skipped or any(source["kind"] == "document" and source["sha256"] in known for source in extra["sources"]):
@@ -196,7 +248,7 @@ def active_snapshots(kb_root: Path) -> dict[str, str]:
     return {read_json(kb_root / "snapshots" / name / "manifest.json")["capability_id"]: name for name in names}
 
 
-def _inputs(catalog: dict) -> set[tuple]:
+def source_versions(catalog: dict) -> set[tuple]:
     return {(source["root_id"], source["relative_path"], source["sha256"]) for source in catalog["sources"]}
 
 
@@ -213,8 +265,12 @@ def _answered_gaps(path: Path) -> set[str]:
     return {name for name in names if isinstance(name, str)} if isinstance(names, list) else set()
 
 
-def _progress(folder: Path, current: dict | None, settling: bool = False) -> dict:
-    """Return the next action for one draft that readers cannot see yet."""
+def _progress(folder: Path, current: dict | None, reopened: str | None = None,
+              propose: Callable[..., dict] | None = None) -> dict:
+    """Return the next action for one draft that readers cannot see yet.
+
+    `reopened` names the first step of a pass over a published page. `propose` compares its draft with that page.
+    """
     def step(action: str, detail: str | None = None, **more) -> dict:
         return {"next": action, **({"detail": detail} if detail else {}), **more}
 
@@ -226,12 +282,12 @@ def _progress(folder: Path, current: dict | None, settling: bool = False) -> dic
         catalog = load_catalog(folder / "catalog.json")
     except (OSError, ValueError):
         catalog = None
-    if catalog is None or current is None or _inputs(catalog) != _inputs(current):
+    if catalog is None or current is None or source_versions(catalog) != source_versions(current):
         return step("restart", "The sources or the plan of this capability changed after its build started")
 
     number = latest_draft(folder)
     # Until the missing rules are listed, only the first draft counts.
-    write = "draft" if number < 2 else "settle" if settling and number == 2 else "correct"
+    write = "draft" if number < 2 else reopened if reopened and number == 2 else "correct"
     if number == 0:
         return step("draft", draft=1)
     if number == 1:
@@ -240,8 +296,8 @@ def _progress(folder: Path, current: dict | None, settling: bool = False) -> dic
             json.loads((folder / "missing-1.json").read_text(encoding="utf-8"))
             return step("correct", draft=2)
         except (OSError, ValueError):
-            if settling:
-                return step("settle", draft=2)
+            if reopened:
+                return step(reopened, draft=2)
     try:
         draft = read_json(folder / f"draft-{number}.json")
         checked = validate_draft(draft, catalog, investigation=read_json(folder / f"investigation-{number}.json"))
@@ -258,6 +314,11 @@ def _progress(folder: Path, current: dict | None, settling: bool = False) -> dic
     if number == 1:
         return step("find_missing_rules", draft=1)
     try:
+        if propose:
+            propose(draft)
+    except ValueError as error:
+        return step(write, str(error), draft=number)
+    try:
         review = read_json(folder / f"review-{number}.json")
         check_review(draft, catalog, review)
     except (OSError, ValueError) as error:
@@ -268,6 +329,8 @@ def _progress(folder: Path, current: dict | None, settling: bool = False) -> dic
         if _answered_gaps(folder / f"answered-gaps-{number}.json") & {gap["id"] for gap in draft["gaps"]}:
             return step("correct", "The review found files that answer open gaps", draft=number + 1)
     try:
+        if propose:
+            propose(draft, review)
         build_snapshot(draft, catalog, review)
     except ValueError as error:
         # One more draft may fix a refused page. Without this limit, author and reviewer could repeat forever.
@@ -281,36 +344,42 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
     """Name the next action of every capability in the plan."""
     checked, active = check_plan(plan), active_snapshots(kb_root)
     check_work_folder(plan, work)
-    capabilities, planned = [], _planned(checked)
+    capabilities, planned, run = [], planned_paths(checked), read_run(work)
     for entry, assigned in zip(plan["capabilities"], checked["capabilities"], strict=True):
         folder = _open_folder(work, entry["id"])
-        settling, published = folder.name == SETTLING, {}
+        reopened, published = folder.name if folder.name in _FINISHED else None, {}
         if entry["id"] in active:
             snapshot = active[entry["id"]]
             records = work / entry["id"] / "published" / snapshot
             published = {"snapshot_id": snapshot, **({"records": str(records)} if records.is_dir() else {})}
-            if not settling:
+            # Without records nobody can update the page. An area that was started again then replaces it.
+            if reopened is None and ("records" in published or not (folder / "catalog.json").is_file()):
                 capabilities.append({"id": entry["id"], "next": "done", **published})
                 continue
-        paths = _paths(assigned["sources"])
+        if run is not None and entry["id"] not in run["areas"] and not folder.is_dir():
+            capabilities.append({"id": entry["id"], "next": "later"})
+            continue
+        paths = assigned_paths(assigned["sources"])
         try:
             # Authors may have added files of other capabilities. They count while the plan still names them.
             catalog = validate(read_json(folder / "catalog.json"), "catalog")
-            paths += sorted((_registered(catalog) & planned) - set(paths))
+            paths += sorted((registered_paths(catalog) & planned) - set(paths))
         except (OSError, ValueError):
             pass
         try:
-            current, _ = _catalog(plan, entry, paths, (None, None), "private", None)
+            current, _ = register_files(plan, entry, paths, (None, None), "private", None)
         except (OSError, ValueError):
             current = None
-        progress = _progress(folder, current, settling)
-        if published and progress["next"] in ("failed", "restart"):
+        progress = _progress(folder, current, {SETTLING: "settle", UPDATING: "update"}.get(reopened), (
+            partial(compare_update, work, kb_root, entry["id"], folder) if reopened == UPDATING else None))
+        if "records" in published and progress["next"] in ("failed", "restart"):
             # Readers keep the reviewed page that they already have. Its folder holds the records of that page, so the
             # run never asks to start it again.
-            progress = {"next": "done", "settling_failed": progress["detail"] if progress["next"] == "failed" else
-                        "Its sources changed during the pass; update the page with the curate skill"}
-        capabilities.append({"id": entry["id"], **published, **progress})
-    remaining = [entry for entry in capabilities if entry["next"] not in ("done", "failed")]
+            progress = {"next": "done", "settling_failed" if reopened == SETTLING else "update_failed":
+                        progress["detail"] if progress["next"] == "failed" else
+                        "Its sources changed during the pass; update the page"}
+        capabilities.append({"id": entry["id"], **published, **({"reopened": reopened} if reopened else {}), **progress})
+    remaining = [entry for entry in capabilities if entry["next"] not in ("done", "failed", "later")]
     return {"schema": SCHEMA, "status": "unfinished" if remaining else "finished", "plan": checked["status"],
             "capabilities": capabilities}
 
@@ -318,6 +387,8 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
 def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
     """Export and activate every capability whose review is complete, one after another."""
     results = []
+    # Each new page carries the decisions on, so a damaged file has to be repaired before the first one.
+    read_confirmations(kb_root)
     for entry in build_status(plan, work, kb_root)["capabilities"]:
         if entry["next"] != "publish":
             continue
@@ -326,17 +397,28 @@ def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
             catalog = load_catalog(folder / "catalog.json")
             draft, review = read_json(folder / f"draft-{number}.json"), read_json(folder / f"review-{number}.json")
             name = build_snapshot(draft, catalog, review)[0]["snapshot_id"]
-            keep_published(work, name, catalog, draft, review, read_json(folder / f"investigation-{number}.json"))
-            if (kb_root / "snapshots" / name).is_dir():
+            keep_published(work, name, catalog, draft, review, read_json(folder / f"investigation-{number}.json"),
+                           rejection_reasons(folder / f"review-notes-{number}.json"), entry.get("snapshot_id"))
+            if folder.name == UPDATING and entry["snapshot_id"] != name:
+                # Compare once more with the page that readers see, right before it is replaced.
+                apply_proposal(compare_update(work, kb_root, entry["id"], folder, draft), review, catalog, kb_root,
+                               index_digest(kb_root))
+            elif (kb_root / "snapshots" / name).is_dir():
                 # An interrupted run exported it but did not activate it.
                 verify_snapshot(kb_root, name)
             else:
                 create_snapshot(draft, catalog, review, kb_root / "snapshots")
-            if entry.get("snapshot_id") != name:
+            compared = compared_pages(work)
+            if folder.name == SETTLING and compared.get(entry["id"]) == entry["snapshot_id"]:
+                # This page is the result of the comparison. Comparing it again could go on forever.
+                record_compared(work, {**compared, entry["id"]: name})
+            if active_snapshots(kb_root).get(entry["id"]) != name:
                 activate_snapshot(kb_root, name, index_digest(kb_root))
-                confirm_status(kb_root, read_json(kb_root / "snapshots" / name / "manifest.json"))
-            if folder.name == SETTLING:
-                write_record(folder / "settled.json", {"schema": SCHEMA, "snapshot_id": name})
+            # Also a page that was found right as it is loses its marks.
+            confirm_status(kb_root, read_json(kb_root / "snapshots" / name / "manifest.json"))
+            carry_confirmations(kb_root, entry["id"])
+            if folder.name in _FINISHED:
+                write_record(folder / _FINISHED[folder.name], {"schema": SCHEMA, "snapshot_id": name})
             results.append({"id": entry["id"], "status": "published", "snapshot_id": name})
         except (OSError, ValueError) as error:
             # One failure must not stop the others; it stays visible here and in the next status.
@@ -346,7 +428,8 @@ def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
 
 
 def keep_published(work: Path, snapshot_id: str, catalog: dict, draft: dict, review: dict,
-                   investigation: dict | None = None) -> None:
+                   investigation: dict | None = None, reasons: dict[str, str] | None = None,
+                   replaced: str | None = None) -> None:
     """Keep the records behind one snapshot. A later update and the review page need exactly these versions."""
     private_output(work / "x", catalog)
     folder = work / catalog["capability_id"] / "published" / snapshot_id
@@ -355,6 +438,50 @@ def keep_published(work: Path, snapshot_id: str, catalog: dict, draft: dict, rev
                          ("validation", validate_draft(draft, catalog)), ("investigation", investigation)):
         if record is not None:
             write_record(folder / f"{name}.json", record)
+    if replaced != snapshot_id:
+        earlier = _disputed(folder.parent / replaced) if replaced is not None else []
+        if disputed := disputed_rules(catalog, draft, review, reasons or {}, earlier):
+            write_record(folder / _DISPUTED, disputed)
+
+
+def _disputed(folder: Path) -> list[dict]:
+    path = folder / _DISPUTED
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
+def _published_rules(work: Path, kb_root: Path) -> tuple[list[tuple], list[str]]:
+    """Read the records behind every active page, and name the pages whose records are not on this computer."""
+    rules, missing = [], []
+    for name, snapshot in sorted(active_snapshots(kb_root).items()):
+        folder = work / name / "published" / snapshot
+        try:
+            rules.append((*(validate(read_json(folder / f"{kind}.json"), kind)
+                            for kind in ("catalog", "draft", "review")), _disputed(folder)))
+        except (OSError, ValueError):
+            # Built by an older version or on another computer.
+            missing.append(name)
+    return rules, missing
+
+
+def points_for_person(work: Path, kb_root: Path) -> dict:
+    """List what only a person can settle in the published pages."""
+    rules, missing = _published_rules(work, kb_root.resolve(strict=True))
+    return {**list_points(rules, read_confirmations(kb_root)), **({"without_records": missing} if missing else {})}
+
+
+def refuse_private_words(work: Path, kb_root: Path, areas: set[str], words: list[str]) -> None:
+    """The words of a person are shared like a page, so they must keep the same things private."""
+    rules, missing = _published_rules(work, kb_root.resolve(strict=True))
+    if areas & set(missing):
+        raise ValueError("The private records of this area are needed, and they are not on this computer")
+    for catalog, *_ in rules:
+        refuse_private_text(catalog, words)
+
+
+def disputed_by_rule(work: Path, kb_root: Path) -> dict[tuple[str, str], dict]:
+    """Return the rules that were left out of the active pages because the last review rejected them."""
+    return {(name, row["id"]): row for name, snapshot in active_snapshots(kb_root).items()
+            for row in _disputed(work / name / "published" / snapshot)}
 
 
 def _all_in_repository(catalogs: list[dict], kb_root: Path) -> bool:
@@ -388,18 +515,11 @@ def refresh_review_page(work: Path, kb_root: Path, language: str | None = None) 
 
     It quotes sources. It therefore sits beside the index only when their text is already committed.
     """
-    kb_root, rules, missing = kb_root.resolve(strict=True), [], []
-    for name, snapshot in sorted(active_snapshots(kb_root).items()):
-        folder = work / name / "published" / snapshot
-        try:
-            rules.append(tuple(validate(read_json(folder / f"{kind}.json"), kind)
-                               for kind in ("catalog", "draft", "review")))
-        except (OSError, ValueError):
-            # Built by an older version or on another computer.
-            missing.append(name)
+    kb_root = kb_root.resolve(strict=True)
+    rules, missing = _published_rules(work, kb_root)
     if not rules:
         raise ValueError("The work folder has no records of a published page")
-    catalogs = [catalog for catalog, _, _ in rules]
+    catalogs = [catalog for catalog, *_ in rules]
     for catalog in catalogs:
         private_output(work / "x", catalog)
     shared, private = kb_root / REVIEW_PAGE, work / REVIEW_PAGE
@@ -408,7 +528,9 @@ def refresh_review_page(work: Path, kb_root: Path, language: str | None = None) 
         # Keep the language that the owner chose for the current page.
         before = next((page.read_text(encoding="utf-8")[:200] for page in (target, other) if page.is_file()), "")
         language = "vi" if '<html lang="vi">' in before else "en"
-    page, result = render_review_page(rules, language, CODE_MAP if (target.parent / CODE_MAP).is_file() else None)
+    page, result = render_review_page([rule[:3] for rule in rules], language,
+                                      CODE_MAP if (target.parent / CODE_MAP).is_file() else None,
+                                      list_points(rules, read_confirmations(kb_root)))
     handle, name = tempfile.mkstemp(prefix=".review-", dir=target.parent)
     working = Path(name)
     try:
@@ -420,4 +542,5 @@ def refresh_review_page(work: Path, kb_root: Path, language: str | None = None) 
     # Never leave an older copy that looks current or shows a source that is no longer shared.
     other.unlink(missing_ok=True)
     return {"path": str(target), "shared": target == shared, "claims": result["claims"],
-            "changed_sources": result["changed_sources"], **({"without_records": missing} if missing else {})}
+            "changed_sources": result["changed_sources"], "points": result["points"],
+            **({"without_records": missing} if missing else {})}

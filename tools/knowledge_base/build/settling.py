@@ -6,12 +6,13 @@ from pathlib import Path
 import shutil
 
 from tools.knowledge_base.build.drafts import validate_draft
+from tools.knowledge_base.build.progress import not_compared, record_compared
 from tools.knowledge_base.build.repository import (
-    SETTLING, active_snapshots, check_work_folder, latest_draft, write_record,
+    SETTLING, active_snapshots, check_work_folder, latest_draft, reader_draft, set_aside, write_record,
 )
 from tools.knowledge_base.contracts import SCHEMA, parse_locator, read_json, validate
-from tools.knowledge_base.intake.catalog import load_catalog
-from tools.knowledge_base.intake.ingest import ingest_document
+from tools.knowledge_base.sources.catalog import load_catalog
+from tools.knowledge_base.sources.ingest import ingest_document
 from tools.knowledge_base.publish.snapshots import check_review, make_staging_dir
 
 
@@ -107,6 +108,8 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
     _check_lists(plan, conflicts, gaps)
     check_work_folder(plan, work)
     active, results = active_snapshots(kb_root), []
+    # A new or updated page makes a new comparison necessary, so the pass before it no longer blocks one.
+    due = not_compared(work, active)
     cited = {(name, claim["id"]): {"text": claim["text"], "locator_refs": claim["locator_refs"]}
              for name, draft, _ in _reviewed(plan, work, kb_root) for claim in draft["claims"]}
     # Each author must open the lines behind both statements, so the engine adds them instead of the agent.
@@ -116,8 +119,10 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
         folder = work / name / SETTLING
         own = [row for row in conflicts if any(entry["capability_id"] == name for entry in row["statements"])]
         look_at = {row["gap_id"]: row["look_at"] for row in gaps if row["capability_id"] == name}
+        if due and (own or look_at) and (folder / "settled.json").is_file():
+            set_aside(folder)
         if name not in active or folder.exists():
-            # One pass is the limit. An existing folder is unfinished work or the finished pass.
+            # One pass for each comparison is the limit. An existing folder is unfinished work or the finished pass.
             results.append({"id": name, "status": "kept" if name in active else "not_published"})
             continue
         if not own and not look_at:
@@ -128,7 +133,7 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
             catalog = load_catalog(records / "catalog.json")
             draft, review = read_json(records / "draft.json"), read_json(records / "review.json")
             if validate_draft(draft, catalog)["findings"]:
-                raise ValueError("The sources changed; update this page with the curate skill first")
+                raise ValueError("The sources changed; update this page first")
             check_review(draft, catalog, review)
             if look_at.keys() - {gap["id"] for gap in draft["gaps"]}:
                 raise ValueError("The list names a gap that this page does not have")
@@ -136,11 +141,7 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
             results.append({"id": name, "status": "refused",
                             "reason": str(error) if type(error) is ValueError else "Its private records are missing"})
             continue
-        # Start from what readers see, without the claims that the reviewer rejected.
-        approved = set(review["approved_claim_ids"])
-        draft = {**draft, "question_coverage": review["reviewed_coverage"], "claims": [
-            {**claim, "conflicts_with": [other for other in claim["conflicts_with"] if other in approved]}
-            for claim in draft["claims"] if claim["id"] in approved]}
+        draft = reader_draft(draft, review)
         concerned = {entry.get("claim_id") for row in own for entry in row["statements"]
                      if entry["capability_id"] == name}
         questions = [entry for entry in draft["question_coverage"] if look_at.keys() & set(entry["gap_ids"])]
@@ -164,4 +165,7 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
             shutil.rmtree(working, ignore_errors=True)
             raise
         results.append({"id": name, "status": "started", "gaps": len(listed), "conflicts": len(own)})
+    if not any(row["status"] == "refused" for row in results):
+        # The lists were empty or every page they name is open, so this comparison need not be repeated.
+        record_compared(work, active)
     return results

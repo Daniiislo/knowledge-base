@@ -110,8 +110,11 @@ def _identity(settings: dict[str, str], context: dict[str, tuple[str, ...]], pro
     compiler = [helper, *(helper.parent / name for name in (
         "RoslynHelper.dll", "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll"))]
     references = sorted(Path(settings["references"]).glob("*.dll"))
-    rows = [{**row, **({"references": [_file_digest(Path(ref)) for ref in row["references"]]}
-                       if "references" in row else {})} for row in projects or ()]
+    # The provenance lists and hashes the files. Leave their names out here, so that a new file
+    # does not look like a different compiler to everything that was read from the other files.
+    rows = [{**{key: value for key, value in row.items() if key != "paths"},
+             **({"references": [_file_digest(Path(ref)) for ref in row["references"]]}
+                if "references" in row else {})} for row in projects or ()]
     document = {"compiler": {path.name: _file_digest(path) for path in compiler if path.is_file()},
                 "references": {path.name: _file_digest(path) for path in references},
                 "context": context, "projects": rows if projects is not None else None}

@@ -15,8 +15,8 @@ from kb_test_support import helper_options, nupkg, pin, review_for
 from plugins.kb.runtime import references as installer, requirements, workflow
 from plugins.kb.runtime.packages import Package
 from plugins.kb.runtime.references import install_reference
-from tools.knowledge_base.intake.ingest import register_source, start_catalog
-from tools.knowledge_base.intake.maps import record_map
+from tools.knowledge_base.sources.ingest import register_source, start_catalog
+from tools.knowledge_base.sources.maps import record_map
 from tools.knowledge_base.publish.snapshots import create_snapshot
 from tools.source_map.adapters.dotnet.csharp.context_discovery import discover_project_context
 from tools.source_map.adapters.dotnet.csharp.package_references import (
@@ -732,7 +732,7 @@ class SetupSupportWorkflowTest(unittest.TestCase):
         pack = self.program / "dotnet/packs/Microsoft.NETCore.App.Ref/8.0.34/ref/net8.0"
         pack.mkdir(parents=True)
         (pack / "System.Runtime.dll").write_bytes(b"framework metadata")
-        bundle = self.plugin / "preview/roslyn"
+        bundle = self.plugin / "engine/roslyn"
         (bundle / "refs/net8.0").mkdir(parents=True)
         (bundle / "refs/net8.0/System.Runtime.dll").write_bytes(b"framework metadata")
         (bundle / "RoslynHelper.exe").write_bytes(b"synthetic helper")
@@ -747,7 +747,7 @@ class SetupSupportWorkflowTest(unittest.TestCase):
     def run_setup(self, allow, *extra, supports_projects=True, supports_compilation_support=True):
         subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True, capture_output=True)
         argv = ["--repo", str(self.repo), *(f"--allow={a}" for a in allow), *extra]
-        _, args = workflow._args("setup", argv)
+        _, args = workflow._args(argv)
         inputs = workflow.Inputs(
             self.plugin, self.repo, self.cache,
             tuple(sorted(set(args.allow))), tuple(sorted(set(args.exclude))),
@@ -764,7 +764,7 @@ class SetupSupportWorkflowTest(unittest.TestCase):
               patch("tools.source_map.adapters.dotnet.csharp.roslyn.accepts_compilation_support", return_value=supports_compilation_support),
               patch.object(installer, "_open_registry", side_effect=AssertionError("network")),
               redirect_stdout(out)):
-            code = workflow._execute("setup", args, inputs, self.program)
+            code = workflow._execute(args, inputs, self.program)
         lines = out.getvalue().splitlines()
         return SimpleNamespace(code=code, plan=json.loads(lines[-1]) if lines else None)
 
@@ -827,13 +827,13 @@ class SetupSupportWorkflowTest(unittest.TestCase):
             return real_open(self_path, *a, **kw)
 
         argv = ["--repo", str(self.repo), "--allow=App", f"--csharp-context={manifest}"]
-        _, args = workflow._args("setup", argv)
+        _, args = workflow._args(argv)
         inputs = workflow.Inputs(self.plugin, self.repo, self.cache, ("App",), (), None, manifest)
         with (patch.object(Path, "open", spy_open),
               patch.object(Path, "home", return_value=self.home),
               patch("tools.source_map.adapters.dotnet.csharp.roslyn.accepts_project_context", return_value=True)):
             with self.assertRaisesRegex(ValueError, "compilation-support scope"):
-                workflow._execute("setup", args, inputs, self.program)
+                workflow._execute(args, inputs, self.program)
         self.assertEqual(opened, [])
 
     def test_workflow_manifest_accepts_valid_support_subset_without_reading_uncompiled_files(self):
@@ -1026,7 +1026,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
         self.assertEqual({n["path"] for n in graph_with["nodes"] if n["kind"] == "file"},
                          {"App/App.csproj", "App/Runner.cs", "TargetLib/Handler.cs", "TargetLib/TargetLib.csproj"})
 
-        # 3. End-to-end KB intake + snapshot export: zero support leakage and zero unknown provenance!
+        # 3. End-to-end KB sources + snapshot export: zero support leakage and zero unknown provenance!
         doc_root = self.root / "docs"
         doc_root.mkdir()
         (doc_root / "policy.md").write_text("# Runner policy\n\nRunner invokes handlers.\n", encoding="utf-8")
@@ -1227,7 +1227,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
 
         def run_wf(*extra):
             argv = ["--repo", str(self.repo), "--allow=App", "--allow=TargetLib", "--support-allow=Core", *extra]
-            _, args = workflow._args("setup", argv)
+            _, args = workflow._args(argv)
             inputs = workflow.Inputs(
                 plugin, self.repo, cache,
                 tuple(sorted(set(args.allow))), tuple(sorted(set(args.exclude))),
@@ -1240,7 +1240,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
                   patch.dict(requirements._BUNDLE_PROBES, roslyn=("roslyn", lambda _: options, lambda _: options)),
                   patch.object(installer, "_open_registry", side_effect=AssertionError("network")),
                   redirect_stdout(out)):
-                code = workflow._execute("setup", args, inputs, self.root)
+                code = workflow._execute(args, inputs, self.root)
             return code, out.getvalue().splitlines()
 
         code1, lines1 = run_wf()
@@ -1294,7 +1294,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
 
         def run_wf(*extra):
             argv = ["--repo", str(self.repo), "--allow=App", "--support-allow=Core", *extra]
-            _, args = workflow._args("setup", argv)
+            _, args = workflow._args(argv)
             inputs = workflow.Inputs(
                 plugin, self.repo, cache,
                 tuple(sorted(set(args.allow))), tuple(sorted(set(args.exclude))),
@@ -1307,7 +1307,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
                   patch.dict(requirements._BUNDLE_PROBES, roslyn=("roslyn", lambda _: options, lambda _: options)),
                   patch.object(installer, "_open_registry", side_effect=AssertionError("network")),
                   redirect_stdout(out)):
-                code = workflow._execute("setup", args, inputs, self.root)
+                code = workflow._execute(args, inputs, self.root)
             return code, out.getvalue().splitlines()
 
         code1, lines1 = run_wf()
@@ -1321,14 +1321,6 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
         graph = json.loads((self.repo / workflow.OUTPUT).read_text(encoding="utf-8"))
         self.assertTrue(any(e["relation"] == "calls" for e in graph["edges"]))
         self.assertNotIn("NotCompiledTemplate", json.dumps(graph))
-
-
-class SetupSkillCompilationSupportTest(unittest.TestCase):
-    def test_skill_explains_compilation_support_in_product_terms(self):
-        path = Path(__file__).parents[1] / "plugins/kb/skills/setup/SKILL.md"
-        skill = " ".join(path.read_text(encoding="utf-8").split())
-        for phrase in ("--support-allow", "support_proposals", "omitted_metadata", "Never ask the user to find a DLL"):
-            self.assertIn(phrase, skill)
 
 
 if __name__ == "__main__":

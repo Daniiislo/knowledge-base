@@ -57,6 +57,19 @@ main { max-width: 1480px; margin: 0 auto; padding: 24px; }
 .gaps h3 { font-size: 13px; font-weight: 600; margin: 14px 0 4px; color: var(--quiet); }
 .gaps li { padding: 5px 0 5px 14px; border-left: 2px solid var(--rule); margin: 6px 0; }
 
+.points { display: grid; gap: 20px; max-width: 980px; margin: 0 auto; }
+.points h1 + p { margin-top: 6px; }
+.point { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 14px 0; }
+.point + .point { border-top: 1px solid var(--rule); }
+.point > strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.point p + p, .sides { margin-top: 4px; }
+.sides li { padding: 3px 0; }
+.sides .document { color: var(--document); }
+.sides .code { color: var(--code); }
+.points details h3 { font-size: 13px; margin: 14px 0 4px; }
+.points details li { padding: 4px 0; }
+.points summary { font-weight: 650; cursor: pointer; }
+
 .stitch { flex: none; vertical-align: -3px; }
 .stitch .document { stroke: var(--document); fill: none; stroke-width: 2; }
 .stitch .code { stroke: var(--code); fill: none; stroke-width: 2; }
@@ -175,7 +188,7 @@ let query = "";
 
 // The address holds the whole state, so the back button works and a rule can be reopened later.
 function render() {
-  const [index = "0", view = "overview", filter = "all", item = ""] =
+  const [index = "0", view = DATA.points ? "points" : "overview", filter = "all", item = ""] =
     location.hash.slice(2).split("/").filter(Boolean).map(decodeURIComponent);
   const here = DATA.capabilities[index] ?? DATA.capabilities[0];
   const to = (toView, toFilter = "all", toItem = "") =>
@@ -202,14 +215,38 @@ function render() {
   document.getElementById("page").replaceChildren(
     el("header", { class: "top" },
       el("nav", { class: "pages" }, el("strong", {}, say("page_name")),
+        DATA.points ? el("a", { href: "#/0/points", "aria-current": view === "points" ? "page" : undefined }, `${say("view_points")} (${DATA.points.points.length})`) : "",
         DATA.code_map ? el("a", { href: DATA.code_map }, say("code_map")) : ""),
       el("nav", { class: "capabilities" }, DATA.capabilities.map((entry, number) =>
-        el("a", { href: "#/" + [number, view].join("/"), "aria-current": entry === here ? "true" : undefined }, entry.id))),
+        el("a", { href: "#/" + [number, view === "points" ? "overview" : view].join("/"), "aria-current": entry === here && view !== "points" ? "true" : undefined }, entry.id))),
       el("nav", {}, [["overview", say("view_overview")], ["rules", say("view_rules")], ["links", say("view_links")], ["sources", say("view_sources")]]
         .map(([name, label]) => el("a", { href: to(name), "aria-current": name === view ? "page" : undefined }, label)))),
     main);
 
-  if (view === "rules") {
+  if (view === "points" && DATA.points) {
+    const { points, code_findings: findings, other_gaps: others } = DATA.points;
+    const place = area => DATA.capabilities.findIndex(entry => entry.id === area);
+    const statements = point => el("ul", { class: "sides" }, point.statements.map(row => el("li", {},
+      el("b", { class: `small ${row.side}` }, { document: say("lane_document"), code: say("lane_code"), comment: say("lane_comment") }[row.side]), " ",
+      el("a", { href: "#/" + [place(row.area), "rules", "all", row.claim_id].map(encodeURIComponent).join("/") }, row.text))));
+    const areas = [...new Set(points.map(point => point.areas[0]))];
+    main.append(el("div", { class: "points" },
+      el("header", {}, el("h1", {}, say("view_points")), el("p", { class: "quiet" }, points.length ? say("points_help") : say("points_none"))),
+      areas.map(area => el("section", { class: "panel" }, el("h2", {}, area),
+        points.filter(point => point.areas[0] === area).map(point => el("article", { class: "point" }, el("strong", {}, String(point.number)), el("div", {},
+          el("p", { class: "small quiet" }, { conflict: say("point_conflict"), question: say("point_question"), disputed: say("point_disputed") }[point.kind],
+            point.questions.length > 1 && ` ${say("point_affects", { count: point.questions.length })}`,
+            point.areas.length > 1 && ` · ${point.areas.join(", ")}`),
+          point.statements ? statements(point) : el("p", {}, point.text),
+          point.reason && el("p", { class: "small" }, say("point_reason", { reason: point.reason }))))))),
+      findings.length > 0 && el("section", { class: "panel" }, el("h2", {}, say("code_findings")), el("p", { class: "small quiet" }, say("code_findings_note")),
+        findings.map(point => el("article", { class: "point" }, el("strong", {}, "·"), statements(point)))),
+      others.length > 0 && el("details", { class: "panel" }, el("summary", {}, `${say("other_gaps")} (${others.length})`),
+        [["library_or_runtime", say("settled_library_or_runtime")], ["outside_scope", say("settled_outside_scope")], [null, say("settled_not_recorded")]].map(([kind, title]) => {
+          const rows = others.filter(row => row.settled_by === kind);
+          return rows.length > 0 && [el("h3", {}, title), el("ul", {}, rows.map(row => el("li", {}, el("b", { class: "small quiet" }, row.area), " ", row.text)))];
+        }).flat())));
+  } else if (view === "rules") {
     const groups = here.questions.map(entry => ({ ...entry, title: entry.id }));
     const assigned = new Set(here.questions.flatMap(entry => entry.claims));
     groups.push({ title: say("unassigned"), claims: here.claims.filter(claim => !assigned.has(claim.id)).map(claim => claim.id) });

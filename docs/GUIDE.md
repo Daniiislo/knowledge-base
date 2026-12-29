@@ -2,7 +2,7 @@
 
 [Vietnamese](GUIDE.vi.md) · [README](../README.md) · [Measured quality and speed](reports/2026-12-28-source-map-measurement.md)
 
-The plugin gives a coding agent two things: a **source map**, which says where code is and how it connects, and a **knowledge base**, which explains reviewed rules with their sources.
+The plugin gives a coding agent two things: a **Knowledge Base** (KB), which holds the rules of a project with their sources, and a **source map**, which says where code is and how it connects.
 
 ## Commands
 
@@ -10,20 +10,20 @@ Type `/kb:<name>` in Claude Code. In Codex, type `$` and choose `kb:<name>`. Eve
 
 | Command | Ask for it when you want to | It needs |
 | --- | --- | --- |
-| `kb:setup` | prepare the tools and create the source map of a project | Windows x64, Git, Python 3.14 |
-| `kb:init` | create or replace the map when the tools are there | The same |
+| `kb:init` | create the KB of a project, continue after an interruption, add areas, or create only the source map | Windows x64, Git, 64-bit Python 3.14 |
+| `kb:ask` | get an answer with sources | A KB |
+| `kb:update` | take in changed code and documents, record a decision, or correct a rule | The same as `kb:init`, and the private folder of the build |
 | `kb:trace` | find a function or route, see who calls it, follow what it reaches | A map, Python 3.11 or later |
 | `kb:link` | join the maps of a user interface and its servers | Their maps, Python 3.11 or later |
 | `kb:view` | see a map as one page | A map, Python 3.11 or later |
-| `kb:build-knowledge` | build reviewed pages from approved code and documents | Windows, Python 3.14 |
-| `kb:ask` | get an answer from the reviewed knowledge, with sources | A knowledge base |
-| `kb:curate` | find knowledge whose evidence changed | Windows, Python 3.14 |
 | `kb:about` | see this list in the agent | Nothing |
 
 You can write what you want after the command, for example:
 
 ```text
-/kb:setup    Map src and tests of this project.
+/kb:init     Use src and tests, and the documents in docs/references.
+/kb:ask      When is a refund refused?
+/kb:update   1 follows the document, 2 is 90 days, skip 3.
 /kb:trace    Who calls POST /v1/orders/{id}/pay?
 /kb:link     Join the maps of web, orders and billing. Keep the result in D:\private\shop.
 /kb:view     Draw the joined map with Vietnamese labels.
@@ -33,11 +33,11 @@ You can write what you want after the command, for example:
 
 | Where | What works |
 | --- | --- |
-| Published v0.2.0, Codex on Windows | `kb:setup`, `kb:init`, `kb:about`, for C#, JavaScript and TypeScript |
-| The next release | All commands above. A maintainer has to assemble and publish it. |
+| Published version 0.2.0, Codex on Windows | Only source maps, for C#, JavaScript and TypeScript, with other command names |
+| Version 0.3.0, not published yet | All commands above. This guide describes it. |
 | A clone of this repository, on any system | The map commands from the command line, also for Go. See [Use a clone](#use-a-clone). |
 
-A plugin that is installed straight from the source folder has no engine. Its commands then stop with "engine is missing". Host invocation in Claude Code has not been verified.
+A plugin that is installed straight from the source folder has no engine. Its commands then stop with "engine is missing". This is what Claude Code installs until version 0.3.0 is published.
 
 ## Install
 
@@ -59,11 +59,60 @@ Start a new session afterwards. To remove it, use `codex plugin remove kb@knowle
 
 ## Typical work
 
-### Map one project
+### Create a Knowledge Base
 
-1. Run `kb:setup` and name the folders to scan. Only files that Git tracks are read.
-2. If a tool is missing, you see its name, version, size and source. Nothing is downloaded before you agree.
-3. The map is `docs/kb/source-map.json` in the project. After a code change, ask to replace it.
+Run `kb:init` in the project. It checks the computer first. You then make three main decisions:
+
+1. **Scope:** which code folders and which document folder to use. Only files that Git tracks are read inside a project.
+2. **Tools,** only if one is missing: you see its name, version, size and source. Nothing is downloaded before you agree.
+3. **Areas:** the business areas of the project, what is left out and why, and the estimated tokens and time. Choose which areas to build now and how many at once. Areas for later are shown as "Not covered yet".
+
+Then one agent writes each area and another one checks it. The session stays open and shows the progress, for example "8 of 15 steps". If it is interrupted, run `kb:init` again; finished steps are kept. An area can be asked as soon as it is checked.
+
+The result is in `docs/kb`. The last message names the place of `review.html`, which shows every rule beside its source. It is in `docs/kb` when all sources are committed in the project, and otherwise in the private `docs/kb/work`, because the page quotes them. Commit the folder when you want to share it; Git ignores its private part, `docs/kb/work`.
+
+### Add documents
+
+Put them into the document folder that you chose in `kb:init`. For new shared documents, `kb:init` can create `docs/references/`. Private documents belong in a folder outside the project, but the rules taken from them appear in `docs/kb`. A KB has one document folder; a parent folder can cover several. Inside a project, Git must know a file before it is read; the agent points out the others and offers to add them.
+
+| File | What happens |
+| --- | --- |
+| Markdown, text | Read directly |
+| PDF with real text | Converted if Poppler is installed; losses are reported |
+| Word, scanned PDF, very large file | Listed as not read, with what you can do |
+
+If the KB exists already, run `kb:update` afterwards.
+
+### Ask
+
+Run `kb:ask` with a question in your own words. The answer links to the rule and its source. It also says what is not established, where sources contradict each other, and which rules rest on a file that has changed since.
+
+A colleague needs only this plugin and the committed `docs/kb` folder, no Python. With Python 3.14 the answer can also tell how many project files have changed and which rules rest on them. Documents outside the project are not checked. To share the KB with people who may not see the code, give them only `index.md`, `snapshots`, `status.json` and `confirmations.json`.
+
+### Keep it up to date
+
+Run `kb:update`. It finds changed, removed and new files itself, shows which rules they concern and what the update costs, and starts after your approval. Only those rules are checked again. Readers keep the old page, with a warning on the rules concerned, until the new one is checked. If nothing changed, no agent starts.
+
+An update needs the private folder `docs/kb/work` of the build, which Git does not share. Run it on the same computer and keep a backup. Without the folder, the KB can still be asked, but an update needs a new build.
+
+### Settle open points
+
+`kb:init` and `review.html` list what only people can settle: contradictions, questions that no source answers, and rules on which author and checker disagreed. Answer whenever you like and skip what you want:
+
+```text
+/kb:update 1 follows the document, 2 is 90 days, skip 3. I am the product owner.
+```
+
+- **You name the intended side of a contradiction:** both sides stay visible. `kb:ask` says which one is intended and what the program does today.
+- **You give an answer that no source contains:** the agent shows you the sentence and adds it to `project-decisions.md` in your document folder, with your role and the date.
+- **A rule is wrong:** say so. The agent looks at its sources and corrects the rule, or shows you what the sources say.
+
+Decisions about existing rules are saved in `docs/kb/confirmations.json` with a role, not a name. One counts only for its own rule and ends when that rule changes. A contradiction that appears later is shown again. It is a note, not a proof of who said it.
+
+### Map only the code
+
+1. Run `kb:init` and say that you want only the source map.
+2. The map is `docs/kb/source-map.json` in the project. After a code change, ask to replace it.
 
 ### Follow a function or a route
 
@@ -84,10 +133,6 @@ Run `kb:view`. Open the page in a browser:
 - **Network** follows calls from or to one function through up to three levels. **+N** opens more.
 - **List** shows direct callers and callees.
 - The code panel marks each call. Under a line that sends a request, it names the route that receives it.
-
-### Build and use knowledge
-
-`kb:build-knowledge` lists the capabilities of a project and drafts pages. A person approves the list and reviews the pages. Then `kb:ask` answers from them, and `kb:curate` finds what a code change made uncertain. These three are candidates and not accepted yet; see the [report](reports/2026-12-27-whole-repository-kb.md).
 
 ## Use a clone
 
@@ -175,10 +220,10 @@ What each reader leaves out is listed in the specs of the [links](specs/2026-12-
 
 | Message | Meaning and next step |
 | --- | --- |
-| `engine is missing` | The plugin was installed without its engine. Use a published release, or a clone. |
-| `This preview requires Windows x64 and 64-bit Python 3.14` | `kb:setup` and `kb:init` run only there. Use a clone on other systems. |
+| `engine is missing` | The plugin was installed without its engine. Use a published release, or a clone for source maps. |
+| `The source map requires Windows x64 and 64-bit Python 3.14` | `kb:init` and `kb:update` run only there. On other systems, use a clone for source maps. |
 | `already exists` | A map or page is never replaced by accident. Ask to replace the map, or choose a new name. |
-| `JSX/TSX files require the JS/TS compiler` | Select the `jsx-tsx-compiler` adapter, or run `kb:setup`. |
+| `JSX/TSX files require the JS/TS compiler` | Select the `jsx-tsx-compiler` adapter, or run `kb:init`. |
 | `Compiler runtime paths must be outside the inspected repository` | Use a Node, TypeScript or helper that does not belong to the project. |
 | `input exceeds the batch size limit` | The folders hold more than 32 MB of source in one language. Scan fewer folders. |
 | `TypeScript compiler helper could not complete` | Most often the computer has too little free memory. Scan fewer folders. |

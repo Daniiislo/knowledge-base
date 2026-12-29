@@ -1,7 +1,7 @@
 from kb_test_support import KnowledgeWorkspace, sha256
 from tools.knowledge_base.build.evidence import prepare_evidence
 from tools.knowledge_base.contracts import canonical_digest
-from tools.knowledge_base.intake.maps import record_map
+from tools.knowledge_base.sources.maps import record_map
 
 
 ACTION, POLICY = "src/Action.cs", "src/Policy.cs"

@@ -1,4 +1,4 @@
-"""Convert a tagged PDF into a document that existing intake commands can register and cite."""
+"""Convert a tagged PDF into a document that existing source commands can register and cite."""
 
 import contextlib
 import hashlib
@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from tools.knowledge_base.__main__ import main
-from tools.knowledge_base.intake.readers import markdown
+from tools.knowledge_base.sources.readers import markdown
 
 
 FIXTURE = Path(__file__).parent / "fixtures/kb_pdf/rules.pdf"
@@ -62,7 +62,7 @@ class PdfStructureTest(PdfWorkspace):
         if sys.platform == "win32":
             # Windows cannot start a script by its first line, so name the interpreter for the stand-ins.
             start = subprocess.run
-            patch = mock.patch("tools.knowledge_base.intake.pdf.subprocess.run",
+            patch = mock.patch("tools.knowledge_base.sources.pdf.subprocess.run",
                                lambda command, **options: start([sys.executable, *command], **options))
             patch.start()
             self.addCleanup(patch.stop)
@@ -264,7 +264,7 @@ class PdfStructureTest(PdfWorkspace):
 
     def test_slow_program_is_stopped(self):
         self.programs([element("P", "Text")], extra="time.sleep(30)")
-        with mock.patch("tools.knowledge_base.intake.pdf._TIMEOUT_SECONDS", 0.5):
+        with mock.patch("tools.knowledge_base.sources.pdf._TIMEOUT_SECONDS", 0.5):
             self.refuse("Poppler could not read")
 
     def test_programs_get_a_closed_environment(self):

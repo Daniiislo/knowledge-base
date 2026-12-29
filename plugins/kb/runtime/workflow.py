@@ -1,4 +1,4 @@
-"""Plan, verify, and run local compiler-backed Knowledge Base initialization."""
+"""Prepare the approved compilers and create the source map of a project."""
 
 import argparse
 from contextlib import contextmanager
@@ -37,8 +37,8 @@ class Inputs:
     replace_map: bool = False
 
 
-def _args(mode, argv):
-    parser = argparse.ArgumentParser(description=__doc__)
+def _args(argv):
+    parser = argparse.ArgumentParser(prog="kb map", description=__doc__)
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--allow", required=True, action="append")
     parser.add_argument("--exclude", action="append", default=[])
@@ -52,10 +52,9 @@ def _args(mode, argv):
     parser.add_argument("--replace-map", action="store_true", help="replace the existing map after a code change")
     parser.add_argument("--csharp-context", type=Path,
                         help="reviewed absolute local C# project-context manifest")
-    if mode == "setup":
-        parser.add_argument("--approve", metavar="ID", help="resume exactly the requested download plan")
-        parser.add_argument("--no-reference-downloads", action="store_true",
-                            help="plan a partial C# context instead of downloading missing package references")
+    parser.add_argument("--approve", metavar="ID", help="resume exactly the requested download plan")
+    parser.add_argument("--no-reference-downloads", action="store_true",
+                        help="plan a partial C# context instead of downloading missing package references")
     return parser, parser.parse_args(argv)
 
 
@@ -65,7 +64,7 @@ def _preflight(args, plugin):
         raise ValueError("Start the installed runner with Python -I -S")
     if (sys.platform != "win32" or platform.machine().lower() not in {"amd64", "x86_64"}
             or sys.version_info[:2] != (3, 14) or sys.maxsize <= 2**32):
-        raise ValueError("This preview requires Windows x64 and 64-bit Python 3.14")
+        raise ValueError("The source map requires Windows x64 and 64-bit Python 3.14")
     if args.csharp_context is not None and args.csharp_loose:
         raise ValueError("Choose either reviewed C# project context or explicit loose mode")
     if args.support_allow and args.csharp_loose:
@@ -73,11 +72,11 @@ def _preflight(args, plugin):
     repo = args.repo.resolve(strict=True)
     if not repo.is_dir() or plugin.is_relative_to(repo):
         raise ValueError("The installed plugin must be outside the inspected Git repository")
-    engine, packages = plugin / "preview/engine", plugin / "preview/python-packages"
+    engine, packages = plugin / "engine", plugin / "engine/python-packages"
     if (any(path.resolve() != path for path in (engine, packages))
             or not (engine / "tools/source_map/__main__.py").is_file()
             or not (packages / "tree_sitter").is_dir()):
-        raise ValueError("The preview engine is missing; use an assembled Windows x64 plugin")
+        raise ValueError("The engine is missing; use an assembled Windows x64 plugin")
     if args.output_name != OUTPUT and not re.fullmatch(r"kb-[a-z0-9][a-z0-9-]{0,79}\.json", args.output_name, re.ASCII):
         raise ValueError("Output must be a new kb-*.json basename")
     inputs = Inputs(plugin, repo, cache_path(args.cache, repo, plugin),
@@ -227,7 +226,7 @@ def _source_map(inputs, selection, profiles, context=None):
     return result
 
 
-def _execute(mode, args, inputs, program):
+def _execute(args, inputs, program):
     from tools.source_map.adapters.catalog import PROFILES
     from tools.source_map.pipeline.inventory import (
         list_project_metadata, list_source_paths, list_support_paths, list_tracked_csharp_paths,
@@ -242,7 +241,7 @@ def _execute(mode, args, inputs, program):
         if missing:
             raise ValueError(
                 f"{len(missing)} approved C# files are missing from the working tree. "
-                "Materialize the approved folders in your sparse checkout and rerun kb:setup. "
+                "Materialize the approved folders in your sparse checkout and run the command again. "
                 "No sources were fetched"
             )
         return paths
@@ -277,7 +276,7 @@ def _execute(mode, args, inputs, program):
         # A new object on every use verifies the cached files again.
         from tools.source_map.adapters.dotnet.csharp.package_references import ReferenceCache, load_pins
         return ReferenceCache(inputs.cache, load_pins(inputs.plugin / "runtime" / REFERENCE_CATALOG),
-                              offer=not getattr(args, "no_reference_downloads", False))
+                              offer=not args.no_reference_downloads)
 
     # Step 1. Inspect approved Git paths only. Unapproved or noncompiled sources stay unread.
     paths, catalog = inventory(), load_catalog(inputs.plugin)
@@ -324,20 +323,6 @@ def _execute(mode, args, inputs, program):
         if any(project.get("private_dependencies") for project in draft.projects):
             uses_private_deps = True
             selection = discover(paths, catalog, csharp_support=uses_support, csharp_private_deps=True)
-    if mode == "init":
-        if selection.incompatible:
-            detail = (
-                "private C# project dependencies" if uses_private_deps
-                else "compilation-support files" if uses_support
-                else "C# project context"
-            )
-            raise ValueError(f"The installed Roslyn helper does not support {detail}. Run kb:setup")
-        if selection.missing:
-            raise ValueError(f"Missing runtime: {', '.join(selection.missing)}. Run kb:setup first")
-        if draft is not None:
-            raise ValueError("Use kb:setup to review automatic C# project context before initializing")
-        return _source_map(inputs, selection, PROFILES, context)
-
     # Step 2. Show exactly what is missing; a plan never downloads or creates cache files.
     projects = needs_projects(paths)
     unavailable = [name for name in selection.missing
@@ -366,7 +351,7 @@ def _execute(mode, args, inputs, program):
     if unavailable:
         raise ValueError(
             f"No approved runtime artifact is available for: {', '.join(unavailable)}. "
-            "Use a maintained preview bundle or wait for a published runtime package"
+            "Install a plugin release that includes it"
         )
     requested = [catalog[name] for name in selection.missing]
     scope = _scope(inputs, paths, catalog, context, support_cs)
@@ -376,7 +361,7 @@ def _execute(mode, args, inputs, program):
         "available": {key: asdict(item) for key, item in selection.available.items()},
     })
     if args.approve is not None and not hmac.compare_digest(args.approve.encode("utf-8"), approval.encode("ascii")):
-        raise ValueError("The approved runtime plan changed; run kb:setup again for a new plan")
+        raise ValueError("The approved runtime plan changed; run the command again without --approve for a new plan")
     needs_review = bool(
         requested
         or (draft is not None and (
@@ -398,9 +383,9 @@ def _execute(mode, args, inputs, program):
         # The installed references change the compiler context. Plan again, so that any gap they
         # reveal is shown for a new decision, and a complete context continues without a question.
         args.approve = None
-        return _execute(mode, args, inputs, program)
+        return _execute(args, inputs, program)
 
-    # Step 4. Recheck the scope, support inventory/compiled hashes, and verified runtimes, then init.
+    # Step 4. Recheck the scope, support inventory/compiled hashes, and verified runtimes, then create the map.
     new_paths, new_catalog = inventory(), load_catalog(inputs.plugin)
     new_support_cs = support_inventory(new_paths)
     if context is not None:
@@ -412,7 +397,7 @@ def _execute(mode, args, inputs, program):
             draft = infer_context(new_paths, selection, new_support_cs)
             context = draft.context() if draft else None
     if _scope(inputs, new_paths, new_catalog, context, new_support_cs) != scope:
-        raise ValueError("The approved runtime plan changed before initialization; run kb:setup again")
+        raise ValueError("The approved runtime plan changed before the map was created; run the command again without --approve")
     new_private_deps = bool(
         context is not None and any(project.get("private_dependencies") for project in context.projects)
     )
@@ -425,13 +410,13 @@ def _execute(mode, args, inputs, program):
         # A just-installed compiler may enable a new project-context plan. Replan rather
         # than treating download approval as approval for newly discovered assumptions.
         args.approve = None
-        return _execute(mode, args, inputs, program)
+        return _execute(args, inputs, program)
     _describe(inputs, selection, [], draft=draft)
     return _source_map(inputs, selection, PROFILES, context)
 
 
-def main(mode, plugin, argv=None):
-    parser, args = _args(mode, argv)
+def main(plugin, argv=None):
+    parser, args = _args(argv)
     try:
         inputs, engine, packages = _preflight(args, plugin)
         program = system_program_files()
@@ -442,8 +427,8 @@ def main(mode, plugin, argv=None):
         sys.dont_write_bytecode = True
         sys.path[:0] = [str(engine), str(packages)]
         with _trusted_git(program, inputs):
-            return _execute(mode, args, inputs, program)
+            return _execute(args, inputs, program)
     except subprocess.CalledProcessError:
-        parser.exit(1, f"kb {mode}: could not read the approved Git scope\n")
+        parser.exit(1, f"kb map: could not read the approved Git scope\n")
     except (OSError, RuntimeError, ValueError) as exc:
-        parser.exit(1, f"kb {mode}: {exc}\n")
+        parser.exit(1, f"kb map: {exc}\n")

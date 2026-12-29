@@ -2,6 +2,8 @@
 
 [Bản tiếng Anh](ROADMAP.md) · [Thiết kế sản phẩm](PRODUCT_DESIGN.vi.md) · [Quyết định kiến trúc](decisions/2026-12-16-kb-build-storage-and-access.vi.md)
 
+**Trạng thái, 2026-12-29:** bản 0.3.0 đang được phát triển và chưa phát hành. Bản này có `kb:init`, `kb:ask` và `kb:update`, bao phủ phần engine của các mốc 2 đến 4 cho KB nằm trong chính repo. Chúng đã được thử với một [dự án giả lập](reports/2026-12-29-kb-user-flow-part-2.vi.md) và, riêng phần dựng và hỏi, với một [repo công khai](reports/2026-12-27-whole-repository-kb.vi.md). Còn mở: cài từ GitHub trên cả hai host, đọc KB qua URL, và nghiệm thu trên dự án thật. [Đặc tả luồng người dùng](specs/2026-12-29-kb-user-flow.vi.md) thay cho lối vào riêng cho tài liệu ở mốc 3 và việc một người duyệt từng trang.
+
 Bản đầu cần giúp agent tìm đúng code, giải thích quy tắc có dẫn chứng và dùng được KB đã cập nhật trong phiên mới. Cùng một plugin đóng gói `init` để tạo KB và `ask` để đọc. Bốn mốc dưới đây xác định phần cần xây và cách kiểm chứng.
 
 | Mốc | Phạm vi | Kết quả cần kiểm chứng |

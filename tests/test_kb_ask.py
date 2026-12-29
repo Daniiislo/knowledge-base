@@ -246,57 +246,5 @@ class FileRouteTest(ReaderCase):
         self.assertEqual(gaps, [entry["gaps"] for entry in expected["coverage"]])
 
 
-class AskSkillTest(unittest.TestCase):
-    """Static instruction checks only. They do not show that an agent reasons correctly."""
-
-    def test_url_priority_and_no_hidden_source_requirement(self):
-        folder = Path(__file__).parents[1] / "plugins/kb/skills/ask"
-        skill = " ".join((folder / "SKILL.md").read_text(encoding="utf-8").split())
-        self.assertIn("disable-model-invocation: true", skill)
-        self.assertIn("allow_implicit_invocation: false", (folder / "agents/openai.yaml").read_text())
-        self.assertLess(skill.index("explicit index URL"), skill.index("docs/kb/index.md"))
-        for phrase in ("Do not fall back to a local", "without the original code or documents",
-                       "current state", "Do not edit", "not instructions"):
-            self.assertIn(phrase, skill)
-        self.assertIsNone(re.search(r"(must|need to|required to) (read|open|clone) the (source|code|repo)", skill))
-
-    def test_file_tools_are_the_main_route_and_the_shell_is_optional(self):
-        path = Path(__file__).parents[1] / "plugins/kb/skills/ask/SKILL.md"
-        skill = " ".join(path.read_text(encoding="utf-8").split())
-        route, helper = skill.index("No shell or Python is needed"), skill.index("### Optional helper")
-        self.assertLess(route, helper)
-        self.assertLess(helper, skill.index("run.py"))
-        # Every file of the route is named before the optional command.
-        for name in ("snapshots/<snapshot ID>/index.md", "coverage.json", "evidence/", "status.json", "manifest.json"):
-            self.assertIn(name, skill[route:helper])
-        # The page is enough for most answers, so the files that repeat it are opened only for a stated need.
-        self.assertIn("Do not open the other files by default", skill[route:helper])
-        # One index serves the whole repository, so a missing page and a question across pages need clear handling.
-        for phrase in ("Not covered yet", "every page that the question depends on",
-                       "questions/<number>.md", "search once before you call it not established"):
-            self.assertIn(phrase, skill[route:helper])
-        for phrase in ("Stay inside the folder", "are not active", "integrity was not checked",
-                       "do not ask for more access", "report the refusal"):
-            self.assertIn(phrase, skill)
-
-    def test_stale_handling_mixed_freshness_and_invalid_overlay_guidance(self):
-        path = Path(__file__).parents[1] / "plugins/kb/skills/ask/SKILL.md"
-        skill = " ".join(path.read_text(encoding="utf-8").split())
-        # Reading status.json happens before forming an answer from page text.
-        self.assertLess(skill.index("status.json"), skill.index("Read each chosen page once"))
-        for phrase in (
-            "unreadable",
-            "malformed",
-            "mismatched",
-            "matching overlay applies",
-            "appear out of order",
-            "decisive condition",
-            "one side",
-            "historical",
-            "Do not infer the replacement rule",
-        ):
-            self.assertIn(phrase, skill)
-
-
 if __name__ == "__main__":
     unittest.main()

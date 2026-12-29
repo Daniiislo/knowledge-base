@@ -1,6 +1,6 @@
 # Knowledge Base — Product Design
 
-> Product baseline · 2026-12-15 · This document specifies intended behavior, not delivered features. The pilot repository and module are not yet selected.
+> Product baseline · 2026-12-15 · This document specifies intended behavior, not delivered features. The [roadmap](ROADMAP.md) shows what is done.
 
 Architecture clarification: 2026-12-22. [Vietnamese companion](PRODUCT_DESIGN.vi.md).
 
@@ -42,6 +42,14 @@ Build-time investigation and read-time answering are separate. An authorized bui
 Each behavior page must preserve its scope, prerequisites, blockers, exceptions, observable outcomes, runtime-state dependencies and evidence per substantive claim. Record source ID, locator, revision/hash and review status. Distinguish observed implementation, intended policy and confirmed rationale. Preserve conflicts explicitly rather than inventing a reconciled rule. General eligibility rules do not establish whether a specific entity qualifies now without approved current-state evidence.
 
 Track coverage by capability/question as verified, partial, not covered or needing re-verification. Evidence changes can stale a page even if code is unchanged. An ask response must disclose relevant gaps, staleness, conflicting or inaccessible evidence; reporting a gap does not update or publish knowledge. Curator proposes changes for review and rechecks source/page revisions before applying them.
+
+## User flow
+
+Accepted on 2026-12-29. The [user flow specification](specs/2026-12-29-kb-user-flow.md) has the details; where older wording in this document differs, it applies.
+
+- `kb:init` leads from a project to a KB that can be asked: scope, tools, source map, areas, build and check. `kb:ask` reads the KB. `kb:update` does the work that this document assigns to the curator.
+- The user approves the scope, the downloads, the areas and the cost. A second agent reviews every rule against its sources before it is published. No person has to approve each rule, and an answer says that none did.
+- People settle what sources cannot: contradictions, open questions and disputed rules, at any time or never. Their decisions are recorded with role and date, and end when the rule changes.
 
 ## Product and component acceptance
 

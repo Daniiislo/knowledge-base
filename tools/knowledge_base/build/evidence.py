@@ -1,9 +1,9 @@
 """Collect bounded, located evidence for one capability from approved sources."""
 
 from tools.knowledge_base.contracts import canonical_digest, text
-from tools.knowledge_base.intake.catalog import read_source
-from tools.knowledge_base.intake.ingest import blocks
-from tools.knowledge_base.intake.maps import map_state
+from tools.knowledge_base.sources.catalog import read_source
+from tools.knowledge_base.sources.ingest import blocks
+from tools.knowledge_base.sources.maps import map_state
 from tools.source_map.navigation import find_nodes, search_words, tokens, walk
 
 

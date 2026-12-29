@@ -8,7 +8,7 @@ import unittest
 
 from kb_test_support import KnowledgeWorkspace
 from tools.knowledge_base.contracts import read_json
-from tools.knowledge_base.intake.plan import check_plan, source_kind
+from tools.knowledge_base.sources.plan import check_plan, source_kind
 from tools.knowledge_base.publish.snapshots import plan_capabilities
 
 
