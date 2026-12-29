@@ -7,7 +7,7 @@
         "source": "git-subdir",
         "url": "https://github.com/Daniiislo/knowledge-base.git",
         "path": "./plugins/kb",
-        "sha": "755ca1856924a2ec54eafab7328010301673a615"
+        "sha": "c9c88e50b75c69354c3abeb623655f3f35b18e3b"
       },
       "policy": {
         "installation": "AVAILABLE",
