@@ -1,4 +1,4 @@
-"""Host-neutral entry point for the Knowledge Base curate skill."""
+"""Host-neutral entry point for the Knowledge Base update skill."""
 
 from pathlib import Path
 import sys
@@ -6,7 +6,7 @@ import sys
 
 if __name__ == "__main__":
     if not sys.flags.isolated or not sys.flags.no_site:
-        raise SystemExit("kb curate: start the installed runner with Python -I -S")
+        raise SystemExit("kb update: start the installed runner with Python -I -S")
     plugin = Path(__file__).resolve().parents[2]
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(plugin))

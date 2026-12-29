@@ -41,6 +41,17 @@ Use `--document` for a document, and add `--graph "<map>"` when the catalog name
 
 Go through each entry of `missing-1.json`, or, after a review, each rejected claim in its `review-notes` and each gap in its `answered-gaps` file. Compare it with the source yourself. Then add, narrow or remove claims, read the gaps again by the standard above, or record in `author-notes-<n>.json`, with the number of the new draft, why an entry is wrong. Write a complete new draft and investigation, and leave all other claims as they are. Check them as above.
 
+## Update
+
+The files behind a finished page changed, or a person found a mistake. `updating/open.json` names the changed, added and removed files, the paragraphs that are new, and the claims concerned. `draft-1.json` in that folder is the page as readers see it, with its citations already moved to their new places.
+
+1. Read every changed and added file. Look for what is different, not only for the claims that are listed: a new line can be an exception to an old rule, or a rule that no claim covers. Start with `nearby_claims`, which stand beside the changed text.
+2. Decide for each entry of `affected_claims`: it still holds, then keep its wording and cite the right place; it changed, then rewrite it; or its evidence is gone, then remove it.
+3. Add claims for new rules, link them to their questions, and connect contradictions. Replace a gap that a new source answers by a claim.
+4. All other claims stay exactly as they are. When a change makes one of them wrong, first add its ID to `recheck.json` in this folder, a JSON list.
+
+Write the complete `draft-2.json` and `investigation-2.json` in that folder and check them as above. If nothing has to change, `draft-2.json` is a copy of `draft-1.json`.
+
 ## Settle
 
 `settling/open.json` lists the gaps and conflicts of this page that another page helped to find. Work only on these:

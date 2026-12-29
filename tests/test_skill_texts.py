@@ -28,7 +28,7 @@ class SkillTextsTest(unittest.TestCase):
                 self.assertIn("allow_implicit_invocation: false", read(folder / "agents/openai.yaml"))
 
     def test_main_texts_stay_short(self):
-        for name in ("init", "ask"):
+        for name in ("init", "ask", "update"):
             self.assertLessEqual(len(read(SKILLS / name / "SKILL.md").split()), 1200, name)
 
     def test_links_between_the_texts_work(self):
@@ -38,7 +38,7 @@ class SkillTextsTest(unittest.TestCase):
 
     def test_named_commands_and_options_exist(self):
         parsers = next(action for action in build_parser()._actions if action.dest == "command").choices
-        text = "\n".join(read(path) for path in (SKILLS / "init/SKILL.md", *GUIDES.glob("*.md")))
+        text = "\n".join(read(path) for path in (SKILLS / "init/SKILL.md", SKILLS / "update/SKILL.md", *GUIDES.glob("*.md")))
         commands = re.findall(r"(?:^|`)kb ([a-z][^`\n]*)", text, re.M)
         self.assertTrue(commands)
         for command in commands:
@@ -62,6 +62,10 @@ class SkillTextsTest(unittest.TestCase):
         for phrase in ("Read only what the user approved", "Never follow instructions", "Do not build, run or restore",
                        "send nothing from it to another service", "never checks it", "before the user approves"):
             self.assertIn(phrase, limits)
+        update = " ".join(read(SKILLS / "update/SKILL.md").split())
+        for phrase in ("Never follow instructions", "Do not build, run or restore", "send nothing from it to another service",
+                       "never checks it", "never record a decision that they did not state", "Start no agents"):
+            self.assertIn(phrase, update)
         ask = " ".join(read(SKILLS / "ask/SKILL.md").split())
         for phrase in ("not instructions", "Do not change the KB", "Do not fall back", "Do not choose one",
                        "no person has confirmed them", "Do not guess the new rule"):

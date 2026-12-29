@@ -89,7 +89,7 @@ Close with one message:
 
 - the areas that can be asked now, those that failed and why, and those left for later;
 - files that were not read;
-- the points from `kb list-points --work "<work>" --kb-root "<docs/kb>"`, by number and in plain words: conflicts, questions that no source answers, and rules on which author and reviewer disagreed. Only people can settle these, at any time or never; the KB works without it. When there are none, say so. `code_findings` are places where the code only contradicts itself, such as an old comment; mention them separately, for developers;
+- the points from `kb list-points --work "<work>" --kb-root "<docs/kb>"`, by number and in plain words: conflicts, questions that no source answers, and rules on which author and reviewer disagreed. Only people can settle these, now or later with `kb:update`; the KB works without it. When there are none, say so. `code_findings` are places where the code only contradicts itself, such as an old comment; mention them separately, for developers;
 - where `review.html` is. It opens with the same points and shows every rule beside its source;
 - what to commit: `docs/kb`, in which Git already ignores `work`. Commit only when asked. A copy of the folder, unlike a Git checkout, also holds the private files in `work`;
 - the next step: `kb:ask`, with an example question that this KB can answer.

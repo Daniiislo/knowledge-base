@@ -16,7 +16,7 @@ Turns the code and documents of a project into a Knowledge Base of its business 
 | --- | --- |
 | `kb:init` | create the Knowledge Base, continue after an interruption, build more areas, or create only the source map |
 | `kb:ask` | ask a question and get an answer with sources |
-| `kb:curate` | find knowledge whose sources changed and prepare a checked update |
+| `kb:update` | bring it up to date after changes, add documents, record decisions, or correct a rule |
 | `kb:trace` | find a function or route in the source map, see who calls it and what it reaches |
 | `kb:view` | draw a source map as one private page |
 | `kb:link` | join the source maps of several repositories by their HTTP requests |

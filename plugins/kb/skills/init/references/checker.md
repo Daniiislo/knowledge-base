@@ -27,4 +27,4 @@ Decide for each claim whether a reader who relies on it would be right.
 5. Write `review-<n>.json` and, for each rejected claim, one reason in `review-notes-<n>.json`: `[{"claim_id": "<id>", "reason": "<what the source shows instead>"}]`. A person may later decide from this reason alone.
 6. Run `kb validate-draft` with `--draft`, `--investigation` and `--review`, and copy the printed `review_page_digest` into `reviewed_page_digest`. Repeat it with a new output file until `review` says `complete`, and after any change.
 
-In a second review, or in `settling/`, check only what differs from the draft that was approved before, and the entries of `open.json`. An unchanged claim keeps its decision. The review file still names every claim.
+In a second review, or in `settling/` and `updating/`, check only what differs from the draft that was approved before, and the entries of `open.json`. An unchanged claim keeps its decision. In `updating/` nobody has looked for missing rules, so read the changed and added files for them yourself, and note a missing rule with the claim that it makes incomplete. The review file still names every claim.
