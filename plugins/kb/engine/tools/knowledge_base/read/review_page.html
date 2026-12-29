@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="{{language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>KB check</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#eef1f5, #12151a); --panel: light-dark(#ffffff, #1b1f26); --sunk: light-dark(#f5f7fa, #15191f);
+  --ink: light-dark(#17202e, #e7ebf1); --quiet: light-dark(#556174, #a0abba); --rule: light-dark(#d8dee7, #303845);
+  --document: light-dark(#b45f06, #c9822b); --code: light-dark(#2563c9, #5b8def); --conflict: light-dark(#b3265e, #d9578b);
+  --ok: light-dark(#1a7f4b, #58c08a); --mark: light-dark(#e6eefb, #22304a);
+  --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.55 system-ui, "Segoe UI", sans-serif; }
+a { color: inherit; }
+h1, h2, h3, p, ul { margin: 0; }
+h1 { font-size: 26px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; }
+h2 { font-size: 17px; font-weight: 650; }
+ul { padding: 0; list-style: none; }
+:focus-visible { outline: 2px solid var(--code); outline-offset: 2px; border-radius: 4px; }
+.quiet { color: var(--quiet); }
+.small { font-size: 13px; }
+.mono { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+
+.top { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 4px 28px; align-items: center;
+  padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--rule); }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.top a { padding: 13px 2px 11px; border-bottom: 2px solid transparent; text-decoration: none; color: var(--quiet); }
+.top a[aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
+.top a:hover { color: var(--ink); }
+.top .pages { flex-basis: 100%; border-bottom: 1px solid var(--rule); }
+.top .pages strong { padding: 10px 2px 9px; }
+.top .pages a { padding: 10px 2px 9px; border: 0; }
+.top .capabilities { margin-right: auto; }
+main { max-width: 1480px; margin: 0 auto; padding: 24px; }
+
+.overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.overview > header, .wide { grid-column: 1 / -1; }
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 18px 20px; }
+.panel > h2 { margin-bottom: 10px; }
+.checks li, .support a, .gap { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 9px 0; }
+.checks li + li, .support li + li, .pair + .pair { border-top: 1px solid var(--rule); }
+.checks .sign { font-weight: 700; text-align: center; color: var(--ok); }
+.checks .bad .sign, .bad { color: var(--conflict); }
+.support a { grid-template-columns: 62px 34px minmax(0, 1fr); text-decoration: none; align-items: baseline; }
+.support a:hover b { text-decoration: underline; }
+.support strong { font-size: 19px; font-variant-numeric: tabular-nums; text-align: right; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr); gap: 14px; padding: 13px 0; }
+.pair .versus { align-self: center; }
+.pair a { text-decoration: none; }
+.pair a:hover { text-decoration: underline; }
+.pair .versus { color: var(--conflict); font-weight: 700; text-align: center; }
+.gaps h3 { font-size: 13px; font-weight: 600; margin: 14px 0 4px; color: var(--quiet); }
+.gaps li { padding: 5px 0 5px 14px; border-left: 2px solid var(--rule); margin: 6px 0; }
+
+.points { display: grid; gap: 20px; max-width: 980px; margin: 0 auto; }
+.points h1 + p { margin-top: 6px; }
+.point { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 14px 0; }
+.point + .point { border-top: 1px solid var(--rule); }
+.point > strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.point p + p, .sides { margin-top: 4px; }
+.sides li { padding: 3px 0; }
+.sides .document { color: var(--document); }
+.sides .code { color: var(--code); }
+.points details h3 { font-size: 13px; margin: 14px 0 4px; }
+.points details li { padding: 4px 0; }
+.points summary { font-weight: 650; cursor: pointer; }
+
+.stitch { flex: none; vertical-align: -3px; }
+.stitch .document { stroke: var(--document); fill: none; stroke-width: 2; }
+.stitch .code { stroke: var(--code); fill: none; stroke-width: 2; }
+.stitch .document.has { fill: var(--document); }
+.stitch .code.has { fill: var(--code); }
+.stitch path { stroke: var(--quiet); stroke-width: 1.5; fill: none; }
+.stitch .cross { stroke: var(--conflict); stroke-width: 2.5; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filters a { display: flex; gap: 6px; padding: 4px 10px; border: 1px solid var(--rule); border-radius: 6px; font-size: 13px;
+  text-decoration: none; background: var(--panel); }
+.filters a[aria-current] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.reader { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 20px; align-items: start; }
+.side { position: sticky; top: 112px; max-height: calc(100vh - 132px); display: flex; flex-direction: column; gap: 10px; }
+.side input { font: inherit; width: 100%; padding: 8px 12px; color: inherit; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; }
+.list { overflow-y: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; }
+.list h3 { position: sticky; top: 0; background: var(--sunk); padding: 8px 14px; font-size: 12.5px; font-weight: 600; color: var(--quiet); border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+.list a { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 9px 14px; text-decoration: none; font-size: 14px; line-height: 1.45; border-bottom: 1px solid var(--rule); }
+.list a span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.list a:hover { background: var(--sunk); }
+.list a[aria-current] { background: var(--mark); }
+.list p { padding: 14px; }
+.statement { display: grid; gap: 10px; margin-bottom: 18px; }
+.statement .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.statement .meta nav { margin-left: auto; display: flex; gap: 14px; }
+.statement .text { font-size: 20px; line-height: 1.45; max-width: 74ch; text-wrap: pretty; }
+.statement .clash { border-left: 3px solid var(--conflict); padding-left: 12px; }
+.lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.lane > h2 { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 3px solid var(--side); margin-bottom: 12px; }
+.lane.document { --side: var(--document); }
+.lane.code { --side: var(--code); }
+.empty { border: 1px dashed var(--rule); border-radius: 8px; padding: 16px; color: var(--quiet); }
+.citation { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; margin-bottom: 12px; overflow: hidden; }
+.citation header { padding: 9px 14px; border-bottom: 1px solid var(--rule); background: var(--sunk); }
+.citation .passage { padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.citation pre { margin: 0; padding: 8px 0; overflow-x: auto; font: 12.5px/1.6 var(--mono); tab-size: 4; }
+.citation pre div { display: flex; width: max-content; min-width: 100%; padding-right: 14px; color: var(--quiet); }
+.citation pre .cited { background: var(--mark); color: var(--ink); }
+.citation pre i { flex: none; width: 52px; padding-right: 12px; text-align: right; font-style: normal; color: var(--quiet); user-select: none; }
+
+.filters + p { margin-top: 10px; }
+.map { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 110px; margin-top: 16px; }
+.map svg.threads { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.threads path { fill: none; stroke-width: 1.5; opacity: 0.45; }
+.threads .document { stroke: var(--document); }
+.threads .code { stroke: var(--code); }
+.map h2 { padding-bottom: 8px; }
+.map h3 { font-size: 12.5px; color: var(--quiet); font-weight: 600; padding: 10px 0 4px; overflow-wrap: anywhere; }
+.map a { position: relative; display: flex; align-items: center; gap: 8px; margin: 4px 0; padding: 4px 10px; min-height: 30px; font-size: 13px; line-height: 1.35;
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; text-decoration: none; }
+.map a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map .document a { border-right: 3px solid var(--document); }
+.map .code a { border-left: 3px solid var(--code); }
+.map.tracing a:not(.lit) { opacity: 0.35; }
+.map.tracing .threads path { opacity: 0.06; }
+.map.tracing .threads path.lit { opacity: 1; stroke-width: 2.5; }
+
+.sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.sources .panel { scroll-margin-top: 106px; }
+.sources .row { display: flex; flex-wrap: wrap; gap: 2px 18px; align-items: baseline; }
+.sources .row > :first-child { margin-right: auto; }
+.sources details { margin-top: 12px; }
+.sources summary { cursor: pointer; }
+.sources details li { padding: 9px 0; border-top: 1px solid var(--rule); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sources .good { color: var(--ok); }
+
+@media (max-width: 900px) {
+  main { padding: 16px; }
+  .top { padding: 0 16px; }
+  .overview, .reader, .lanes, .sources { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; max-height: none; }
+  .list { max-height: 38vh; }
+  .map { gap: 0 26px; }
+  .map a { padding: 4px 6px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<div id="page"></div>
+<script type="application/json" id="data">{{data}}</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const say = (key, values = {}) => DATA.labels[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+
+// Children are appended as text or nodes. Source text can therefore never become markup.
+const SHAPES = new Set(["svg", "path", "circle"]);
+const el = (tag, attributes = {}, ...children) => {
+  const node = SHAPES.has(tag) ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== false && value !== undefined) node.setAttribute(name, value);
+  }
+  node.append(...children.flat().filter(child => child !== undefined && child !== false && child !== ""));
+  return node;
+};
+
+for (const capability of DATA.capabilities) {
+  capability.source = new Map(capability.sources.map(source => [source.id, source]));
+  capability.claim = new Map(capability.claims.map(claim => [claim.id, claim]));
+  for (const claim of capability.claims) {
+    const fromDocument = entry => capability.source.get(entry.source)?.kind === "document";
+    claim.document = claim.refs.filter(fromDocument);
+    claim.code = claim.refs.filter(entry => !fromDocument(entry));
+  }
+}
+const FILTERS = {
+  all: () => true,
+  both: claim => claim.document.length > 0 && claim.code.length > 0,
+  document: claim => claim.code.length === 0,
+  code: claim => claim.document.length === 0,
+  conflict: claim => claim.conflicts_with.length > 0,
+  unconfirmed: claim => claim.refs.some(entry => entry.state !== "ok"),
+};
+
+let query = "";
+
+// The address holds the whole state, so the back button works and a rule can be reopened later.
+function render() {
+  const [index = "0", view = DATA.points ? "points" : "overview", filter = "all", item = ""] =
+    location.hash.slice(2).split("/").filter(Boolean).map(decodeURIComponent);
+  const here = DATA.capabilities[index] ?? DATA.capabilities[0];
+  const to = (toView, toFilter = "all", toItem = "") =>
+    "#/" + [index, toView, toFilter, toItem].map(encodeURIComponent).join("/");
+  const matching = here.claims.filter(FILTERS[filter] ?? FILTERS.all);
+  const scrolled = document.querySelector(".list")?.scrollTop ?? 0;
+  document.title = `${here.id} · ${say("page_name")}`;
+
+  // One sign for every view: the left dot is the document, the right dot is the code, a filled dot is cited.
+  const stitch = (document, code, conflict) => el("svg", { class: "stitch", width: 34, height: 16, viewBox: "0 0 34 16", "aria-hidden": "true" },
+    el("path", { d: "M10 8H24", "stroke-dasharray": document && code ? undefined : "2 3" }),
+    el("circle", { class: document ? "document has" : "document", cx: 6, cy: 8, r: 4 }),
+    el("circle", { class: code ? "code has" : "code", cx: 28, cy: 8, r: 4 }),
+    conflict && el("path", { class: "cross", d: "M13.5 4.5L20.5 11.5M20.5 4.5L13.5 11.5" }));
+  const signOf = claim => stitch(claim.document.length > 0, claim.code.length > 0, claim.conflicts_with.length > 0);
+  const filters = () => el("nav", { class: "filters" }, Object.keys(FILTERS).map(name => {
+    const count = here.claims.filter(FILTERS[name]).length;
+    return (count > 0 || name === "all") && el("a", { href: to(view, name), "aria-current": name === filter ? "true" : undefined },
+      { all: say("all"), both: say("both"), document: say("document"), code: say("code"), conflict: say("conflict"), unconfirmed: say("unconfirmed") }[name],
+      el("b", {}, String(count)));
+  }));
+
+  const main = el("main");
+  document.getElementById("page").replaceChildren(
+    el("header", { class: "top" },
+      el("nav", { class: "pages" }, el("strong", {}, say("page_name")),
+        DATA.points ? el("a", { href: "#/0/points", "aria-current": view === "points" ? "page" : undefined }, `${say("view_points")} (${DATA.points.points.length})`) : "",
+        DATA.code_map ? el("a", { href: DATA.code_map }, say("code_map")) : ""),
+      el("nav", { class: "capabilities" }, DATA.capabilities.map((entry, number) =>
+        el("a", { href: "#/" + [number, view === "points" ? "overview" : view].join("/"), "aria-current": entry === here && view !== "points" ? "true" : undefined }, entry.id))),
+      el("nav", {}, [["overview", say("view_overview")], ["rules", say("view_rules")], ["links", say("view_links")], ["sources", say("view_sources")]]
+        .map(([name, label]) => el("a", { href: to(name), "aria-current": name === view ? "page" : undefined }, label)))),
+    main);
+
+  if (view === "points" && DATA.points) {
+    const { points, code_findings: findings, other_gaps: others } = DATA.points;
+    const place = area => DATA.capabilities.findIndex(entry => entry.id === area);
+    const statements = point => el("ul", { class: "sides" }, point.statements.map(row => el("li", {},
+      el("b", { class: `small ${row.side}` }, { document: say("lane_document"), code: say("lane_code"), comment: say("lane_comment") }[row.side]), " ",
+      el("a", { href: "#/" + [place(row.area), "rules", "all", row.claim_id].map(encodeURIComponent).join("/") }, row.text))));
+    const areas = [...new Set(points.map(point => point.areas[0]))];
+    main.append(el("div", { class: "points" },
+      el("header", {}, el("h1", {}, say("view_points")), el("p", { class: "quiet" }, points.length ? say("points_help") : say("points_none"))),
+      areas.map(area => el("section", { class: "panel" }, el("h2", {}, area),
+        points.filter(point => point.areas[0] === area).map(point => el("article", { class: "point" }, el("strong", {}, String(point.number)), el("div", {},
+          el("p", { class: "small quiet" }, { conflict: say("point_conflict"), question: say("point_question"), disputed: say("point_disputed") }[point.kind],
+            point.questions.length > 1 && ` ${say("point_affects", { count: point.questions.length })}`,
+            point.areas.length > 1 && ` · ${point.areas.join(", ")}`),
+          point.statements ? statements(point) : el("p", {}, point.text),
+          point.reason && el("p", { class: "small" }, say("point_reason", { reason: point.reason }))))))),
+      findings.length > 0 && el("section", { class: "panel" }, el("h2", {}, say("code_findings")), el("p", { class: "small quiet" }, say("code_findings_note")),
+        findings.map(point => el("article", { class: "point" }, el("strong", {}, "·"), statements(point)))),
+      others.length > 0 && el("details", { class: "panel" }, el("summary", {}, `${say("other_gaps")} (${others.length})`),
+        [["library_or_runtime", say("settled_library_or_runtime")], ["outside_scope", say("settled_outside_scope")], [null, say("settled_not_recorded")]].map(([kind, title]) => {
+          const rows = others.filter(row => row.settled_by === kind);
+          return rows.length > 0 && [el("h3", {}, title), el("ul", {}, rows.map(row => el("li", {}, el("b", { class: "small quiet" }, row.area), " ", row.text)))];
+        }).flat())));
+  } else if (view === "rules") {
+    const groups = here.questions.map(entry => ({ ...entry, title: entry.id }));
+    const assigned = new Set(here.questions.flatMap(entry => entry.claims));
+    groups.push({ title: say("unassigned"), claims: here.claims.filter(claim => !assigned.has(claim.id)).map(claim => claim.id) });
+    const order = groups.flatMap(group => group.claims).map(id => here.claim.get(id)).filter(claim => matching.includes(claim));
+    const claim = here.claim.get(item) ?? order[0];
+    const list = el("div", { class: "list" });
+    const search = el("input", { type: "search", placeholder: say("search"), "aria-label": say("search") });
+    search.value = query;
+    const showList = () => {
+      const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+      const shown = groups.map(group => ({ ...group, claims: group.claims.map(id => here.claim.get(id)).filter(entry =>
+        matching.includes(entry) && words.every(word => `${entry.id} ${entry.text}`.toLocaleLowerCase().includes(word))) }))
+        .filter(group => group.claims.length > 0);
+      list.replaceChildren(...shown.flatMap(group => [
+        el("h3", {}, group.title, group.status && ` · ${say("status_" + group.status)}`),
+        ...group.claims.map(entry => el("a", { href: to("rules", filter, entry.id), "aria-current": entry === claim ? "true" : undefined },
+          signOf(entry), el("span", {}, entry.text)))]));
+      if (shown.length === 0) list.append(el("p", { class: "quiet" }, say("no_match")));
+    };
+    search.addEventListener("input", () => { query = search.value; showList(); });
+    showList();
+
+    const detail = el("article");
+    if (claim) {
+      const place = order.indexOf(claim);
+      const step = (target, label) => target && el("a", { href: to("rules", filter, target.id) }, label);
+      detail.append(el("div", { class: "statement panel" },
+        el("div", { class: "meta small quiet" }, signOf(claim), el("span", {}, say("kind_" + claim.kind)), el("span", {}, say("role_" + claim.role)),
+          el("span", { class: "mono" }, claim.id),
+          el("nav", {}, step(order[place - 1], say("previous")), step(order[place + 1], say("next")))),
+        el("h1", { class: "text" }, claim.text),
+        claim.conflicts_with.map(id => el("p", { class: "clash" }, el("b", { class: "bad" }, say("conflict_with") + ": "),
+          el("a", { href: to("rules", "all", id) }, here.claim.get(id).text)))));
+      detail.append(el("div", { class: "lanes" }, [["document", say("lane_document"), say("lane_document_empty")], ["code", say("lane_code"), say("lane_code_empty")]]
+        .map(([side, title, empty]) => el("section", { class: `lane ${side}` }, el("h2", {}, title),
+          claim[side].length === 0 && el("p", { class: "empty" }, empty),
+          claim[side].map(entry => {
+            const source = here.source.get(entry.source);
+            const [first, last] = entry.cited ?? [entry.first, entry.first];
+            const card = el("section", { class: "citation" }, el("header", {},
+              el("div", {}, entry.section ? el("b", {}, entry.section) : el("b", {}, source?.path.split("/").at(-1) ?? entry.ref)),
+              entry.parent && el("div", { class: "small quiet" }, entry.parent),
+              el("div", { class: "mono quiet" }, source?.path ?? entry.source,
+                entry.state === "ok" && ` · ${first === last ? say("line", { first }) : say("lines", { first, last })}`)));
+            if (entry.state !== "ok") card.append(el("p", { class: "passage bad" }, entry.state === "changed" ? say("state_changed") : say("state_missing")));
+            else if (entry.cited) card.append(el("pre", { tabindex: 0 }, entry.text.split("\n").map((line, offset) => {
+              const number = entry.first + offset;
+              return el("div", { class: number >= first && number <= last ? "cited" : undefined }, el("i", {}, String(number)), line);
+            })));
+            else card.append(el("div", { class: "passage" }, entry.text));
+            return card;
+          })))));
+    }
+    main.append(el("div", { class: "reader" }, el("aside", { class: "side" }, filters(), search, list), detail));
+    list.scrollTop = scrolled;
+    list.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  } else if (view === "links") {
+    // A document section or a code file is one node, because single paragraphs would hide the overall shape.
+    const nodes = { document: new Map(), code: new Map() };
+    const threads = [];
+    matching.forEach((claim, position) => ["document", "code"].forEach(side => claim[side].forEach(entry => {
+      const key = side === "document" ? `${entry.source} ${entry.ref.split("#")[1]?.split("P")[0]}` : entry.source;
+      if (!nodes[side].has(key)) nodes[side].set(key, { key, entry, source: here.source.get(entry.source), positions: [] });
+      nodes[side].get(key).positions.push(position);
+      if (!threads.some(thread => thread.claim === claim.id && thread.key === key && thread.side === side)) threads.push({ claim: claim.id, key, side });
+    })));
+    const middle = node => node.positions.reduce((sum, value) => sum + value, 0) / node.positions.length;
+    const section = node => Number(node.key.split(" H")[1] ?? 0);
+    const documents = here.sources.map(source => ({ source, nodes: [...nodes.document.values()].filter(node => node.source === source).sort((a, b) => section(a) - section(b)) }))
+      .filter(group => group.nodes.length > 0);
+    // Files have no natural order, so place each one near the rules that cite it.
+    const files = [...nodes.code.values()].sort((a, b) => middle(a) - middle(b));
+    const svg = el("svg", { class: "threads", "aria-hidden": "true" });
+    const map = el("div", { class: "map" }, svg,
+      el("section", { class: "document" }, el("h2", {}, say("lane_document")), documents.map(group => [el("h3", {}, group.source.label),
+        group.nodes.map(node => el("a", { href: to("sources", "all", node.entry.source), "data-node": `document ${node.key}`, title: [node.entry.parent, node.entry.section].filter(Boolean).join(" › ") },
+          el("span", {}, node.entry.section || node.entry.ref, node.entry.parent && el("span", { class: "quiet" }, ` ${node.entry.parent}`))))]).flat(2)),
+      el("section", {}, el("h2", {}, say("view_rules")), matching.map(claim =>
+        el("a", { href: to("rules", filter, claim.id), "data-node": `claim ${claim.id}`, title: claim.text }, signOf(claim), el("span", {}, claim.text)))),
+      el("section", { class: "code" }, el("h2", {}, say("lane_code")), files.map(node =>
+        el("a", { href: to("sources", "all", node.entry.source), "data-node": `code ${node.key}`, title: node.source?.path }, el("span", {}, node.source?.path.split("/").at(-1) ?? node.key,
+          el("span", { class: "quiet" }, ` ${node.source?.path.split("/")[0] ?? ""}`))))));
+    const byName = new Map([...map.querySelectorAll("[data-node]")].map(node => [node.dataset.node, node]));
+    for (const thread of threads) {
+      thread.ends = [byName.get(`${thread.side} ${thread.key}`), byName.get(`claim ${thread.claim}`)];
+      thread.path = el("path", { class: thread.side });
+      svg.append(thread.path);
+    }
+    new ResizeObserver(() => {
+      const frame = map.getBoundingClientRect();
+      for (const { side, ends, path } of threads) {
+        const [source, claim] = ends.map(node => node.getBoundingClientRect());
+        const [left, right] = side === "document" ? [source, claim] : [claim, source];
+        const [x1, y1, x2, y2] = [left.right - frame.left, left.top + left.height / 2 - frame.top, right.left - frame.left, right.top + right.height / 2 - frame.top];
+        path.setAttribute("d", `M${x1} ${y1}C${(x1 + x2) / 2} ${y1} ${(x1 + x2) / 2} ${y2} ${x2} ${y2}`);
+      }
+    }).observe(map);
+    const trace = event => {
+      const node = event.type === "focusout" ? null : event.target.closest("[data-node]");
+      map.classList.toggle("tracing", Boolean(node));
+      const lit = new Set([node]);
+      for (const { ends, path } of threads) {
+        path.classList.toggle("lit", ends.includes(node));
+        if (ends.includes(node)) ends.forEach(end => lit.add(end));
+      }
+      byName.forEach(entry => entry.classList.toggle("lit", lit.has(entry)));
+    };
+    for (const name of ["pointerover", "pointerleave", "focusin", "focusout"]) map.addEventListener(name, trace);
+    main.append(filters(), el("p", { class: "quiet small" }, say("links_help")), map);
+  } else if (view === "sources") {
+    const cards = here.sources.map(source => {
+      const users = here.claims.filter(claim => claim.refs.some(entry => entry.source === source.id));
+      const citations = users.flatMap(claim => claim.refs.filter(entry => entry.source === source.id)).length;
+      return el("section", { class: source.paragraphs > 0 ? "panel wide" : "panel" },
+        el("div", { class: "row" }, el("h2", {}, source.label),
+          el("span", { class: users.length ? "small" : "small bad" }, users.length ? say("source_use", { rules: users.length, citations }) : say("source_unused")),
+          el("span", { class: source.state === "ok" ? "small good" : "small bad" }, source.state === "ok" ? `✓ ${say("source_ok")}` : `! ${say("source_changed")}`)),
+        el("div", { class: "row quiet" }, el("span", { class: "mono" }, source.path), el("span", { class: "small" }, say("source_version", { version: source.version }))),
+        source.paragraphs > 0 && el("p", { class: "small" }, say("paragraphs", { cited: source.cited_paragraphs, all: source.paragraphs })),
+        source.unused.length > 0 && el("details", {}, el("summary", {}, say("unused", { count: source.unused.length })),
+          el("p", { class: "small quiet" }, say("unused_note")),
+          el("ul", {}, source.unused.map(entry => el("li", {}, el("b", { class: "small quiet" }, [entry.parent, entry.section, say("line", { first: entry.first })].filter(Boolean).join(" · ")), "\n", entry.text)))));
+    });
+    main.append(el("div", { class: "sources" }, cards));
+    cards[here.sources.findIndex(source => source.id === item)]?.scrollIntoView();
+  } else {
+    const refs = here.claims.flatMap(claim => claim.refs);
+    const found = refs.filter(entry => entry.state === "ok").length;
+    const same = here.sources.filter(source => source.state === "ok").length;
+    const check = (passed, text, ...more) => el("li", { class: passed ? undefined : "bad" }, el("span", { class: "sign" }, passed ? "✓" : "!"), el("div", {}, text, more));
+    const pairs = here.claims.flatMap(claim => claim.conflicts_with.filter(other => claim.id < other).map(other => [claim, here.claim.get(other)]));
+    const open = here.questions.filter(entry => entry.gaps.length > 0);
+    main.append(el("div", { class: "overview" },
+      el("header", {}, el("h1", {}, here.id), el("p", { class: "quiet" }, `${say("count_rules", { count: here.claims.length })} · ${here.vocabulary.join(", ")}`)),
+      el("section", { class: "panel" }, el("h2", {}, say("checked")), el("ul", { class: "checks" },
+        check(found === refs.length, say("check_citations", { ok: found, all: refs.length })),
+        check(same === here.sources.length, say("check_sources", { ok: same, all: here.sources.length })),
+        here.status === "sources_changed" ? check(false, say("check_structure_skipped"))
+          : here.findings.length === 0 ? check(true, say("check_structure"))
+          : check(false, say("check_structure_failed", { count: here.findings.length }), el("ul", {}, here.findings.map(entry => el("li", { class: "mono" },
+              entry.code, " ", entry.claim_id && el("a", { href: to("rules", "all", entry.claim_id) }, entry.claim_id)))))),
+        el("p", { class: "small" }, say("limit"))),
+      el("section", { class: "panel" }, el("h2", {}, say("support")), el("ul", { class: "support" },
+        [["both", say("both"), say("both_note")], ["document", say("document"), say("document_note")], ["code", say("code"), say("code_note")]].map(([name, title, note]) =>
+          el("li", {}, el("a", { href: to("rules", name) }, el("strong", {}, String(here.claims.filter(FILTERS[name]).length)),
+            stitch(name !== "code", name !== "document", false), el("span", {}, el("b", {}, title), el("br"), el("span", { class: "small quiet" }, note))))))),
+      el("section", { class: "panel wide" }, el("h2", {}, say("conflicts")), pairs.length === 0 && el("p", { class: "quiet" }, say("conflicts_none")),
+        pairs.map(pair => el("div", { class: "pair" }, [pair[0], undefined, pair[1]].map(claim => claim
+          ? el("a", { href: to("rules", "conflict", claim.id) }, el("span", { class: "small quiet" }, signOf(claim), " ", say("kind_" + claim.kind)), el("br"), claim.text)
+          : el("span", { class: "versus" }, "≠"))))),
+      el("section", { class: "panel wide gaps" }, el("h2", {}, say("gaps")), open.length === 0 && el("p", { class: "quiet" }, say("gaps_none")),
+        open.map(entry => [el("h3", {}, `${entry.id} · ${say("status_" + entry.status)}`), el("ul", {}, entry.gaps.map(text => el("li", {}, text)))]).flat())));
+  }
+}
+addEventListener("hashchange", () => { scrollTo(0, 0); render(); });
+render();
+</script>
+</body>
+</html>
