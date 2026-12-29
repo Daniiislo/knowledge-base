@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 
 from tools.knowledge_base.build.drafts import validate_draft
+from tools.knowledge_base.build.progress import COMPARED
 from tools.knowledge_base.build.repository import (
     SETTLING, active_snapshots, check_work_folder, latest_draft, write_record,
 )
@@ -164,4 +165,7 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
             shutil.rmtree(working, ignore_errors=True)
             raise
         results.append({"id": name, "status": "started", "gaps": len(listed), "conflicts": len(own)})
+    if not any(row["status"] == "refused" for row in results):
+        # The lists were empty or every page they name is open, so this comparison need not be repeated.
+        write_record(work / COMPARED, {"schema": SCHEMA, "areas": sorted(active)})
     return results

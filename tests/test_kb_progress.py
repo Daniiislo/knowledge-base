@@ -11,6 +11,7 @@ from kb_test_support import review_for
 from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.build.progress import estimate, progress, read_run
 from tools.knowledge_base.build.repository import build_status, publish_ready, start_build
+from tools.knowledge_base.build.settling import start_settling
 from tools.knowledge_base.publish.snapshots import planned_capabilities
 
 
@@ -92,6 +93,16 @@ class ProgressTest(builds.BuildCase):
         self.assertEqual(read_run(self.work), before)
         with self.assertRaisesRegex(ValueError, "approved plan"):
             start_build(self.plan, self.work, "private", only=["unknown"])
+
+    def test_comparing_the_areas_is_a_stage_that_ends_only_when_it_was_done(self):
+        self.start()
+        self.assertEqual(self.progress()["stage"], "areas")
+        for name in (ARCHIVE, SHARE):
+            self.ready(name)
+        publish_ready(self.plan, self.work, self.kb)
+        self.assertEqual(self.progress()["stage"], "comparing")
+        start_settling(self.plan, self.work, self.kb, [], [])
+        self.assertEqual(self.progress()["stage"], "finished")
 
     def test_time_uses_the_measured_speed_and_ignores_a_long_pause(self):
         start_build(self.plan, self.work, "private", at_once=2)

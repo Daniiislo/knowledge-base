@@ -23,6 +23,9 @@ class PointsTest(builds.BuildCase):
         super().setUp()
         # Both areas cite the same paragraph and the same code line.
         self.plan["capabilities"][1]["documents"] = ["rules.md", "guide.txt"]
+        policy = self.code / "src/Policy.cs"
+        policy.write_text(policy.read_text(encoding="utf-8").rstrip("\n") + "\n// An old remark.\n", encoding="utf-8", newline="\n")
+        self.comment = len(policy.read_text(encoding="utf-8").splitlines())
 
     def build(self, name, claims, gaps=(), rejected=(), reasons=None):
         catalog = self.catalog_of(name)
@@ -57,6 +60,11 @@ class PointsTest(builds.BuildCase):
             *self.conflict(ARCHIVE),
             claim("comment-says", "observed_implementation", "description", [f"{action}#L12-L12"], ["code-does"]),
             claim("code-does", "observed_implementation", "outcome", [f"{action}#L13-L13"], ["comment-says"]),
+            # The document agrees with the code, and only the comment differs from both.
+            claim("old-comment", "observed_implementation", "description", [f"{policy}#L{self.comment}-L{self.comment}"],
+                  ["limit-in-code", "limit-in-rules"]),
+            claim("limit-in-code", "observed_implementation", "blocker", [f"{policy}#L17-L17"], ["old-comment"]),
+            claim("limit-in-rules", "intended_policy", "blocker", [f"{self.source(ARCHIVE, 'rules')}#H2P1"], ["old-comment"]),
             claim("plain", "observed_implementation", "prerequisite", [f"{policy}#L17-L17"]),
             claim("unclear", "observed_implementation", "blocker", [f"{policy}#L18-L18"], text="Two readings.")],
             [{"id": "period", "text": "How long is it kept?", "settled_by": "person"},
@@ -64,7 +72,10 @@ class PointsTest(builds.BuildCase):
              {"id": "closed", "text": "A closed file decides this.", "settled_by": "outside_scope"},
              {"id": "old", "text": "Written by an older version."}],
             rejected=["unclear"], reasons=[{"claim_id": "unclear", "reason": "The branch means the opposite."}])
-        self.build(SHARE, self.conflict(SHARE, "other-"), [{"id": "same", "text": "how long is it  kept?", "settled_by": "person"}])
+        # The other area cites another code line for the same paragraph of the document.
+        elsewhere = self.conflict(SHARE, "other-")
+        elsewhere[0]["locator_refs"] = [f"{self.source(SHARE, 'Policy')}#L18-L18"]
+        self.build(SHARE, elsewhere, [{"id": "same", "text": "how long is it  kept?", "settled_by": "person"}])
         self.publish()
 
     def test_exactly_the_points_for_a_person_are_listed_once(self):
@@ -76,8 +87,9 @@ class PointsTest(builds.BuildCase):
         self.assertEqual({row["side"] for row in conflict["statements"]}, {"document", "code"})
         self.assertEqual((len(conflict["statements"]), len(conflict["questions"])), (4, 2))
         self.assertEqual((disputed["text"], disputed["reason"]), ("Two readings.", "The branch means the opposite."))
-        [finding] = result["code_findings"]
-        self.assertEqual({row["claim_id"] for row in finding["statements"]}, {"comment-says", "code-does"})
+        self.assertEqual([{row["claim_id"]: row["side"] for row in finding["statements"]} for finding in result["code_findings"]],
+                         [{"comment-says": "code", "code-does": "code"},
+                          {"old-comment": "comment", "limit-in-code": "code", "limit-in-rules": "document"}])
         self.assertEqual({row["settled_by"] for row in result["other_gaps"]},
                          {"library_or_runtime", "outside_scope", None})
         self.assertNotIn("Synthetic statement for plain.", json.dumps(result))

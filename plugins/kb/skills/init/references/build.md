@@ -44,13 +44,13 @@ If an agent ends twice without a file that counts for the same step, write `fail
 
 ## Compare the areas
 
-Pages can contradict each other, or leave open what another page answers. With at least two published areas, do this once:
+Pages can contradict each other, or leave open what another page answers. When no area is left and `stage` in the progress says `comparing`:
 
 1. Run `build-status` with `--output "<new file>"`. The file adds `shared_claims`, which are statements of different areas about the same lines, and `open_gaps`.
 2. Give this file and the published pages to one fresh agent. It searches the pages for the terms of a gap instead of reading all of them, and writes two lists, `[]` when empty:
    - `conflicts.json`: statements that contradict each other where a page does not show it, `[{"id": "<name>", "reason": "<sentence>", "statements": [{"capability_id": "<area>", "claim_id": "<id>"}]}]`. A document that requires one thing while the code does another counts.
    - `gaps.json`: gaps that another page or a named file answers, `[{"capability_id": "<area>", "gap_id": "<id>", "look_at": "<page and claim, or file>"}]`.
-3. If both are empty, the KB is complete. Otherwise run `kb start-settling --plan "<plan>" --work "<work>" --kb-root "<kb>" --conflicts "<file>" --gaps "<file>"`. It reopens only the pages concerned. Correct the list when a page is `refused`.
-4. Repeat the loop above until it is `finished`. Readers keep the old page until the new one is checked. `settling_failed` means that the old page stays.
+3. Also with empty lists, run `kb start-settling --plan "<plan>" --work "<work>" --kb-root "<kb>" --conflicts "<file>" --gaps "<file>"`. It records the comparison and reopens only the pages concerned. Correct the list when a page is `refused`.
+4. Repeat the loop above until `stage` is `finished`. Readers keep the old page until the new one is checked. `settling_failed` means that the old page stays.
 
 Never rename or delete a folder that holds `published/`; later updates need it.

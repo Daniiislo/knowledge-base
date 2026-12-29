@@ -7,7 +7,7 @@ Your folder holds `catalog.json` (the sources with their IDs), `packet.json` (an
 ## Principles
 
 1. **State only what the source settles.** If a result also depends on something you did not see, say what the code does and record the rest as a gap. Do not infer it from names or from how such code usually works.
-2. **Each claim stands alone.** Write one condition, blocker, exception or outcome per claim, with the setting, order or bypass that limits it. A reader may see only this claim.
+2. **Each claim stands alone.** Write one condition, blocker, exception or outcome per claim, with the setting, order or bypass that limits it. A reader may see only this claim. Cite exactly the lines that state it; for what a comment says, cite only the comment.
 3. **Search before you call something unknown.** The catalog is where you start, not the limit. Look in all files of the plan for callers, registrations, settings and other code that changes the same data.
 4. **Keep disagreements.** When sources differ, write both claims and connect them with `conflicts_with`. This includes a document against the code, two documents, and a comment against the code.
 5. **Account for every source.** A document counts as read only when you reached its last paragraph; if a read was cut, continue from the last complete line. What you did not read is a gap, not a detail to leave out.
@@ -16,8 +16,8 @@ Your folder holds `catalog.json` (the sources with their IDs), `packet.json` (an
 
 1. Read the overview, then every document, then the code: from each entry point through permissions, settings, refusals, exceptions and failures to the outcome. Use the map and text search. A missing link in the map does not prove that something is absent.
 2. Write `draft-1.json`. Group the claims under questions that a user would ask, with readable names such as `who-can-join`, and list under each question every claim that its answer needs.
-3. Write a gap for each thing that you could not establish, and link it to a question. Say what you searched. Set `settled_by`:
-   - `person`: only people of the project can know it, such as an intended value or a period that no source names;
+3. Write a gap for each question that the sources raise, that a user of this area needs answered, and that you could not settle. A gap is not a list of everything that the project does not mention, and one cause is one gap. A conflict needs no gap of its own, because the connected claims already show it. Link each gap to a question, say what you searched, and set `settled_by`:
+   - `person`: a rule stays incomplete until the project's people decide or supply something, such as a period that a document mentions without its length. Each of these is put to a busy person, so use it only when their answer would change an answer of the KB;
    - `library_or_runtime`: a library, a deployment or a running system decides it;
    - `outside_scope`: a file that the plan leaves out decides it.
 4. Write `investigation-1.json`, which says for each source what you did with it. Before you finish, go once more through documents, refusals, exceptions and open gaps.
@@ -39,7 +39,7 @@ Use `--document` for a document, and add `--graph "<map>"` when the catalog name
 
 ## Correct
 
-Go through each entry of `missing-1.json`, or, after a review, each rejected claim in its `review-notes` and each gap in its `answered-gaps` file. Compare it with the source yourself. Then add, narrow or remove claims, or record in `author-notes-<n>.json`, with the number of the new draft, why an entry is wrong. Write a complete new draft and investigation, and leave all other claims as they are. Check them as above.
+Go through each entry of `missing-1.json`, or, after a review, each rejected claim in its `review-notes` and each gap in its `answered-gaps` file. Compare it with the source yourself. Then add, narrow or remove claims, read the gaps again by the standard above, or record in `author-notes-<n>.json`, with the number of the new draft, why an entry is wrong. Write a complete new draft and investigation, and leave all other claims as they are. Check them as above.
 
 ## Settle
 

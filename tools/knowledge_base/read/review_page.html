@@ -227,7 +227,7 @@ function render() {
     const { points, code_findings: findings, other_gaps: others } = DATA.points;
     const place = area => DATA.capabilities.findIndex(entry => entry.id === area);
     const statements = point => el("ul", { class: "sides" }, point.statements.map(row => el("li", {},
-      el("b", { class: `small ${row.side}` }, row.side === "document" ? say("lane_document") : say("lane_code")), " ",
+      el("b", { class: `small ${row.side}` }, { document: say("lane_document"), code: say("lane_code"), comment: say("lane_comment") }[row.side]), " ",
       el("a", { href: "#/" + [place(row.area), "rules", "all", row.claim_id].map(encodeURIComponent).join("/") }, row.text))));
     const areas = [...new Set(points.map(point => point.areas[0]))];
     main.append(el("div", { class: "points" },

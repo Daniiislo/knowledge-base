@@ -25,6 +25,6 @@ Decide for each claim whether a reader who relies on it would be right.
 3. Check that each entry of `missing-1.json` was used, or refused in the author's notes for a good reason.
 4. Search the plan for an answer to each gap, and check who can settle it (`settled_by`). When a file answers a gap, put its ID in `answered-gaps-<n>.json`, a JSON list, and name the file in the notes. The review itself keeps every gap.
 5. Write `review-<n>.json` and, for each rejected claim, one reason in `review-notes-<n>.json`: `[{"claim_id": "<id>", "reason": "<what the source shows instead>"}]`. A person may later decide from this reason alone.
-6. Run `kb validate-draft` with `--draft`, `--investigation` and `--review`, and copy `review_page_digest` from its output into `reviewed_page_digest`. Repeat this after any change, with a new output file.
+6. Run `kb validate-draft` with `--draft`, `--investigation` and `--review`, and copy the printed `review_page_digest` into `reviewed_page_digest`. Repeat it with a new output file until `review` says `complete`, and after any change.
 
 In a second review, or in `settling/`, check only what differs from the draft that was approved before, and the entries of `open.json`. An unchanged claim keeps its decision. The review file still names every claim.

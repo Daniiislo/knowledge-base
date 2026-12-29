@@ -4,6 +4,10 @@ import json
 from pathlib import Path
 
 from tools.knowledge_base.contracts import parse_locator
+from tools.knowledge_base.sources.catalog import read_source
+
+
+_COMMENT_STARTS = ("//", "/*", "*", "#", "--", "<!--")
 
 
 def rejection_reasons(path: Path) -> dict[str, str]:
@@ -40,27 +44,53 @@ def _same_place(first: str, second: str) -> bool:
 
 
 def _same_cause(first: dict, second: dict) -> bool:
-    """Two areas often report one disagreement. It is the same one when both of its places are the same."""
-    def shared(one: dict, other: dict) -> int:
-        return sum(any(_same_place(ref, known) for entry in other["statements"] for ref in row["locator_refs"]
-                       for known in entry["locator_refs"]) for row in one["statements"])
+    """Two areas often report one disagreement, and may cite different code for the same document paragraph."""
+    def shared(one: dict, other: dict) -> list[str]:
+        return [row["side"] for row in one["statements"] if any(
+            _same_place(ref, known) for entry in other["statements"] for ref in row["locator_refs"]
+            for known in entry["locator_refs"])]
 
-    return shared(first, second) > 1 and shared(second, first) > 1
+    here, there = shared(first, second), shared(second, first)
+    if "document" in here and not set(first["areas"]) & set(second["areas"]):
+        return True
+    return len(here) > 1 and len(there) > 1
+
+
+def _side(catalog: dict, claim: dict) -> str:
+    """Name what a statement rests on. A comment only describes the code, so it is never what the code does."""
+    kinds = {source["id"]: source["kind"] for source in catalog["sources"]}
+    if any(kinds.get(name) == "document" for name in claim["evidence_ids"]):
+        return "document"
+    for reference in claim["locator_refs"]:
+        name, form, first, last = parse_locator(reference)
+        try:
+            lines = read_source(catalog, name)["text"].splitlines()[first - 1:last]
+        except (OSError, ValueError):
+            return "code"
+        if form != "lines" or not all(line.strip().startswith(_COMMENT_STARTS) for line in lines if line.strip()):
+            return "code"
+    return "comment"
 
 
 def _conflicts(area: str, catalog: dict, claims: dict[str, dict]) -> list[dict]:
     """Join the approved claims of one area that contradict each other, directly or through a third one."""
-    documents = {source["id"] for source in catalog["sources"] if source["kind"] == "document"}
     groups = []
     for name, claim in claims.items():
         linked = {name, *(other for other in claim["conflicts_with"] if other in claims)}
         if len(linked) > 1:
             groups = [group for group in groups if not group & linked] + [
                 linked.union(*(group for group in groups if group & linked))]
-    return [{"kind": "conflict", "statements": [
-        {"area": area, "claim_id": name, "text": claims[name]["text"], "locator_refs": claims[name]["locator_refs"],
-         "side": "document" if documents & set(claims[name]["evidence_ids"]) else "code"}
-        for name in claims if name in group]} for group in groups]
+    points = []
+    for group in groups:
+        rows = [{"area": area, "claim_id": name, "text": claims[name]["text"],
+                 "locator_refs": claims[name]["locator_refs"], "side": _side(catalog, claims[name])}
+                for name in claims if name in group]
+        # Without its comments, does a document still disagree with something? Otherwise the intention is clear.
+        real = {row["claim_id"]: row["side"] for row in rows if row["side"] != "comment"}
+        open_matter = any(side == "document" and real.keys() & set(claims[name]["conflicts_with"])
+                          for name, side in real.items())
+        points.append({"kind": "conflict" if open_matter else "code_finding", "statements": rows})
+    return points
 
 
 def list_points(rules: list[tuple[dict, dict, dict, list[dict]]]) -> dict:
@@ -93,21 +123,20 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]]) -> dict:
     joined: list[dict] = []
     for point in found:
         same = next((known for known in joined if known["kind"] == point["kind"] and (
-            _same_cause(known, point) if point["kind"] == "conflict" else
+            _same_cause(known, point) if "statements" in point else
             point["kind"] == "question" and known["text"].casefold().split() == point["text"].casefold().split())), None)
         if same is None:
             joined.append(point)
             continue
         same["areas"] += [area for area in point["areas"] if area not in same["areas"]]
         same["questions"] += point["questions"]
-        if point["kind"] == "conflict":
+        if "statements" in point:
             same["statements"] += point["statements"]
 
     # The behavior is clear when only code disagrees, for example with an old comment. That is for developers.
-    code_only = [point for point in joined if point["kind"] == "conflict"
-                 and all(row["side"] == "code" for row in point["statements"])]
+    code_only = [point for point in joined if point["kind"] == "code_finding"]
     order = [rule[1]["capability_id"] for rule in rules]
-    points = sorted((point for point in joined if point not in code_only),
+    points = sorted((point for point in joined if point["kind"] != "code_finding"),
                     key=lambda point: (order.index(point["areas"][0]), -len(point["questions"])))
     return {"points": [{"number": number, **point} for number, point in enumerate(points, 1)],
             "code_findings": code_only, "other_gaps": others}

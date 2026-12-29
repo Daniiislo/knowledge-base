@@ -10,6 +10,8 @@ from statistics import median
 
 
 RUN = "run.json"
+# Names the areas that were published when an agent last compared the pages.
+COMPARED = "compared.json"
 STEPS = ("draft", "find missing rules", "correct", "review", "publish")
 # Two trials: a tiny area used about 300,000 tokens and one of 150 kB about 600,000, as hosts report them.
 _TOKENS_PER_AREA, _TOKENS_PER_BYTE = 300_000, 2
@@ -112,8 +114,13 @@ def progress(status: dict, work: Path, running: list[str] = (), now: float | Non
         if state not in ("done", "failed"):
             left.append(5 - done)
     finished = [area for area in areas if area["state"] == "done"]
+    published = {name for name, row in rows.items() if "snapshot_id" in row}
+    path = work / COMPARED
+    compared = set(json.loads(path.read_text(encoding="utf-8"))["areas"]) if path.is_file() else set()
+    settling = any("snapshot_id" in row and row["next"] != "done" for row in rows.values())
+    stage = ("areas" if left else "comparing" if settling or (len(published) > 1 and published - compared) else "finished")
     result = {"areas_done": len(finished), "areas_total": len(areas), "steps_done": sum(area["steps_done"] for area in areas),
-              "steps_total": 5 * len(areas), "stage": "areas" if left else "comparing or finished", "areas": areas,
+              "steps_total": 5 * len(areas), "stage": stage, "areas": areas,
               "later": [name for name, row in rows.items() if row["next"] == "later"]}
     if run is None:
         return result

@@ -32,7 +32,7 @@ from tools.knowledge_base.update.freshness import (
     apply_proposal, detect_changes, make_proposal, require_base, update_status, verify_current,
 )
 from tools.knowledge_base.publish.snapshots import (
-    activate_snapshot, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, plan_capabilities,
+    activate_snapshot, check_review, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, plan_capabilities,
     review_page_digest,
 )
 from tools.knowledge_base.read.review_page import LABELS, create_review_page
@@ -212,11 +212,18 @@ def _validate_draft(args) -> tuple[int, dict]:
     result = validate_draft(draft, load_catalog(args.catalog), investigation=investigation)
     if args.review is not None:
         # The reviewer copies this digest after checking exactly these claims and this coverage.
-        result["review_page_digest"] = review_page_digest(draft, read_json(args.review))
+        review = read_json(args.review)
+        result["review_page_digest"] = review_page_digest(draft, review)
+        try:
+            check_review(draft, load_catalog(args.catalog), review)
+            result["review"] = "complete"
+        except ValueError as error:
+            result["review"] = str(error)
     _write_new(args.output, result)
     return (0 if result["eligible_for_review"] else 1), {
         "status": result["status"], "draft_digest": result["draft_digest"],
-        "findings": len(result["findings"]), "investigation_checked": investigation is not None}
+        "findings": len(result["findings"]), "investigation_checked": investigation is not None,
+        **({"review": result["review"], "review_page_digest": result["review_page_digest"]} if "review" in result else {})}
 
 
 def _snapshot(args) -> tuple[int, dict]:

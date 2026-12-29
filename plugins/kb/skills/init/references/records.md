@@ -24,9 +24,11 @@ The engine names each unknown, missing or inconsistent field, so use this page f
   "question_coverage": [
     {"question_id": "who-can-archive", "status": "verified", "claim_ids": ["owner-required"], "gap_ids": []},
     {"question_id": "do-comments-block-archiving", "status": "partial",
-     "claim_ids": ["comments-block", "comments-allowed"], "gap_ids": ["which-rule"]}
+     "claim_ids": ["comments-block", "comments-allowed"], "gap_ids": []},
+    {"question_id": "how-long-is-an-archive-kept", "status": "not_covered", "claim_ids": [], "gap_ids": ["retention"]}
   ],
-  "gaps": [{"id": "which-rule", "text": "No source says which comment rule is intended.", "settled_by": "person"}]
+  "gaps": [{"id": "retention", "text": "The rules name a retention period but not its length. Settings and code name none.",
+            "settled_by": "person"}]
 }
 ```
 
@@ -60,11 +62,11 @@ The engine names each unknown, missing or inconsistent field, so use this page f
     {"dimension": "exceptions_bypasses", "status": "checked", "claim_ids": ["owner-required"], "reason": "Override found."},
     {"dimension": "outcomes_runtime_dependencies", "status": "not_applicable", "reason": "No further outcome."},
     {"dimension": "document_policy_rationale", "status": "checked", "claim_ids": ["comments-allowed"], "reason": "Read in full."},
-    {"dimension": "cross_source_conflicts", "status": "open_gap", "gap_ids": ["which-rule"], "reason": "Policy and code differ."},
-    {"dimension": "tests_and_verification_limits", "status": "open_gap", "gap_ids": ["which-rule"], "reason": "No test covers it."}
+    {"dimension": "cross_source_conflicts", "status": "checked", "claim_ids": ["comments-block", "comments-allowed"], "reason": "Policy and code differ."},
+    {"dimension": "tests_and_verification_limits", "status": "open_gap", "gap_ids": ["retention"], "reason": "Nothing shows the period."}
   ],
   "omissions_audit": {"performed": true, "checked_all_documents": true, "checked_unmapped_sources": true,
-    "checked_denied_and_exception_paths": true, "checked_conflicts": true, "open_gap_ids": ["which-rule"], "notes": "Done."}
+    "checked_denied_and_exception_paths": true, "checked_conflicts": true, "open_gap_ids": ["retention"], "notes": "Done."}
 }
 ```
 
@@ -94,7 +96,8 @@ The engine names each unknown, missing or inconsistent field, so use this page f
   "rejected_claim_ids": ["comments-block"],
   "reviewed_coverage": [
     {"question_id": "who-can-archive", "status": "verified", "claim_ids": ["owner-required"], "gap_ids": []},
-    {"question_id": "do-comments-block-archiving", "status": "partial", "claim_ids": ["comments-allowed"], "gap_ids": ["which-rule"]}
+    {"question_id": "do-comments-block-archiving", "status": "partial", "claim_ids": ["comments-allowed"], "gap_ids": []},
+    {"question_id": "how-long-is-an-archive-kept", "status": "not_covered", "claim_ids": [], "gap_ids": ["retention"]}
   ],
   "reviewer_role": "reviewing agent",
   "reviewed_page_digest": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -103,4 +106,4 @@ The engine names each unknown, missing or inconsistent field, so use this page f
 ```
 
 - Name every claim as approved or rejected. Keep every question and gap. `reviewed_coverage` names approved claims only, and a question that lost a claim cannot stay `verified`.
-- Start with 64 zeros in `reviewed_page_digest`; `validate-draft --review` returns the value to put there.
+- Start with 64 zeros in `reviewed_page_digest`; `validate-draft --review` prints the value to put there.
