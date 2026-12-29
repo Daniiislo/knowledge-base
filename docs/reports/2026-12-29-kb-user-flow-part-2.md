@@ -32,6 +32,7 @@ Each task used a fresh agent and a simulated user.
 | `update`: the user says that a rule is wrong | Passed. The sources contradicted the user in both cases. The agent showed the lines, changed nothing, asked whether the sources are outdated, and offered to record the answer with the role. |
 | `ask`: a decision by a person | Passed. The answer names the intended value first, then what the program does. |
 | `ask`: files have changed | It named the number of changed files, but not that the rule of this very answer was concerned. See below. |
+| `update` after the review: a new document, a Word file, and two answers of the user | Passed up to the approval of the cost, where the task ended. The order of its questions was unclear in the skill and was corrected; the new text was not tried again. |
 | README: a fresh reader | Found the installation, the first steps, the place for documents and the limits. Six unclear sentences were corrected. |
 
 ## Defects found by the runs
@@ -46,17 +47,34 @@ Each task used a fresh agent and a simulated user.
 
 For the second row, the relevant part of Graphify was read (`graphify/cache.py`, commit `1ecd1cd3829bd02332ef0f11e3ea66ded9602560`). It also keeps the version of the extractor apart from the hash of each file. This was a source review, not a comparison at run time.
 
+## Review of the whole change
+
+Two fresh agents reviewed the branch: one the engine, one the skills and documents. Both asked for fixes before a merge. Each finding was checked against the code first. A third agent then reviewed the fixes and found eight more problems, three of them important. They are fixed as well, each with a test. The important findings:
+
+| Finding | Now | Checked by |
+| --- | --- | --- |
+| A private document's name without its suffix reached the published pages | Private files get a neutral label. The choice holds for the whole KB, also for areas added later. | Engine test |
+| The warning on a rule stayed when the rule was found right, or when the change was undone | Both cases remove it and close the pass | Engine tests |
+| A rule called wrong during an open update was not looked at again | A new pass covers both rules | Engine test |
+| A deleted file that was not committed blocked the update with a wrong message | It counts as removed. Files that are too large are named. | Engine tests |
+| New Word and PDF files were reported as "nothing changed" | They are listed with the reason. A replaced PDF is noticed by its date. | Engine test |
+| A decision about a contradiction also hid contradictions that appeared later | It covers only the statements that the person saw, and ends when they are reworded | Engine test |
+| The words of a person could carry a private path into the shared folder | They pass the same check as a page | Engine test |
+| After the private work folder was lost, a new build ended at once without doing anything | The area is built again, and readers keep the old page until then | Engine test |
+
 ## Not established
 
 - The whole update after the corrections in the table above. Their parts were tested.
 - The installed plugin in Codex or Claude Code. This belongs to the release.
 - Large projects, repeated runs, and an update after a new compiler version. The last one checks every rule that cites code in the areas that are updated.
 - Updated areas are not compared with each other again. A contradiction between two updated areas can stay unnoticed.
+- Pages of an area that was taken out of the plan stay visible. `kb:update` names them, but no command removes them.
+- After a change of line endings only, a page is left alone. When another file of the same area changes too, its rules are checked again.
 - A moved file counts as removed and added. Its rules are checked again even when the text is the same.
 
 ## Tests
 
-The full suite has 917 tests; 176 were skipped because their compiler, Go, Poppler or assembled plugin was not configured, and none failed. ASSEMBLED
+The full suite has 946 tests; 176 were skipped because their compiler, Go, Poppler or assembled plugin was not configured, and none failed. The five test files that need an assembled plugin and the C# or TypeScript compiler ran separately against plugins assembled from the final code: 33 tests, 2 skipped, none failed.
 
 ## What happened to each old rule of `curate`
 

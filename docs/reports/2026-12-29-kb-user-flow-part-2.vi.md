@@ -32,6 +32,7 @@ Mỗi bài dùng một agent mới và một người dùng giả lập.
 | `update`: người dùng nói một quy tắc bị sai | Đạt. Trong cả hai trường hợp, nguồn đều trái với lời người dùng. Agent cho xem các dòng liên quan, không đổi gì, hỏi nguồn có lỗi thời không, và đề nghị ghi câu trả lời kèm vai trò. |
 | `ask`: có quyết định của con người | Đạt. Câu trả lời nêu giá trị đúng ý định trước, rồi tới điều chương trình đang làm. |
 | `ask`: file đã thay đổi | Có nêu số file đã đổi, nhưng không nói rằng chính quy tắc trong câu trả lời bị ảnh hưởng. Xem bên dưới. |
+| `update` sau review: một tài liệu mới, một file Word và hai câu trả lời của người dùng | Đạt cho đến bước duyệt chi phí, nơi bài thử kết thúc. Thứ tự câu hỏi trong skill chưa rõ và đã được sửa; nội dung mới chưa được thử lại. |
 | README: một người đọc mới | Tìm được cách cài, các bước đầu, nơi đặt tài liệu và giới hạn. Sáu câu chưa rõ đã được sửa. |
 
 ## Lỗi tìm thấy khi chạy
@@ -46,17 +47,34 @@ Mỗi bài dùng một agent mới và một người dùng giả lập.
 
 Với dòng thứ hai, phần liên quan của Graphify đã được đọc (`graphify/cache.py`, commit `1ecd1cd3829bd02332ef0f11e3ea66ded9602560`). Graphify cũng tách phiên bản của bộ trích xuất khỏi hash của từng file. Đây là việc đọc mã nguồn, không phải so sánh khi chạy.
 
+## Review toàn bộ thay đổi
+
+Hai agent mới đã review nhánh này: một agent xem engine, một agent xem skill và tài liệu. Cả hai yêu cầu sửa trước khi merge. Từng phát hiện được đối chiếu với code trước khi sửa. Sau đó một agent thứ ba review các bản sửa và tìm thêm tám vấn đề, trong đó ba vấn đề quan trọng. Chúng cũng đã được sửa, mỗi vấn đề có một test. Các phát hiện quan trọng:
+
+| Phát hiện | Hiện nay | Kiểm tra bằng |
+| --- | --- | --- |
+| Tên tài liệu riêng tư, bỏ phần đuôi, vẫn lọt vào trang được phát hành | File riêng tư có nhãn trung tính. Lựa chọn này áp dụng cho cả KB, kể cả mảng thêm sau. | Test của engine |
+| Cảnh báo ở một quy tắc vẫn còn sau khi quy tắc được xác nhận là đúng, hoặc khi thay đổi đã được hoàn tác | Cả hai trường hợp đều gỡ cảnh báo và đóng lượt cập nhật | Test của engine |
+| Quy tắc bị nói là sai trong lúc đang cập nhật thì không được xem lại | Một lượt mới bao gồm cả hai quy tắc | Test của engine |
+| File đã xóa nhưng chưa commit chặn việc cập nhật với thông báo sai | File được tính là đã xóa. File quá lớn được nêu tên. | Test của engine |
+| File Word và PDF mới bị báo là "không có gì đổi" | Chúng được liệt kê kèm lý do. PDF bị thay được nhận ra qua ngày sửa. | Test của engine |
+| Quyết định về một mâu thuẫn che luôn các mâu thuẫn xuất hiện sau đó | Quyết định chỉ áp dụng cho những câu mà người đó đã thấy, và hết hiệu lực khi các câu đó được viết lại | Test của engine |
+| Lời của một người có thể mang đường dẫn riêng tư vào thư mục chia sẻ | Lời đó qua cùng bước kiểm tra như một trang | Test của engine |
+| Sau khi mất thư mục làm việc riêng tư, lần dựng mới kết thúc ngay mà không làm gì | Mảng được dựng lại, và người đọc giữ trang cũ cho đến lúc đó | Test của engine |
+
 ## Chưa được xác lập
 
 - Toàn bộ lần cập nhật sau các sửa đổi trong bảng trên. Từng phần đã được test.
 - Plugin được cài thật trong Codex hoặc Claude Code. Việc này thuộc về bước phát hành.
 - Dự án lớn, chạy lặp lại, và cập nhật sau khi có phiên bản compiler mới. Trường hợp cuối sẽ kiểm tra mọi quy tắc trích dẫn code trong các mảng được cập nhật.
 - Các mảng đã cập nhật không được so sánh lại với nhau. Mâu thuẫn giữa hai mảng vừa cập nhật có thể không bị phát hiện.
+- Trang của mảng đã bị đưa ra khỏi kế hoạch vẫn hiện. `kb:update` nêu tên chúng, nhưng chưa có lệnh nào gỡ bỏ.
+- Khi chỉ kiểu xuống dòng thay đổi, trang được giữ nguyên. Nếu một file khác của cùng mảng cũng đổi, các quy tắc của nó vẫn được kiểm tra lại.
 - File được chuyển chỗ bị tính là xóa rồi thêm. Quy tắc của nó được kiểm tra lại dù nội dung không đổi.
 
 ## Test
 
-TEST_VI
+Toàn bộ có 946 test; 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và không test nào thất bại. Năm file test cần plugin đã lắp ráp và compiler C# hoặc TypeScript được chạy riêng với các bản plugin lắp ráp từ code cuối cùng: 33 test, 2 bị bỏ qua, không test nào thất bại.
 
 ## Số phận của từng quy tắc cũ trong `curate`
 
