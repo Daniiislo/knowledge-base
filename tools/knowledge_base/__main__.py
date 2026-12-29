@@ -18,6 +18,7 @@ from tools.knowledge_base.contracts import (
     read_json, status_entries, unknown_provenance, validate,
 )
 from tools.knowledge_base.sources.catalog import load_catalog, private_output
+from tools.knowledge_base.sources.documents import check_folder, find_folders
 from tools.knowledge_base.sources.ingest import document_blocks, ingest_document, register_source, start_catalog
 from tools.knowledge_base.sources.maps import record_map
 from tools.knowledge_base.sources.pdf import convert_pdf
@@ -298,6 +299,14 @@ def _review_page(args) -> tuple[int, dict]:
     raise ValueError("Use --work with --kb-root for published pages, or --rules with --output for drafts")
 
 
+def _check_documents(args) -> tuple[int, dict]:
+    if args.folder is None:
+        if args.poppler is not None:
+            raise ValueError("Use --poppler together with --folder")
+        return 0, {"status": "found", "folders": find_folders(args.repo)}
+    return 0, {"status": "checked", **check_folder(args.repo, args.folder, args.poppler)}
+
+
 def _prepare_folder(args) -> tuple[int, dict]:
     return 0, prepare_folder(args.repo)
 
@@ -494,6 +503,13 @@ def build_parser() -> argparse.ArgumentParser:
     activate.add_argument("--snapshot-id", required=True)
     activate.add_argument("--expected-index-digest", required=True, help="current SHA-256, or absent")
     activate.set_defaults(run=_activate)
+
+    documents = commands.add_parser("check-documents", help="find document folders, or check which files of one can be read")
+    documents.add_argument("--repo", type=Path, required=True, help="Git root of the project")
+    documents.add_argument("--folder", type=Path, help="chosen folder, inside or outside the project")
+    documents.add_argument("--poppler", type=Path,
+                           help="folder with pdfinfo and pdftotext; writes a Markdown version beside each PDF")
+    documents.set_defaults(run=_check_documents)
 
     scope = commands.add_parser("check-plan", help="account for every file of a repository plan")
     scope.add_argument("--plan", type=Path, required=True, help="private repository plan")
