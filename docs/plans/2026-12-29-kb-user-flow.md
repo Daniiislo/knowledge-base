@@ -97,6 +97,7 @@ Approval of this plan covers these runs. One failed build may be repeated once; 
 
 ## Checkpoint
 
-- 2026-12-29: the spec is agreed. Work is on the local branch `feat/kb-user-flow`; nothing is committed.
-- Baseline on Windows with Python 3.14, before any change: 871 tests ran, 176 were skipped because their compiler, Go, Poppler or staged plugin was not configured, and one failed. `test_source_that_changes_during_the_pass_ends_it_and_keeps_the_records` failed in four of four runs. It restores a file in text mode, which on Windows probably changes its line endings; the cause has not been confirmed. Step 1.1 starts by fixing it.
-- Next: owner approval, then step 1.1.
+- 2026-12-29: the owner approved the plan, its token budget and local commits for part 1. Steps 1.1 to 1.8 are done on the local branch `feat/kb-user-flow`; nothing is pushed. [The report](../reports/2026-12-29-kb-user-flow-part-1.md) holds the evidence, the token use and the limits.
+- Baseline on Windows with Python 3.14, before any change: 871 tests ran, 176 were skipped because their compiler, Go, Poppler or staged plugin was not configured, and one failed in four of four runs. It passes since step 1.1.
+- The whole-flow run used more than its 0.7 million tokens. A second whole build was not made.
+- Next: the owner accepts part 1 and decides about its pull request. Then part 2 starts with step 2.1.

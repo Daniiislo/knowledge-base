@@ -31,7 +31,7 @@ A topic under "Not covered yet", or one that the KB does not mention, is not cov
 
 Use the language of the user. Start with the answer, then the conditions, blockers and exceptions that can change it, each with its source. Leave out statements that do not affect the question.
 
-- **Cite** each statement with a short link: its name as the text, and `snapshots/<snapshot ID>/pages/<area>.md#<statement name>` beside the index as the target. For something that is not established, link the question file.
+- **Cite** each statement with a short link: its name as the text, and as the target `snapshots/<snapshot ID>/pages/<area>.md#<statement name>` after the path of the KB, so that it opens for the user. For something that is not established, link the question file.
 - **Name the basis:** what the code does, what a document requires, or a reason that a document states. They can differ.
 - **Show conflicts.** When statements disagree, also between two areas, give both sides and their sources. Do not choose one or merge them; the project's people decide which one is intended.
 - **Keep unknowns visible.** Say what is partial or not established. Rules do not show the current state of a particular record; say that it was not checked when the user asks about one.

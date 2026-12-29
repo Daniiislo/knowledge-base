@@ -97,6 +97,7 @@ Duyệt kế hoạch này là duyệt các lần chạy trên. Một lần dựn
 
 ## Checkpoint
 
-- 2026-12-29: spec đã được thống nhất. Công việc nằm trên nhánh local `feat/kb-user-flow`; chưa commit gì.
-- Mốc ban đầu trên Windows với Python 3.14, trước mọi thay đổi: 871 test đã chạy, 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và một test thất bại. `test_source_that_changes_during_the_pass_ends_it_and_keeps_the_records` thất bại trong cả bốn lần chạy. Test này ghi lại file ở chế độ text, nên trên Windows có lẽ đã làm đổi ký tự xuống dòng; nguyên nhân chưa được xác nhận. Bước 1.1 bắt đầu bằng việc sửa nó.
-- Tiếp theo: chủ dự án duyệt, rồi làm bước 1.1.
+- 2026-12-29: chủ dự án đã duyệt kế hoạch, ngân sách token và việc commit trên máy cho phần 1. Các bước 1.1 đến 1.8 đã xong trên nhánh local `feat/kb-user-flow`; chưa push gì. [Báo cáo](../reports/2026-12-29-kb-user-flow-part-1.vi.md) ghi bằng chứng, số token đã dùng và các giới hạn.
+- Mốc ban đầu trên Windows với Python 3.14, trước mọi thay đổi: 871 test đã chạy, 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và một test thất bại trong cả bốn lần chạy. Test đó đạt từ bước 1.1.
+- Lần chạy toàn bộ flow dùng nhiều hơn mức 0,7 triệu token. Không dựng lại lần thứ hai.
+- Tiếp theo: chủ dự án nghiệm thu phần 1 và quyết định về pull request. Sau đó phần 2 bắt đầu từ bước 2.1.
