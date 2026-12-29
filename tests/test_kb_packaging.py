@@ -14,7 +14,7 @@ from tools.knowledge_base.publish.snapshots import activate_snapshot, create_sna
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ("init", "ask", "curate")
+SKILLS = ("init", "ask", "update")
 try:
     import tree_sitter
     SITE = Path(tree_sitter.__file__).resolve().parents[1]
@@ -239,7 +239,7 @@ class StagedPluginTest(KnowledgeWorkspace):
                        self.docs / "rules.md", "--source-id", "doc-rule", "--version", "v1", "--classification",
                        "private", "--reader-label", "Archive rules", "--output", catalogs[1], cwd=self.code)
         self.assertEqual(json.loads(added.stdout)["status"], "new", added.stderr)
-        extract = launch(self.plugin, "curate", "ingest-document", "--catalog", catalogs[1], "--source-id", "doc-rule",
+        extract = launch(self.plugin, "init", "ingest-document", "--catalog", catalogs[1], "--source-id", "doc-rule",
                          "--output", self.private / "extract.json", cwd=self.code)
         self.assertEqual(json.loads(extract.stdout)["status"], "extracted", extract.stderr)
 
@@ -282,15 +282,15 @@ class StagedPluginTest(KnowledgeWorkspace):
                         "--output", self.root / "found.json", cwd=kb)
         self.assertEqual((result.returncode, json.loads(result.stdout)["matches"]), (0, 1), result.stderr)
 
-    def test_curator_reports_no_change(self):
-        from tools.knowledge_base.build.drafts import validate_draft
-
+    def test_reader_learns_that_a_file_changed(self):
         catalog = self.catalog()
-        recorded = self.write("validation.json", validate_draft(draft_for(catalog), catalog))
-        path = self.private / "catalog.json"
-        result = launch(self.plugin, "curate", "check-changes", "--previous-catalog", path, "--current-catalog", path,
-                        "--dependencies", recorded, "--output", self.private / "changes.json")
-        self.assertEqual(json.loads(result.stdout)["synthesis_required"], False, result.stderr)
+        draft = draft_for(catalog)
+        kb = self.code / "docs/kb"
+        activate_snapshot(kb, create_snapshot(draft, catalog, review_for(draft), kb / "snapshots")["snapshot_id"], None)
+        policy = self.code / "src/Policy.cs"
+        policy.write_text(policy.read_text(encoding="utf-8") + "// changed\n", encoding="utf-8")
+        result = launch(self.plugin, "ask", "changed-sources", "--kb-root", kb, "--repo", self.code, cwd=self.code)
+        self.assertEqual(json.loads(result.stdout)["changed_files"], 1, result.stderr)
 
     def test_init_still_refuses_to_replace_an_existing_map(self):
         existing = self.code / "docs/kb/source-map.json"

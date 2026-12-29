@@ -2,8 +2,7 @@
 
 import argparse
 from collections import Counter
-from collections.abc import Callable
-from contextlib import contextmanager
+from datetime import date
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -11,32 +10,29 @@ from subprocess import CalledProcessError
 
 from tools.knowledge_base.build.drafts import prepare_draft, split_builder_envelope, validate_draft
 from tools.knowledge_base.build.repository import (
-    add_sources, build_status, keep_published, points_for_person, publish_ready, refresh_review_page,
+    add_sources, build_status, disputed_by_rule, points_for_person, publish_ready, refresh_review_page,
     start_build,
 )
 from tools.knowledge_base.build.settling import open_gaps, shared_claims, start_settling
 from tools.knowledge_base.contracts import (
-    CLASSIFICATIONS, MAX_JSON_BYTES, SOURCE_KINDS, canonical_digest, decode_json,
-    read_json, status_entries, unknown_provenance, validate,
+    CLASSIFICATIONS, MAX_JSON_BYTES, SOURCE_KINDS, canonical_digest, decode_json, read_json, unknown_provenance, validate,
 )
 from tools.knowledge_base.build.progress import estimate, progress
 from tools.knowledge_base.sources.catalog import load_catalog, private_output
 from tools.knowledge_base.sources.documents import check_folder, find_folders
-from tools.knowledge_base.sources.ingest import document_blocks, ingest_document, register_source, start_catalog
+from tools.knowledge_base.sources.ingest import ingest_document, register_source, start_catalog
 from tools.knowledge_base.sources.maps import record_map
 from tools.knowledge_base.sources.pdf import convert_pdf
 from tools.knowledge_base.sources.plan import check_plan, public_plan
 from tools.knowledge_base.layout import prepare_folder
-from tools.knowledge_base.update import freshness
-from tools.knowledge_base.update.freshness import (
-    apply_proposal, detect_changes, make_proposal, require_base, update_status, verify_current,
-)
+from tools.knowledge_base.update.pages import find_changes, start_update
+from tools.knowledge_base.publish.confirmations import DECISIONS, confirm_rules
 from tools.knowledge_base.publish.snapshots import (
-    activate_snapshot, check_review, create_snapshot, expected_digest, file_digest, index_digest, load_snapshot, plan_capabilities,
-    review_page_digest,
+    activate_snapshot, check_review, create_snapshot, expected_digest, index_digest, plan_capabilities, review_page_digest,
 )
 from tools.knowledge_base.read.review_page import LABELS, create_review_page
 from tools.knowledge_base.read.retrieval import retrieve_pages
+from tools.knowledge_base.read.source_age import changed_sources
 
 
 def _json(value: dict) -> str:
@@ -74,35 +70,6 @@ def _write_new(path: Path, value: dict, *, compact: bool = False) -> None:
     # Exclusive creation keeps a rerun from replacing an earlier draft, packet, or result.
     with path.open("x", encoding="utf-8", newline="\n") as output:
         output.write(_compact_json(value) if compact else _json(value))
-
-
-@contextmanager
-def _reserved(path: Path, changed: Callable[[], bool]):
-    """Hold a new result file before changing the KB, so an active change is always reported."""
-    with path.open("x", encoding="utf-8", newline="\n") as output:
-        output.write(_json({"status": "started", "detail": "If this text remains, the command stopped early; "
-                            "check the knowledge base before retrying"}))
-        output.flush()
-
-        def finish(value: dict) -> None:
-            output.seek(0)
-            output.truncate()
-            output.write(_json(value))
-
-        try:
-            yield finish
-        except BaseException as error:
-            output.close()
-            try:
-                untouched = not changed()
-            except OSError:
-                untouched = False
-            if untouched:
-                path.unlink()
-            elif isinstance(error, (OSError, ValueError)):
-                raise ValueError("The command failed late and the knowledge base may have changed; "
-                                 "check its index and status before retrying") from error
-            raise
 
 
 def _read_graph(path: Path | None) -> dict | None:
@@ -351,87 +318,30 @@ def _inspect(args) -> tuple[int, dict]:
                "index_digest": result["index_digest"]}
 
 
-def _load_snapshot_folder(folder: Path) -> dict:
-    folder = folder.absolute()
-    return load_snapshot(folder.parent.parent, folder.name)
+def _find_changes(args) -> tuple[int, dict]:
+    return 0, find_changes(read_json(args.plan), args.work, args.kb_root)
 
 
-def _check_changes(args) -> tuple[int, dict]:
-    overlay = (args.kb_root, args.snapshot_id, args.expected_status_digest, args.expected_index_digest)
-    if any(value is None for value in overlay) and any(value is not None for value in overlay):
-        raise ValueError("Use --kb-root, --snapshot-id, --expected-status-digest, and --expected-index-digest together")
-    # The previous catalog is compared as a record; its old files may no longer exist.
-    previous = validate(read_json(args.previous_catalog), "catalog")
-    current = load_catalog(args.current_catalog)
-    verify_current(current)
-    changes = detect_changes(previous, current, read_json(args.dependencies)["dependencies"],
-                             document_blocks(current), args.recheck)
-    if args.snapshot is not None:
-        # A dependency record from another draft could miss an affected claim without any visible sign.
-        require_base(_load_snapshot_folder(args.snapshot)["manifest"], changes)
-    checked_at = freshness.now()
-    if args.kb_root is not None:
-        expected, index = expected_digest(args.expected_status_digest), expected_digest(args.expected_index_digest)
-
-    path = args.kb_root / "status.json" if args.kb_root is not None else None
-    before = file_digest(path) if path is not None and path.is_file() else None
-
-    def changed() -> bool:
-        # Another writer's version is not ours. The clock has whole seconds, so compare the bytes as well.
-        return path is not None and path.is_file() and file_digest(path) != before and (
-            any(entry["checked_at"] == checked_at for entry in status_entries(read_json(path))))
-
-    # The result repeats both catalogs, which contain private paths.
-    with _reserved(private_output(args.output, current), changed) as finish:
-        if args.kb_root is not None:
-            update_status(args.kb_root, args.snapshot_id, changes, expected, index, checked_at)
-        finish(changes)
-    return 0, {"status": changes["status"], "synthesis_required": changes["synthesis_required"],
-               "affected_claims": len(changes["affected_claim_ids"]), "overlay_updated": args.kb_root is not None,
-               "added_blocks": sum(len(entry["added"]) for entry in changes["document_blocks"].values()),
-               "moved_locators": len(changes["relocated"]), "nearby_claims": len(changes["nearby_claim_ids"]),
-               "base_verified": args.kb_root is not None or args.snapshot is not None}
+def _start_update(args) -> tuple[int, dict]:
+    recheck = {}
+    for value in args.recheck:
+        area, _, claim = value.partition("/")
+        recheck.setdefault(area, []).append(claim)
+    return 0, {"status": "started", "capabilities": start_update(
+        read_json(args.plan), args.work, args.kb_root, _read_graph(args.graph), args.capability or None, args.at_once, recheck)}
 
 
-def _carry_draft(args) -> tuple[int, dict]:
-    draft, changes = validate(read_json(args.draft), "draft"), validate(read_json(args.changes), "changes")
-    if canonical_digest(draft) != changes["draft_digest"]:
-        raise ValueError("The change record was made for another draft")
-    lost = {reference for entry in changes["document_blocks"].values() for reference in entry["removed"]}
-    update = {claim["id"]: [entry for entry in claim["locator_refs"] if entry in lost] for claim in draft["claims"]
-              if claim["id"] in changes["affected_claim_ids"]}
-    # Move citations only. What an affected claim says now is for the author to write.
-    carried = {**draft, "source_manifest_digest": changes["current_manifest_digest"], "claims": [
-        {**claim, "locator_refs": [changes["relocated"].get(entry, entry) for entry in claim["locator_refs"]]}
-        for claim in draft["claims"]]}
-    _write_new(private_output(args.output, changes["inputs"]["current"]), carried)
-    return 0, {"status": "carried", "moved_locators": len(changes["relocated"]), "claims_to_update": update}
+def _confirm_rule(args) -> tuple[int, dict]:
+    rules = [tuple(value.partition("/")[::2]) for value in args.rule]
+    disputed = disputed_by_rule(args.work, args.kb_root)
+    rows = confirm_rules(args.kb_root, rules, args.decision, args.statement, args.role, disputed,
+                         date.today().isoformat())
+    return 0, {"status": "recorded", "confirmations": rows,
+               "review_page": refresh_review_page(args.work, args.kb_root)}
 
 
-def _propose_update(args) -> tuple[int, dict]:
-    draft = read_json(args.replacement_draft) if args.replacement_draft else None
-    proposal = make_proposal(_load_snapshot_folder(args.snapshot), read_json(args.changes), draft)
-    _write_new(private_output(args.output, proposal["changes"]["inputs"]["current"]), proposal)
-    return 0, {"status": proposal["status"], "changed_claims": len(proposal["changed_claims"]),
-               "unresolved_claims": len(proposal["unresolved_claim_ids"])}
-
-
-def _apply_update(args) -> tuple[int, dict]:
-    proposal, review = read_json(args.proposal), read_json(args.review)
-    catalog = load_catalog(args.catalog)
-    expected = expected_digest(args.expected_index_digest)
-    before = index_digest(args.kb_root)
-    with _reserved(args.output, lambda: index_digest(args.kb_root) != before) as finish:
-        result = apply_proposal(proposal, review, catalog, args.kb_root, expected)
-        if args.work is not None:
-            try:
-                keep_published(args.work, result["snapshot_id"], catalog, proposal["draft"], review,
-                               replaced=proposal["base_snapshot_id"])
-            except (OSError, ValueError) as error:
-                result = {**result, "records_error": str(error) if type(error) is ValueError else type(error).__name__}
-            result = {**result, **_refreshed(args)}
-        finish(result)
-    return 0, result
+def _changed_sources(args) -> tuple[int, dict]:
+    return 0, changed_sources(args.kb_root, args.repo)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -599,43 +509,33 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--limit", type=int, default=3)
     inspect.set_defaults(run=_inspect)
 
-    changes = commands.add_parser("check-changes", help="find reviewed claims affected by changed evidence")
-    changes.add_argument("--previous-catalog", type=Path, required=True)
-    changes.add_argument("--current-catalog", type=Path, required=True)
-    changes.add_argument("--dependencies", type=Path, required=True, help="validate-draft result for the snapshot")
-    changes.add_argument("--output", type=Path, required=True)
-    changes.add_argument("--snapshot", type=Path, help="folder of the snapshot that the dependencies must belong to")
-    changes.add_argument("--recheck", action="append", default=[], metavar="CLAIM",
-                         help="also treat this claim as affected; repeat as needed")
-    changes.add_argument("--kb-root", type=Path, help="with the next three options, update the freshness overlay")
-    changes.add_argument("--snapshot-id")
-    changes.add_argument("--expected-status-digest", help="current SHA-256 of status.json, or absent")
-    changes.add_argument("--expected-index-digest", help="current SHA-256 of index.md, which must link the snapshot")
-    changes.set_defaults(run=_check_changes)
+    changes = commands.add_parser("find-changes", help="compare the published pages with the current files of the plan")
+    update = commands.add_parser("start-update", help="reopen the published pages whose files changed")
+    for command in (changes, update):
+        command.add_argument("--plan", type=Path, required=True, help="approved private repository plan")
+        command.add_argument("--work", type=Path, required=True, help="private work folder with the published records")
+        command.add_argument("--kb-root", type=Path, required=True)
+    update.add_argument("--graph", type=Path, help="new source map; needed when code changed")
+    update.add_argument("--capability", action="append", default=[], help="update only this one now; repeat for several")
+    update.add_argument("--at-once", type=int, help="number of pages that the user wants to update at the same time")
+    update.add_argument("--recheck", action="append", default=[], metavar="AREA/STATEMENT",
+                        help="also reopen this rule although its files did not change; repeat for several")
+    changes.set_defaults(run=_find_changes)
+    update.set_defaults(run=_start_update)
 
-    carry = commands.add_parser("carry-draft", help="copy the reviewed draft to the new sources and move its citations")
-    carry.add_argument("--draft", type=Path, required=True, help="draft behind the active snapshot")
-    carry.add_argument("--changes", type=Path, required=True)
-    carry.add_argument("--output", type=Path, required=True)
-    carry.set_defaults(run=_carry_draft)
+    confirm = commands.add_parser("confirm-rule", help="record what a person settled about published rules")
+    confirm.add_argument("--work", type=Path, required=True)
+    confirm.add_argument("--kb-root", type=Path, required=True)
+    confirm.add_argument("--rule", action="append", required=True, metavar="AREA/STATEMENT", help="repeat for several")
+    confirm.add_argument("--decision", choices=sorted(DECISIONS), required=True)
+    confirm.add_argument("--statement", required=True, help="what the person said, in their words")
+    confirm.add_argument("--role", required=True, help="role of the person, not the name")
+    confirm.set_defaults(run=_confirm_rule)
 
-    propose = commands.add_parser("propose-update", help="describe a bounded correction for review")
-    propose.add_argument("--snapshot", type=Path, required=True, help="folder of the active snapshot")
-    propose.add_argument("--changes", type=Path, required=True)
-    propose.add_argument("--output", type=Path, required=True)
-    propose.add_argument("--replacement-draft", type=Path)
-    propose.set_defaults(run=_propose_update)
-
-    apply = commands.add_parser("apply-update", help="activate a reviewed correction as a new snapshot")
-    apply.add_argument("--proposal", type=Path, required=True)
-    apply.add_argument("--review", type=Path, required=True)
-    apply.add_argument("--catalog", type=Path, required=True)
-    apply.add_argument("--kb-root", type=Path, required=True)
-    apply.add_argument("--expected-index-digest", required=True)
-    apply.add_argument("--output", type=Path, required=True)
-    apply.add_argument("--work", type=Path, help="work folder; keeps the new records and writes the review page again")
-    apply.add_argument("--language", choices=sorted(LABELS), help="language of the review page labels")
-    apply.set_defaults(run=_apply_update)
+    age = commands.add_parser("changed-sources", help="count the files behind the pages that changed since the review")
+    age.add_argument("--kb-root", type=Path, required=True)
+    age.add_argument("--repo", type=Path, help="Git root of the project; without it only the review date is returned")
+    age.set_defaults(run=_changed_sources)
     return parser
 
 

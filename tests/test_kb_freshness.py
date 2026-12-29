@@ -1,17 +1,9 @@
-import contextlib
 import copy
 import hashlib
-import io
-import json
-from pathlib import Path
-import subprocess
-import sys
 import unittest
 from unittest import mock
 
 from kb_test_support import KnowledgeWorkspace, draft_for, map_for, review_for
-from tools.knowledge_base import __main__ as cli
-from tools.knowledge_base.__main__ import _reserved
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import canonical_digest
 from tools.knowledge_base.sources.ingest import document_blocks
@@ -450,143 +442,6 @@ class ApplyTest(MaintenanceCase):
             self.apply()
         page = retrieve_pages(self.kb / "index.md", "archive")["matches"][0]
         self.assertNotEqual(page["snapshot_id"], self.base)
-
-
-class MaintenanceCliTest(MaintenanceCase):
-    def run_cli(self, *args):
-        result = subprocess.run([sys.executable, "-B", "-m", "tools.knowledge_base", *map(str, args)],
-                                capture_output=True, text=True, encoding="utf-8")
-        return result.returncode, json.loads(result.stdout) if result.stdout else {}
-
-    def test_document_update_from_check_to_reviewed_activation(self):
-        old = self.private / "catalog.json"
-        dependencies = self.write("validation.json", validate_draft(draft_for(self.old), self.old))
-        same = ["check-changes", "--previous-catalog", old, "--current-catalog", old, "--dependencies", dependencies]
-        self.assertEqual(self.run_cli(*same, "--output", self.private / "same.json")[1]["synthesis_required"], False)
-
-        current = self.revise_document()
-        check = ["check-changes", "--previous-catalog", old, "--current-catalog", self.private / "current.json",
-                 "--dependencies", dependencies]
-        changes = self.private / "changes.json"
-        overlay = ["--kb-root", self.kb, "--snapshot-id", self.base, "--expected-status-digest", "absent",
-                   "--expected-index-digest", index_digest(self.kb)]
-        status, result = self.run_cli(*check, "--output", changes, *overlay)
-        self.assertEqual((status, result["affected_claims"], (self.kb / "status.json").is_file()), (0, 1, True))
-
-        # A refused overlay write must not leave a result that suggests it happened.
-        failed = self.private / "failed.json"
-        self.assertEqual(self.run_cli(*check, "--output", failed, *overlay)[0], 1)
-        self.assertFalse(failed.exists())
-        self.assertEqual(self.run_cli(*check, "--output", failed, "--kb-root", self.kb)[0], 1)
-
-        draft = self.replacement(current, retention="Kept for 60 days.")
-        proposal = self.private / "proposal.json"
-        status, result = self.run_cli("propose-update", "--snapshot", self.kb / "snapshots" / self.base,
-                                      "--changes", changes, "--output", proposal, "--replacement-draft",
-                                      self.write("draft-2.json", draft))
-        self.assertEqual((status, result["status"]), (0, "needs_review"))
-
-        apply = ["apply-update", "--proposal", proposal, "--review", self.write("review-2.json", review_for(draft)),
-                 "--catalog", self.private / "current.json", "--kb-root", self.kb]
-        index = (self.kb / "index.md").read_bytes()
-        self.assertEqual(self.run_cli(*apply, "--expected-index-digest", index_digest(self.kb),
-                                      "--output", proposal)[0], 1)
-        self.assertEqual((self.kb / "index.md").read_bytes(), index)
-        status, result = self.run_cli(*apply, "--expected-index-digest", index_digest(self.kb),
-                                      "--output", self.private / "applied.json", "--work", self.private)
-        self.assertEqual((status, result["status"]), (0, "applied"))
-        # The next update and the review page use the records that belong to the new page.
-        records = self.private / "archive-notebook/published" / result["snapshot_id"]
-        self.assertEqual({path.name for path in records.iterdir()},
-                         {"catalog.json", "draft.json", "review.json", "validation.json"})
-        self.assertIn("Kept for 60 days.", (self.private / "review.html").read_text(encoding="utf-8"))
-        saved = json.loads((self.private / "applied.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["snapshot_id"], result["snapshot_id"])
-
-
-    def test_dependencies_of_another_draft_are_refused_or_disclosed(self):
-        # The first draft missed the document behind this claim; the exported draft cites it.
-        first = draft_for(self.old)
-        entry = next(c for c in first["claims"] if c["id"] == "retention")
-        entry.update(evidence_ids=["doc-guide"], locator_refs=["doc-guide#H0P2"])
-        wrong = self.write("first.json", validate_draft(first, self.old))
-        right = self.write("exported.json", validate_draft(draft_for(self.old), self.old))
-        self.revise_document()
-        check = ["check-changes", "--previous-catalog", self.private / "catalog.json", "--current-catalog",
-                 self.private / "current.json", "--dependencies", wrong, "--output"]
-        snapshot = self.kb / "snapshots" / self.base
-        output = self.private / "changes.json"
-        status, result = self.run_cli(*check, output, "--snapshot", snapshot)
-        self.assertEqual((status, output.exists()), (1, False))
-        self.assertIn("snapshot", result["detail"])
-        self.assertIs(self.run_cli(*check, output)[1]["base_verified"], False)
-        check[check.index(wrong)] = right
-        status, result = self.run_cli(*check, self.private / "right.json", "--snapshot", snapshot)
-        self.assertEqual((status, result["base_verified"], result["affected_claims"]), (0, True, 1))
-
-    def test_refused_overlay_write_in_the_same_second_leaves_no_result(self):
-        dependencies = self.write("validation.json", validate_draft(draft_for(self.old), self.old))
-        self.revise_document()
-        codes = []
-        with mock.patch.object(freshness, "now", return_value="2026-12-23T00:00:00Z"), contextlib.redirect_stdout(io.StringIO()):
-            for name in ("one.json", "two.json"):
-                codes.append(cli.main([str(part) for part in (
-                    "check-changes", "--previous-catalog", self.private / "catalog.json", "--current-catalog",
-                    self.private / "current.json", "--dependencies", dependencies, "--output", self.private / name,
-                    "--kb-root", self.kb, "--snapshot-id", self.base, "--expected-status-digest", "absent",
-                    "--expected-index-digest", index_digest(self.kb))]))
-        self.assertEqual((codes, (self.private / "two.json").exists()), ([0, 1], False))
-
-
-class SourceRaceTest(MaintenanceCase):
-    run_cli = MaintenanceCliTest.run_cli
-
-    def test_source_edited_after_registration_stops_the_check(self):
-        dependencies = self.write("validation.json", validate_draft(draft_for(self.old), self.old))
-        self.revise_document()
-        self.edit(self.docs / "rules.md", "60 days", "90 days")
-        output = self.private / "changes.json"
-        status, result = self.run_cli(
-            "check-changes", "--previous-catalog", self.private / "catalog.json", "--current-catalog",
-            self.private / "current.json", "--dependencies", dependencies, "--output", output, "--kb-root", self.kb,
-            "--snapshot-id", self.base, "--expected-status-digest", "absent", "--expected-index-digest",
-            index_digest(self.kb))
-        self.assertEqual((status, result["status"]), (1, "error"))
-        self.assertFalse(output.exists() or (self.kb / "status.json").exists())
-
-
-class LateFailureTest(MaintenanceCase):
-    """A result file must not disappear once the knowledge base has changed."""
-
-    def test_change_without_a_final_report_leaves_its_marker(self):
-        output, state = self.private / "result.json", self.private / "state"
-        with self.assertRaisesRegex(ValueError, "may have changed"):
-            with _reserved(output, lambda: state.exists()):
-                state.write_text("changed")
-                raise PermissionError
-        self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["status"], "started")
-
-        def unreadable():
-            raise PermissionError
-
-        with self.assertRaisesRegex(ValueError, "may have changed"):
-            with _reserved(self.private / "unknown.json", unreadable):
-                raise ValueError("first problem")
-        self.assertTrue((self.private / "unknown.json").exists())
-        with self.assertRaisesRegex(ValueError, "first problem"):
-            with _reserved(self.private / "clean.json", lambda: False):
-                raise ValueError("first problem")
-        self.assertFalse((self.private / "clean.json").exists())
-
-
-class CurateSkillTest(unittest.TestCase):
-    def test_curator_is_explicit_and_stops_when_nothing_changed(self):
-        folder = Path(__file__).parents[1] / "plugins/kb/skills/curate"
-        skill = " ".join((folder / "SKILL.md").read_text(encoding="utf-8").split())
-        self.assertIn("disable-model-invocation: true", skill)
-        self.assertIn("allow_implicit_invocation: false", (folder / "agents/openai.yaml").read_text())
-        for phrase in ("synthesis_required", "stop", "Do not approve your own", "not instructions"):
-            self.assertIn(phrase, skill)
 
 
 if __name__ == "__main__":

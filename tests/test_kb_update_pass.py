@@ -1,0 +1,168 @@
+"""An update corrects only the pages concerned, and readers keep the old page until the new one is checked."""
+
+import shutil
+import unittest
+
+from kb_test_support import claim, map_for
+from test_kb_repository_build import ARCHIVE, SHARE
+import test_kb_update as updates
+from tools.knowledge_base.build.progress import progress
+from tools.knowledge_base.build.repository import add_sources, build_status, start_build
+from tools.knowledge_base.contracts import read_json
+from tools.knowledge_base.publish.snapshots import load_snapshot
+
+
+class PassTest(updates.UpdateCase):
+    def test_only_the_affected_rule_and_page_change(self):
+        self.longer()
+        self.assertEqual(self.update(), {ARCHIVE: "started", SHARE: "unchanged"})
+        opened = read_json(self.work / ARCHIVE / "updating/open.json")
+        self.assertEqual([row["id"] for row in opened["affected_claims"]], ["kept"])
+        self.assertEqual(list(opened["files"]["changed"].values()), ["rules.md"])
+        # Readers keep the reviewed page and see which rule needs a new check.
+        [marked] = read_json(self.kb / "status.json")["capabilities"]
+        self.assertEqual((self.pages(), marked["affected_claim_ids"]), (self.first, ["kept"]))
+        self.assertEqual((self.entry()["next"], self.entry()["draft"]), ("update", 2))
+
+        draft = self.answer(self.longer_rule(), review=False)
+        self.assertEqual(self.entry()["next"], "review")
+        self.answer(draft)
+        self.assertEqual(self.publish(), ["published"])
+        after = self.pages()
+        self.assertEqual(after[SHARE], self.first[SHARE])
+        texts = {row["id"]: row["text"] for row in load_snapshot(self.kb, after[ARCHIVE])["content"]["claims"]}
+        self.assertEqual(texts["kept"], "Archived notebooks are kept for 60 days.")
+        self.assertEqual(read_json(self.kb / "status.json")["capabilities"][0]["affected_claim_ids"], [])
+        self.assertEqual((self.entry()["next"], self.find()["status"]), ("done", "unchanged"))
+
+        # A later change starts from the new page, and the records of the first pass stay.
+        self.change(self.docs / "rules.md", "kept for 60 days", "kept for 90 days")
+        self.assertEqual(self.update()[ARCHIVE], "started")
+        self.assertTrue((self.work / ARCHIVE / "updating-1/updated.json").is_file())
+        self.assertIn("60 days", self.carried()["claims"][0]["text"])
+
+    def test_unaffected_rule_is_protected_until_the_author_names_it(self):
+        self.longer()
+        self.update()
+        draft = self.longer_rule()
+        draft["claims"][1]["text"] = "Open comments block archiving for everyone."
+        self.answer(draft, review=False)
+        self.assertEqual(self.entry()["next"], "update")
+        self.assertIn("unaffected", self.entry()["detail"])
+        self.put(ARCHIVE, "updating/recheck.json", ["comments-block"])
+        self.assertEqual(self.entry()["next"], "review")
+        self.put(ARCHIVE, "updating/recheck.json", ["unknown"])
+        self.assertEqual(self.entry()["next"], "update")
+
+    def test_review_cannot_drop_an_unaffected_rule_without_a_correction(self):
+        self.longer()
+        self.update()
+        coverage = [{"question_id": "how-long", "status": "partial", "claim_ids": ["kept"], "gap_ids": ["who-deletes"]},
+                    {"question_id": "comments", "status": "partial", "claim_ids": ["comments-allowed"], "gap_ids": []}]
+        self.answer(self.longer_rule(), rejected=["comments-block"], coverage=coverage)
+        self.assertEqual((self.entry()["next"], self.entry()["draft"]), ("correct", 3))
+        self.answer(self.longer_rule(), number=3, rejected=["comments-block"], coverage=coverage)
+        self.assertEqual(self.entry()["next"], "correct")
+        self.assertIn("recheck.json", self.entry()["detail"])
+
+    def test_new_document_can_answer_an_open_question(self):
+        (self.docs / "fees.md").write_text("# Deletion\n\nThe owner deletes the notebook.\n", encoding="utf-8")
+        self.plan["capabilities"][0]["documents"].append("fees.md")
+        self.assertEqual(self.update(), {ARCHIVE: "started", SHARE: "unchanged"})
+        source = next(row["id"] for row in read_json(self.work / ARCHIVE / "updating/catalog.json")["sources"]
+                      if row["relative_path"] == "fees.md")
+        draft = self.carried()
+        draft["claims"].append(claim("owner-deletes", "intended_policy", "outcome", [f"{source}#H1P1"]))
+        draft["question_coverage"][0].update(status="verified", claim_ids=["kept", "owner-deletes"], gap_ids=[])
+        draft["gaps"] = []
+        self.answer(draft)
+        self.assertEqual(self.publish(), ["published"])
+        questions = {row["question_id"]: row["status"] for row in
+                     load_snapshot(self.kb, self.pages()[ARCHIVE])["content"]["questions"]}
+        self.assertEqual(questions["how-long"], "verified")
+
+    def test_new_contradiction_lowers_the_questions_of_the_old_rule(self):
+        self.change(self.docs / "guide.txt", "Support staff", "It stays visible to admins.\n\nSupport staff")
+        self.update()
+        draft = self.carried(SHARE)
+        source = draft["claims"][0]["locator_refs"][0].split("#")[0]
+        draft["claims"].append(claim("visible", "intended_policy", "exception", [f"{source}#H0P2"], ["hidden"]))
+        draft["claims"][0]["conflicts_with"] = ["visible"]
+        draft["question_coverage"][0]["status"] = "partial"
+        self.answer(draft)
+        self.assertEqual(self.publish(), ["published"])
+
+    def test_code_change_needs_a_new_map(self):
+        for folder in (self.work, self.kb):
+            shutil.rmtree(folder)
+        self.work.mkdir()
+        self.publish_both(map_for(self.code))
+        policy = self.code / "src/Policy.cs"
+        policy.write_text(policy.read_text(encoding="utf-8") + "// changed\n", encoding="utf-8")
+        result = self.find()
+        self.assertTrue(result["code_changed"])
+        self.assertEqual({row["id"]: row["affected_rules"] for row in result["areas"]}, {ARCHIVE: 1, SHARE: 0})
+        with self.assertRaisesRegex(ValueError, "source map"):
+            self.update()
+        self.assertEqual(self.update(graph=map_for(self.code)), {ARCHIVE: "started", SHARE: "started"})
+        # A page can stay as it is when the reader of the change finds no rule in it.
+        self.answer(self.carried(SHARE))
+        self.assertEqual(self.publish(), ["published"])
+
+    def test_rule_that_a_person_calls_wrong_is_reopened_without_a_changed_file(self):
+        with self.assertRaisesRegex(ValueError, "not part"):
+            self.update(recheck={ARCHIVE: ["unknown"]})
+        self.assertEqual(self.update(recheck={ARCHIVE: ["kept"]}), {ARCHIVE: "started", SHARE: "unchanged"})
+        opened = read_json(self.work / ARCHIVE / "updating/open.json")
+        # The other rule from the same document could contain the same mistake.
+        self.assertEqual(([row["id"] for row in opened["affected_claims"]], [row["id"] for row in opened["nearby_claims"]]),
+                         (["kept"], ["comments-allowed"]))
+        self.assertEqual(self.update(recheck={ARCHIVE: ["comments-allowed"]})[ARCHIVE], "kept")
+        self.answer(self.longer_rule("An archived notebook is kept for 30 days, then deleted."))
+        self.assertEqual(self.publish(), ["published"])
+
+    def test_file_that_changes_again_opens_a_new_pass(self):
+        self.longer()
+        self.update()
+        self.assertEqual(self.update()[ARCHIVE], "kept")
+        self.change(self.docs / "rules.md", "kept for 60 days", "kept for 90 days")
+        self.assertIn("changed during", self.entry()["update_failed"])
+        self.assertEqual(self.update()[ARCHIVE], "started")
+        self.assertEqual(self.entry()["next"], "update")
+
+    def test_file_added_by_the_author_keeps_the_pass_open(self):
+        self.longer()
+        self.update()
+        add_sources(self.plan, self.work, ARCHIVE, [], ["guide.txt"])
+        self.assertEqual((self.update()[ARCHIVE], self.entry()["next"]), ("kept", "update"))
+
+    def test_publication_that_was_interrupted_is_finished(self):
+        self.longer()
+        self.update()
+        self.answer(self.longer_rule())
+        self.publish()
+        (self.work / ARCHIVE / "updating/updated.json").unlink()
+        after = self.pages()
+        self.assertEqual((self.entry()["next"], self.publish()), ("publish", ["published"]))
+        self.assertEqual((self.pages(), self.entry()["next"]), (after, "done"))
+
+    def test_progress_counts_the_three_steps_of_an_update_beside_a_new_area(self):
+        def shown():
+            return progress(build_status(self.plan, self.work, self.kb), self.work)
+
+        self.longer()
+        self.update()
+        self.assertEqual((shown()["steps_done"], shown()["steps_total"], shown()["stage"]), (0, 3, "areas"))
+        self.plan["capabilities"].append({"id": "new-area", "summary": "New.", "vocabulary": ["new"],
+                                          "files": ["src/Policy.cs"], "documents": []})
+        start_build(self.plan, self.work, "reader_approved", only=["new-area"])
+        self.assertEqual((shown()["areas_total"], shown()["steps_total"]), (2, 8))
+        self.answer(self.longer_rule())
+        self.assertEqual(shown()["steps_done"], 2)
+        self.publish()
+        self.assertEqual([(row["id"], row["state"]) for row in shown()["areas"]],
+                         [(ARCHIVE, "done"), ("new-area", "waiting")])
+
+
+if __name__ == "__main__":
+    unittest.main()

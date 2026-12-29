@@ -1,0 +1,92 @@
+"""What a person settled is kept while its rule stays the same, and readers learn which files changed."""
+
+import contextlib
+import io
+import json
+import unittest
+
+from test_kb_repository_build import ARCHIVE
+import test_kb_update as updates
+from tools.knowledge_base.__main__ import main
+from tools.knowledge_base.build.repository import points_for_person
+from tools.knowledge_base.publish.confirmations import read_confirmations
+from tools.knowledge_base.read.source_age import changed_sources
+
+
+class DecisionTest(updates.UpdateCase):
+    def command(self, name, *arguments):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = main([name, "--work", str(self.work), "--kb-root", str(self.kb), *map(str, arguments)])
+        return code, json.loads(printed.getvalue())
+
+    def confirm(self, decision, *rules, statement="The document is right."):
+        options = [part for rule in rules for part in ("--rule", rule)]
+        return self.command("confirm-rule", *options, "--decision", decision, "--statement", statement, "--role", "product owner")
+
+    def test_settled_conflict_leaves_the_list_and_returns_when_the_rule_changes(self):
+        kinds = lambda: [point["kind"] for point in points_for_person(self.work, self.kb)["points"]]
+        self.assertEqual(kinds(), ["conflict", "question"])
+        self.assertEqual(self.confirm("intended", f"{ARCHIVE}/comments-allowed")[0], 0)
+        self.assertEqual((kinds(), points_for_person(self.work, self.kb)["settled"]), (["question"], 1))
+        # An update of another rule keeps the decision and binds it to the new page.
+        self.longer()
+        self.update()
+        self.answer(self.longer_rule())
+        self.publish()
+        [row] = read_confirmations(self.kb)
+        self.assertEqual((row["snapshot_id"], row["decision"], kinds()), (self.pages()[ARCHIVE], "intended", ["question"]))
+        self.change(self.docs / "rules.md", "even when it has open comments", "only without open comments")
+        self.update()
+        draft = self.carried()
+        draft["claims"][2]["text"] = "Another rule."
+        self.answer(draft)
+        self.publish()
+        self.assertEqual((read_confirmations(self.kb), kinds()), ([], ["conflict", "question"]))
+
+    def test_other_side_replaces_an_earlier_decision(self):
+        self.confirm("intended", f"{ARCHIVE}/comments-allowed")
+        self.confirm("intended", f"{ARCHIVE}/comments-block")
+        self.assertEqual([row["claim_id"] for row in read_confirmations(self.kb)], ["comments-block"])
+
+    def test_record_needs_a_known_rule_and_the_words_of_a_person(self):
+        for decision, rule, statement in (("confirmed", f"{ARCHIVE}/unknown", "Yes."), ("intended", f"{ARCHIVE}/kept", "Yes."),
+                                          ("left_out", f"{ARCHIVE}/kept", "Leave it."), ("confirmed", f"{ARCHIVE}/kept", " "),
+                                          ("confirmed", "elsewhere/kept", "Yes.")):
+            self.assertEqual(self.confirm(decision, rule, statement=statement)[0], 1, (decision, rule))
+        self.assertFalse((self.kb / "confirmations.json").exists())
+
+    def test_disputed_rule_can_be_left_out_for_good(self):
+        self.longer()
+        self.update()
+        self.answer(self.longer_rule(), rejected=["kept"], coverage=[
+            {"question_id": "how-long", "status": "partial", "claim_ids": [], "gap_ids": ["who-deletes"]},
+            {"question_id": "comments", "status": "partial", "claim_ids": ["comments-block", "comments-allowed"], "gap_ids": []}])
+        self.assertEqual(self.entry()["next"], "correct")
+        self.answer(self.longer_rule(), number=3, rejected=["kept"], coverage=[
+            {"question_id": "how-long", "status": "partial", "claim_ids": [], "gap_ids": ["who-deletes"]},
+            {"question_id": "comments", "status": "partial", "claim_ids": ["comments-block", "comments-allowed"], "gap_ids": []}])
+        self.assertEqual(self.publish(), ["published"])
+        [point] = [point for point in points_for_person(self.work, self.kb)["points"] if point["kind"] == "disputed"]
+        self.assertEqual(self.confirm("left_out", f"{point['area']}/{point['claim_id']}")[0], 0)
+        self.assertNotIn("disputed", [row["kind"] for row in points_for_person(self.work, self.kb)["points"]])
+
+
+class ChangedSourcesTest(updates.UpdateCase):
+    def test_reader_learns_how_many_files_changed(self):
+        result = changed_sources(self.kb, self.code)
+        # The documents of this project live outside the repository, so their state is unknown here.
+        self.assertEqual((result["status"], result["files"], result["not_checked"]), ("unchanged", 1, 2))
+        policy = self.code / "src/Policy.cs"
+        original = policy.read_bytes().replace(b"\r\n", b"\n")
+        policy.write_bytes(original.replace(b"\n", b"\r\n"))
+        self.assertEqual(changed_sources(self.kb, self.code)["status"], "unchanged")
+        policy.write_bytes(original + b"// changed\n")
+        result = changed_sources(self.kb, self.code)
+        self.assertEqual((result["status"], result["changed_files"], result["areas"]), ("changed", 1, [ARCHIVE]))
+        self.assertEqual(changed_sources(self.kb, None)["status"], "project_not_available")
+        self.assertTrue(changed_sources(self.kb, None)["reviewed_at"])
+
+
+if __name__ == "__main__":
+    unittest.main()

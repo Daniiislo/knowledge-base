@@ -11,7 +11,7 @@ from tools.knowledge_base.contracts import (
     CHANGES_SCHEMA, PROPOSAL_SCHEMA, SCHEMA, canonical_digest, claim_digest, read_json, status_entries,
     validate,
 )
-from tools.knowledge_base.sources.catalog import read_source
+from tools.knowledge_base.sources.catalog import load_catalog
 from tools.knowledge_base.sources.ingest import document_blocks
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, build_snapshot, create_snapshot, file_digest, index_digest, linked_snapshots, load_snapshot,
@@ -117,12 +117,6 @@ def detect_changes(previous: dict, current: dict, dependencies: dict, current_bl
                    "recheck": sorted(set(recheck))}}, "changes")
 
 
-def verify_current(catalog: dict) -> None:
-    """Confirm that every registered source still has its recorded bytes."""
-    for source in catalog["sources"]:
-        read_source(catalog, source["id"])
-
-
 def require_base(manifest: dict, changes: dict) -> None:
     """Accept a change record only if it follows from this snapshot's own reviewed inputs."""
     inputs = changes["inputs"]
@@ -206,18 +200,27 @@ def _compare_claims(base: dict[str, dict], draft: dict[str, dict], changes: dict
     return rows
 
 
-def _only_extends(old: dict, new: dict | None, added: set[str]) -> bool:
-    """Allow an unaffected question to gain new claims or gaps, but never a better status or a lost gap."""
+def _only_extends(old: dict, new: dict | None, added: set[str], fresh: set[str]) -> bool:
+    """Allow an unaffected question to gain claims. Only one from new evidence may close a gap or raise the status."""
     if new is None:
         return False
     before, after = set(old["claim_ids"]), set(new["claim_ids"])
-    return (before < after and after - before <= added and set(old["gaps"]) <= set(new["gaps"])
-            and _STANDING[new["status"]] <= _STANDING[old["status"]])
+    return before < after and after - before <= added and (
+        bool((after - before) & fresh)
+        or (set(old["gaps"]) <= set(new["gaps"]) and _STANDING[new["status"]] <= _STANDING[old["status"]]))
 
 
-def _compare_coverage(content: dict, questions: list[dict], gaps: dict[str, str], affected: set[str],
-                      added: set[str]) -> list[dict]:
-    """List coverage differences. Only a question with an affected claim may be answered differently."""
+def _compare_coverage(content: dict, questions: list[dict], gaps: dict[str, str], draft: dict, changes: dict) -> list[dict]:
+    """List coverage differences. A question may be answered differently only when its evidence changed."""
+    base = {claim["id"]: claim for claim in content["claims"]}
+    claims = {claim["id"]: claim for claim in draft["claims"]}
+    added = claims.keys() - base.keys()
+    fresh = {name for name in added if _cites_new_evidence(claims[name], changes)}
+    # A statement that gained or lost a contradiction changes what its questions can say.
+    affected = set(changes["affected_claim_ids"]) | {
+        name for name in base.keys() & claims.keys()
+        if set(base[name]["conflicts_with"]) != set(claims[name]["conflicts_with"])}
+
     def describe(entries: list[dict], texts: dict[str, str]) -> dict[str, dict]:
         return {entry["question_id"]: {"status": entry["status"], "claim_ids": entry["claim_ids"],
                                        "gaps": [texts[name] for name in entry["gap_ids"]]} for entry in entries}
@@ -228,14 +231,18 @@ def _compare_coverage(content: dict, questions: list[dict], gaps: dict[str, str]
         old, new = before.get(name), after.get(name)
         if old == new:
             continue
-        if old is not None and not affected & set(old["claim_ids"]) and not _only_extends(old, new, added):
+        if old is not None and not affected & set(old["claim_ids"]) and not _only_extends(old, new, added, fresh):
             raise ValueError("The coverage of an unaffected question was changed or dropped")
         rows.append({"question_id": name, "before": old, "after": new})
     return rows
 
 
-def _added(base: dict[str, dict], draft: dict) -> set[str]:
-    return {claim["id"] for claim in draft["claims"]} - base.keys()
+def _cites_new_evidence(claim: dict, changes: dict) -> bool:
+    blocks = changes["document_blocks"]
+    # A changed code file cannot be compared by paragraph, so all of it counts as new.
+    sources = {*changes["added"], *(name for name in changes["changed"] if name not in blocks)}
+    return any(reference.split("#")[0] in sources or reference in blocks.get(reference.split("#")[0], {}).get("added", ())
+               for reference in claim["locator_refs"])
 
 
 def make_proposal(snapshot: dict, changes: dict, replacement_draft: dict | None) -> dict:
@@ -246,9 +253,11 @@ def make_proposal(snapshot: dict, changes: dict, replacement_draft: dict | None)
     base = {claim["id"]: claim for claim in snapshot["content"]["claims"]}
     affected = set(changes["affected_claim_ids"])
     rows, coverage, unresolved = [], [], []
-    if not changes["synthesis_required"]:
+    # New evidence can hold a rule that no claim covers, so a draft is welcome even when no claim is affected.
+    new_evidence = bool(changes["added"] or changes["changed"])
+    if not changes["synthesis_required"] and not (new_evidence and replacement_draft is not None):
         if replacement_draft is not None:
-            raise ValueError("No reviewed claim is affected, so no replacement is needed")
+            raise ValueError("No source changed, so no replacement is needed")
         status = "no_change"
     elif replacement_draft is None:
         status, unresolved = "unresolved", sorted(affected & base.keys())
@@ -261,7 +270,7 @@ def make_proposal(snapshot: dict, changes: dict, replacement_draft: dict | None)
         rows = _compare_claims(base, {claim["id"]: claim for claim in replacement_draft["claims"]}, changes)
         coverage = _compare_coverage(snapshot["content"], replacement_draft["question_coverage"],
                                      {gap["id"]: gap["text"] for gap in replacement_draft["gaps"]},
-                                     affected, _added(base, replacement_draft))
+                                     replacement_draft, changes)
     return validate({
         "schema": PROPOSAL_SCHEMA, "status": status, "capability_id": manifest["capability_id"],
         "base_snapshot_id": manifest["snapshot_id"],
@@ -271,6 +280,35 @@ def make_proposal(snapshot: dict, changes: dict, replacement_draft: dict | None)
         "draft_digest": canonical_digest(replacement_draft) if replacement_draft is not None else None,
         "draft": replacement_draft, "changed_claims": rows, "changed_coverage": coverage,
         "unresolved_claim_ids": unresolved, "changes": changes}, "proposal")
+
+
+def compare_update(work: Path, kb_root: Path, capability: str, folder: Path, draft: dict,
+                   review: dict | None = None) -> dict:
+    """Compare the draft of a reopened page, and its review, with the page that readers had when it was opened."""
+    base = read_json(folder / "open.json")["snapshot_id"]
+    records, current = work / capability / "published" / base, load_catalog(folder / "catalog.json")
+    path = folder / "recheck.json"
+    recheck = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+    if not isinstance(recheck, list) or not all(isinstance(name, str) for name in recheck):
+        raise ValueError("recheck.json must be a list of claim IDs")
+    changes = detect_changes(validate(read_json(records / "catalog.json"), "catalog"), current,
+                             read_json(records / "validation.json")["dependencies"], document_blocks(current), recheck)
+    snapshot = load_snapshot(kb_root, base)
+    proposal = make_proposal(snapshot, changes, draft)
+    if review is not None:
+        check_update_review(proposal, review, snapshot["content"])
+    return proposal
+
+
+def check_update_review(proposal: dict, review: dict, content: dict) -> None:
+    """Refuse a review that takes something away that the changed sources did not touch."""
+    validate(review, "review")
+    changes = proposal["changes"]
+    untouched = {claim["id"] for claim in content["claims"]} - set(changes["affected_claim_ids"])
+    if untouched & set(review["rejected_claim_ids"]):
+        raise ValueError("The review rejects an unaffected claim; the author must list it in recheck.json")
+    _compare_coverage(content, review["reviewed_coverage"],
+                      {gap["id"]: gap["text"] for gap in proposal["draft"]["gaps"]}, proposal["draft"], changes)
 
 
 def _reuse_snapshot(root: Path, manifest: dict) -> Callable[[], None]:
@@ -324,14 +362,7 @@ def apply_proposal(proposal: dict, review: dict, current_catalog: dict, kb_root:
         raise ValueError("The proposal does not match its base snapshot or its listed differences")
     if canonical_digest(current_catalog) != proposal["current_manifest_digest"]:
         raise ValueError("The proposal was written for another source version")
-    public = {claim["id"]: claim for claim in snapshot["content"]["claims"]}
-    affected = set(proposal["changes"]["affected_claim_ids"])
-    validate(review, "review")
-    if (public.keys() - affected) & set(review["rejected_claim_ids"]):
-        raise ValueError("The review rejects an unaffected claim; that needs a new full draft")
-    _compare_coverage(snapshot["content"], review["reviewed_coverage"],
-                      {gap["id"]: gap["text"] for gap in proposal["draft"]["gaps"]}, affected,
-                      _added(public, proposal["draft"]))
+    check_update_review(proposal, review, snapshot["content"])
     # The record names the blocks that it compared, so confirm them against the files themselves.
     actual = document_blocks(current_catalog)
     if any(actual.get(name) != entries for name, entries in proposal["changes"]["inputs"]["current_blocks"].items()):

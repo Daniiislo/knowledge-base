@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from tools.knowledge_base.contracts import parse_locator
+from tools.knowledge_base.publish.confirmations import rule_digest
 from tools.knowledge_base.sources.catalog import read_source
 
 
@@ -83,6 +84,7 @@ def _conflicts(area: str, catalog: dict, claims: dict[str, dict]) -> list[dict]:
     points = []
     for group in groups:
         rows = [{"area": area, "claim_id": name, "text": claims[name]["text"],
+                 "kind": claims[name]["kind"], "role": claims[name]["role"],
                  "locator_refs": claims[name]["locator_refs"], "side": _side(catalog, claims[name])}
                 for name in claims if name in group]
         # Without its comments, does a document still disagree with something? Otherwise the intention is clear.
@@ -93,12 +95,22 @@ def _conflicts(area: str, catalog: dict, claims: dict[str, dict]) -> list[dict]:
     return points
 
 
-def list_points(rules: list[tuple[dict, dict, dict, list[dict]]]) -> dict:
+def list_points(rules: list[tuple[dict, dict, dict, list[dict]]], confirmations: list[dict] = ()) -> dict:
     """Sort open matters of (catalog, draft, review, disputed rules) into points for a person and everything else.
 
     The command and the page number the points alike, because both call this function on the same records.
     """
     found, others = [], []
+    decided = {(row["area"], row["claim_id"], row["rule_digest"]) for row in confirmations
+               if row["decision"] in ("intended", "left_out")}
+
+    def settled(point: dict) -> bool:
+        """A person has already decided this point, and the rule still says the same."""
+        rows = point.get("statements", [])
+        if point["kind"] == "disputed":
+            rows = [{key: point[key] for key in ("area", "claim_id", "text")}]
+        return any((row["area"], row["claim_id"], rule_digest(row)) in decided for row in rows)
+
     for catalog, draft, review, disputed in rules:
         area, coverage = draft["capability_id"], review["reviewed_coverage"]
         approved = set(review["approved_claim_ids"])
@@ -116,7 +128,7 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]]) -> dict:
                 found.append({"kind": "question", **row})
             else:
                 others.append({"area": area, "text": gap["text"], "settled_by": gap.get("settled_by")})
-        found += [{"kind": "disputed", "areas": [area], "text": row["text"], "reason": row["reason"],
+        found += [{"kind": "disputed", "areas": [area], "area": area, "claim_id": row["id"], "text": row["text"], "reason": row["reason"],
                    "locator_refs": row["locator_refs"],
                    "questions": asked("claim_ids", {row["id"]}, draft["question_coverage"])} for row in disputed]
 
@@ -136,7 +148,7 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]]) -> dict:
     # The behavior is clear when only code disagrees, for example with an old comment. That is for developers.
     code_only = [point for point in joined if point["kind"] == "code_finding"]
     order = [rule[1]["capability_id"] for rule in rules]
-    points = sorted((point for point in joined if point["kind"] != "code_finding"),
+    points = sorted((point for point in joined if point["kind"] != "code_finding" and not settled(point)),
                     key=lambda point: (order.index(point["areas"][0]), -len(point["questions"])))
     return {"points": [{"number": number, **point} for number, point in enumerate(points, 1)],
-            "code_findings": code_only, "other_gaps": others}
+            "settled": sum(map(settled, joined)), "code_findings": code_only, "other_gaps": others}

@@ -112,7 +112,7 @@ class PointsTest(builds.BuildCase):
         for name in (ARCHIVE, SHARE):
             self.ready(name)
         self.publish()
-        self.assertEqual(points_for_person(self.work, self.kb), {"points": [], "code_findings": [], "other_gaps": []})
+        self.assertEqual(points_for_person(self.work, self.kb), {"points": [], "settled": 0, "code_findings": [], "other_gaps": []})
 
     def test_records_of_an_older_version_without_the_dispute_file_stay_readable(self):
         self.every_kind()
