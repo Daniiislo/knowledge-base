@@ -10,8 +10,8 @@ import unittest
 from kb_test_support import KnowledgeWorkspace, draft_for, review_for
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import read_json, validate
-from tools.knowledge_base.intake.ingest import document_blocks
-from tools.knowledge_base.maintain.freshness import apply_proposal, detect_changes, make_proposal, update_status
+from tools.knowledge_base.sources.ingest import document_blocks
+from tools.knowledge_base.update.freshness import apply_proposal, detect_changes, make_proposal, update_status
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, create_snapshot, index_digest, linked_snapshots, load_snapshot, plan_capabilities,
 )

@@ -13,12 +13,12 @@ import tempfile
 
 from tools.knowledge_base.build.drafts import prepare_draft, validate_draft
 from tools.knowledge_base.contracts import SCHEMA, canonical_digest, read_json, validate
-from tools.knowledge_base.intake.catalog import check_scope, contained_file, load_catalog, private_output
-from tools.knowledge_base.intake.ingest import hash_text, ingest_document, start_catalog
-from tools.knowledge_base.intake.maps import record_map
-from tools.knowledge_base.intake.plan import check_plan, source_kind
+from tools.knowledge_base.sources.catalog import check_scope, contained_file, load_catalog, private_output
+from tools.knowledge_base.sources.ingest import hash_text, ingest_document, start_catalog
+from tools.knowledge_base.sources.maps import record_map
+from tools.knowledge_base.sources.plan import check_plan, source_kind
 from tools.knowledge_base.layout import CODE_MAP, KB_FOLDER, REVIEW_PAGE
-from tools.knowledge_base.maintain.freshness import confirm_status
+from tools.knowledge_base.update.freshness import confirm_status
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, build_snapshot, check_review, create_snapshot, index_digest, linked_snapshots, make_staging_dir,
     verify_snapshot,
@@ -308,7 +308,7 @@ def build_status(plan: dict, work: Path, kb_root: Path) -> dict:
             # Readers keep the reviewed page that they already have. Its folder holds the records of that page, so the
             # run never asks to start it again.
             progress = {"next": "done", "settling_failed": progress["detail"] if progress["next"] == "failed" else
-                        "Its sources changed during the pass; update the page with the curate skill"}
+                        "Its sources changed during the pass; update the page"}
         capabilities.append({"id": entry["id"], **published, **progress})
     remaining = [entry for entry in capabilities if entry["next"] not in ("done", "failed")]
     return {"schema": SCHEMA, "status": "unfinished" if remaining else "finished", "plan": checked["status"],

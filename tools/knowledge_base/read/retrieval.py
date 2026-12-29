@@ -12,7 +12,7 @@ from tools.source_map.navigation import search_words, tokens
 
 
 def read_status(kb_root: Path) -> list[dict] | None:
-    """Return the freshness entries supplied by a curator, if there are any."""
+    """Return the freshness entries supplied by the last update check, if there are any."""
     path = unlinked(kb_root / "status.json")
     if not os.path.lexists(path):
         return None

@@ -244,7 +244,7 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
                 capture_output=True, text=True, check=False, env=env,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertFalse((Path(plugin) / "preview/roslyn").exists())
+            self.assertFalse((Path(plugin) / "engine/roslyn").exists())
             _verify_graph(self, json.loads((repo / "docs/kb/source-map.json").read_text(encoding="utf-8")))
 
     def test_csharp_only_bundle_reports_missing_js_ts_before_writing_output(self):
@@ -256,7 +256,7 @@ class JsxCompilerIntegrationTest(unittest.TestCase):
         if not plugin:
             self.skipTest("Stage the C#-only preview bundle")
         plugin_path = Path(plugin)
-        if (plugin_path / "preview/jsx-compiler").exists():
+        if (plugin_path / "engine/jsx-compiler").exists():
             self.skipTest("Requires a C#-only bundle")
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory).resolve()

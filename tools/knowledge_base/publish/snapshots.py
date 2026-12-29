@@ -17,7 +17,7 @@ from tools.knowledge_base.contracts import (
     NOT_APPLICABLE, SCHEMA, SNAPSHOT_SCHEMA, UNKNOWN, canonical_digest, digest as checked_digest, parse_locator,
     read_json, snapshot_identity, validate, validate_coverage,
 )
-from tools.knowledge_base.intake.catalog import is_link, read_source
+from tools.knowledge_base.sources.catalog import is_link, read_source
 from tools.source_map.identity import package_digest
 
 
@@ -412,7 +412,7 @@ def build_snapshot(draft: dict, catalog: dict, review: dict) -> tuple[dict, dict
                 "source_manifest_digest": review["source_manifest_digest"],
                 "provenance": _provenance(catalog, _public_ids(draft, review)),
                 "draft_digest": review["draft_digest"],
-                # Curators must later present exactly this record, or an affected claim could be left out.
+                # An update must later present exactly this record, or an affected claim could be left out.
                 "dependencies_digest": canonical_digest(checked["dependencies"]),
                 "review_digest": canonical_digest(decisions), "reviewed_page_digest": review["reviewed_page_digest"],
                 "reviewer_role": review["reviewer_role"], "reviewed_at": review["reviewed_at"],

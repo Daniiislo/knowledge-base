@@ -10,8 +10,8 @@ from tools.knowledge_base.build.repository import (
     SETTLING, active_snapshots, check_work_folder, latest_draft, write_record,
 )
 from tools.knowledge_base.contracts import SCHEMA, parse_locator, read_json, validate
-from tools.knowledge_base.intake.catalog import load_catalog
-from tools.knowledge_base.intake.ingest import ingest_document
+from tools.knowledge_base.sources.catalog import load_catalog
+from tools.knowledge_base.sources.ingest import ingest_document
 from tools.knowledge_base.publish.snapshots import check_review, make_staging_dir
 
 
@@ -128,7 +128,7 @@ def start_settling(plan: dict, work: Path, kb_root: Path, conflicts: list[dict],
             catalog = load_catalog(records / "catalog.json")
             draft, review = read_json(records / "draft.json"), read_json(records / "review.json")
             if validate_draft(draft, catalog)["findings"]:
-                raise ValueError("The sources changed; update this page with the curate skill first")
+                raise ValueError("The sources changed; update this page first")
             check_review(draft, catalog, review)
             if look_at.keys() - {gap["id"] for gap in draft["gaps"]}:
                 raise ValueError("The list names a gap that this page does not have")

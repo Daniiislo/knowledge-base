@@ -499,7 +499,7 @@ class SetupCase(ReferenceCase):
     def setUp(self):
         super().setUp()
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        bundle = self.plugin / "preview/roslyn"
+        bundle = self.plugin / "engine/roslyn"
         (bundle / "refs/net8.0").mkdir(parents=True)
         (bundle / "refs/net8.0/System.Runtime.dll").write_bytes(b"framework metadata")
         (bundle / "RoslynHelper.exe").write_bytes(b"synthetic helper; never started")

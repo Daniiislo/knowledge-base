@@ -232,8 +232,8 @@ _BUNDLE_PROBES = {
 def _discover(identifier: str, plugin: Path, repo: Path, cache: Path, catalog: Mapping[str, Package],
               profiles, program: Path, usable) -> Runtime | None:
     """Return the first installed runtime for which `usable` holds."""
-    folder, inspect_preview, inspect_cache = _BUNDLE_PROBES[identifier]
-    if (options := inspect_preview(plugin / "preview" / folder)) and usable(options):
+    folder, inspect_bundle, inspect_cache = _BUNDLE_PROBES[identifier]
+    if (options := inspect_bundle(plugin / "engine" / folder)) and usable(options):
         return Runtime("bundled", options)
     if identifier == "roslyn":
         if (options := _configured_roslyn(repo, profiles["csharp-roslyn"])) and usable(options):

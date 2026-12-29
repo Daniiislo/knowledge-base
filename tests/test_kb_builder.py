@@ -10,7 +10,7 @@ from tools.knowledge_base.build.drafts import prepare_draft, validate_draft
 from tools.knowledge_base.contracts import (
     CLAIM_KINDS, CLAIM_ROLES, CLASSIFICATIONS, COVERAGE, SOURCE_KINDS, canonical_digest, validate,
 )
-from tools.knowledge_base.intake.maps import record_map
+from tools.knowledge_base.sources.maps import record_map
 
 
 class BuilderTest(KnowledgeWorkspace):

@@ -210,7 +210,7 @@ def main() -> None:
         for archive in reference_assets:
             (plugin / "runtime/assets").mkdir(exist_ok=True)
             shutil.copy2(archive, plugin / "runtime/assets" / archive.name)
-    preview = plugin / "preview"
+    engine = plugin / "engine"
     # Keep JS/Vue compiler adapters; only the C# native project source is unnecessary.
     csharp_source = ROOT / "tools/source_map/adapters/dotnet/csharp"
     def engine_ignore(folder: str, names: list[str]) -> set[str]:
@@ -219,15 +219,15 @@ def main() -> None:
             ignored.update({"helper", "compiler"}.intersection(names))
         return ignored
 
-    shutil.copytree(ROOT / "tools/source_map", preview / "engine/tools/source_map", ignore=engine_ignore)
+    shutil.copytree(ROOT / "tools/source_map", engine / "tools/source_map", ignore=engine_ignore)
     # Ship the production knowledge engine only; the evaluator and its keys stay with the tester.
-    shutil.copytree(ROOT / "tools/knowledge_base", preview / "engine/tools/knowledge_base", ignore=ignore)
+    shutil.copytree(ROOT / "tools/knowledge_base", engine / "tools/knowledge_base", ignore=ignore)
     for package in package_paths:
-        shutil.copytree(package, preview / "python-packages" / package.name, ignore=ignore)
+        shutil.copytree(package, engine / "python-packages" / package.name, ignore=ignore)
     if roslyn:
-        shutil.copytree(roslyn, preview / "roslyn")
+        shutil.copytree(roslyn, engine / "roslyn")
     if node and typescript:
-        target = preview / "jsx-compiler"
+        target = engine / "jsx-compiler"
         target.mkdir()
         shutil.copy2(node / "node.exe", target / "node.exe")
         shutil.copy2(node / "LICENSE", target / "NODE-LICENSE")
@@ -241,7 +241,7 @@ def main() -> None:
         for declaration in (typescript / "lib").glob("lib*.d.ts"):
             shutil.copy2(declaration, lib)
     if vue_packages:
-        modules = preview / f"vue-{args.vue_major}" / "node_modules"
+        modules = engine / f"vue-{args.vue_major}" / "node_modules"
         for name, source in vue_packages:
             shutil.copytree(source, modules / name, ignore=ignore_vue_links)
     print(destination)

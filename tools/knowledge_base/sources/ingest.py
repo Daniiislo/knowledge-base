@@ -6,10 +6,10 @@ from pathlib import Path
 from tools.knowledge_base.contracts import (
     CATALOG_SCHEMA, SCHEMA, canonical_digest, parse_locator, relative_path, validate,
 )
-from tools.knowledge_base.intake.catalog import (
+from tools.knowledge_base.sources.catalog import (
     approved_root, check_scope, contained_file, decode_text, read_bounded, read_source,
 )
-from tools.knowledge_base.intake.readers import markdown, text
+from tools.knowledge_base.sources.readers import markdown, text
 
 
 _READERS = {".md": markdown.blocks, ".txt": text.blocks}

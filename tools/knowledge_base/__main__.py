@@ -17,14 +17,14 @@ from tools.knowledge_base.contracts import (
     CLASSIFICATIONS, MAX_JSON_BYTES, SOURCE_KINDS, canonical_digest, decode_json,
     read_json, status_entries, unknown_provenance, validate,
 )
-from tools.knowledge_base.intake.catalog import load_catalog, private_output
-from tools.knowledge_base.intake.ingest import document_blocks, ingest_document, register_source, start_catalog
-from tools.knowledge_base.intake.maps import record_map
-from tools.knowledge_base.intake.pdf import convert_pdf
-from tools.knowledge_base.intake.plan import check_plan, public_plan
+from tools.knowledge_base.sources.catalog import load_catalog, private_output
+from tools.knowledge_base.sources.ingest import document_blocks, ingest_document, register_source, start_catalog
+from tools.knowledge_base.sources.maps import record_map
+from tools.knowledge_base.sources.pdf import convert_pdf
+from tools.knowledge_base.sources.plan import check_plan, public_plan
 from tools.knowledge_base.layout import prepare_folder
-from tools.knowledge_base.maintain import freshness
-from tools.knowledge_base.maintain.freshness import (
+from tools.knowledge_base.update import freshness
+from tools.knowledge_base.update.freshness import (
     apply_proposal, detect_changes, make_proposal, require_base, update_status, verify_current,
 )
 from tools.knowledge_base.publish.snapshots import (
@@ -363,7 +363,7 @@ def _carry_draft(args) -> tuple[int, dict]:
     lost = {reference for entry in changes["document_blocks"].values() for reference in entry["removed"]}
     update = {claim["id"]: [entry for entry in claim["locator_refs"] if entry in lost] for claim in draft["claims"]
               if claim["id"] in changes["affected_claim_ids"]}
-    # Move citations only. What an affected claim says now is for the curator to write.
+    # Move citations only. What an affected claim says now is for the author to write.
     carried = {**draft, "source_manifest_digest": changes["current_manifest_digest"], "claims": [
         {**claim, "locator_refs": [changes["relocated"].get(entry, entry) for entry in claim["locator_refs"]]}
         for claim in draft["claims"]]}

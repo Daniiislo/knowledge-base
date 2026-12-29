@@ -6,8 +6,8 @@ from tools.knowledge_base.build.evidence import prepare_evidence
 from tools.knowledge_base.contracts import (
     INVESTIGATION_DIMENSIONS, SCHEMA, canonical_digest, claim_digest, validate,
 )
-from tools.knowledge_base.intake.catalog import read_source
-from tools.knowledge_base.intake.ingest import block_digests, blocks, locate
+from tools.knowledge_base.sources.catalog import read_source
+from tools.knowledge_base.sources.ingest import block_digests, blocks, locate
 
 
 # Each kind of claim needs evidence that is able to establish it.

@@ -17,7 +17,7 @@ def main(plugin: Path, commands: tuple[str, ...], argv: list[str]) -> int:
             raise ValueError("Start the installed runner with Python -I -S")
         if sys.version_info < (3, 11):
             raise ValueError("The map commands need Python 3.11 or later")
-        engine = plugin / "preview/engine"
+        engine = plugin / "engine"
         if engine.resolve() != engine or not (engine / "tools/source_map/__main__.py").is_file():
             raise ValueError("The source map engine is missing; use an assembled plugin")
         if not argv or argv[0] not in commands:

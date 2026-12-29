@@ -10,7 +10,7 @@ from kb_test_support import review_for
 from test_kb_repository_build import ARCHIVE, SHARE, BuildCase
 from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.build.repository import publish_ready, refresh_review_page
-from tools.knowledge_base.intake.plan import check_plan
+from tools.knowledge_base.sources.plan import check_plan
 from tools.knowledge_base.layout import prepare_folder
 from tools.knowledge_base.read.retrieval import retrieve_pages
 

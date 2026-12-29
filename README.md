@@ -87,7 +87,7 @@ missed its goal. See the
 [acceptance report](docs/reports/2026-12-27-whole-repository-kb.md) for
 the measurements and limits, and the [plan](docs/plans/2026-12-27-whole-repository-kb.md)
 for the remaining work. To try the local candidate, stage
-a plugin with `tools/stage_init_preview.py`; this does not install a released product.
+a plugin with `tools/assemble_plugin.py`; this does not install a released product.
 
 | Skill | What it does |
 | --- | --- |

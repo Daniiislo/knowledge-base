@@ -118,8 +118,8 @@ def review_for(draft, *, rejected=(), coverage=None, **changes):
 
 def investigation_for(draft, catalog, **changes):
     """Build a complete private investigation ledger bound to a synthetic draft and catalog."""
-    from tools.knowledge_base.intake.catalog import read_source
-    from tools.knowledge_base.intake.ingest import blocks
+    from tools.knowledge_base.sources.catalog import read_source
+    from tools.knowledge_base.sources.ingest import blocks
 
     def first_locator(source: dict) -> str:
         sid = source["id"]
@@ -263,6 +263,6 @@ class KnowledgeWorkspace(unittest.TestCase):
         return path
 
     def catalog(self, manifest: dict | None = None, name: str = "catalog.json") -> dict:
-        from tools.knowledge_base.intake.catalog import load_catalog
+        from tools.knowledge_base.sources.catalog import load_catalog
 
         return load_catalog(self.write(name, manifest or self.manifest()))

@@ -34,7 +34,7 @@ class PluginMapTest(unittest.TestCase):
         cls.plugin = Path(folder.name).resolve() / "kb"
         ignore = shutil.ignore_patterns("__pycache__", "bin", "obj")
         shutil.copytree(ROOT / "plugins/kb", cls.plugin, ignore=ignore)
-        shutil.copytree(ROOT / "tools/source_map", cls.plugin / "preview/engine/tools/source_map", ignore=ignore)
+        shutil.copytree(ROOT / "tools/source_map", cls.plugin / "engine/tools/source_map", ignore=ignore)
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

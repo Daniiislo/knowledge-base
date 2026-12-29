@@ -12,8 +12,8 @@ from kb_test_support import claim, review_for
 from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import canonical_digest
-from tools.knowledge_base.intake.ingest import document_blocks, register_source, start_catalog
-from tools.knowledge_base.maintain.freshness import apply_proposal, detect_changes, make_proposal
+from tools.knowledge_base.sources.ingest import document_blocks, register_source, start_catalog
+from tools.knowledge_base.update.freshness import apply_proposal, detect_changes, make_proposal
 from tools.knowledge_base.publish.snapshots import activate_snapshot, create_snapshot, index_digest, load_snapshot
 from tools.knowledge_base.read.retrieval import retrieve_pages
 
@@ -141,7 +141,7 @@ class DetectBlockTest(BlockCase):
         self.assertEqual((result["affected_claim_ids"], result["relocated"]),
                          ([], {"rules#H5P1": "rules#H5P2", "rules#H5P3": "rules#H5P4"}))
 
-    def test_curator_can_widen_the_result_but_not_invent_a_claim(self):
+    def test_author_can_widen_the_result_but_not_invent_a_claim(self):
         result = self.change(("One owner.", "Two owners."), recheck=("items",))
         self.assertEqual((result["affected_claim_ids"], result["nearby_claim_ids"]), (["items", "owner"], ["comments"]))
         with self.assertRaisesRegex(ValueError, "recheck"):

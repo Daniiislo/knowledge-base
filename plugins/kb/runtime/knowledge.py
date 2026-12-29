@@ -16,7 +16,7 @@ _WITHOUT_GIT = frozenset({"activate", "carry-draft", "convert-pdf", "inspect", "
 
 
 def _engine(plugin: Path) -> Path:
-    engine = plugin / "preview/engine"
+    engine = plugin / "engine"
     if engine.resolve() != engine or not (engine / "tools/knowledge_base/__main__.py").is_file():
         raise ValueError("The knowledge engine is missing; use an assembled Windows x64 plugin")
     return engine

@@ -67,14 +67,14 @@ class StagedPluginTest(KnowledgeWorkspace):
         (references.parent / "assets/synthetic.options.1.0.0.nupkg").write_bytes(body)
         references.write_text(json.dumps({"schema": 1, "packages": [
             pin("synthetic.options", "1.0.0", body, "lib/net8.0/Microsoft.Extensions.Options.dll")]}), encoding="utf-8")
-        cls.stage = [sys.executable, str(ROOT / "tools/stage_init_preview.py"), "--site-packages", str(SITE),
+        cls.stage = [sys.executable, str(ROOT / "tools/assemble_plugin.py"), "--site-packages", str(SITE),
                      "--runtime-catalog", str(catalog)]
         subprocess.run([*cls.stage, "--destination", str(base / "market"), "--reference-catalog", str(references)],
                        check=True, capture_output=True)
         cls.plugin = base / "market/plugins/kb"
 
     def test_payload_contains_production_modules_only(self):
-        engine = self.plugin / "preview/engine/tools"
+        engine = self.plugin / "engine/tools"
         self.assertEqual({path.name for path in engine.iterdir()}, {"source_map", "knowledge_base"})
         # the review page template is the only production file that is not a Python module.
         self.assertEqual({path.relative_to(engine).as_posix() for path in (engine / "knowledge_base").rglob("*")
@@ -137,7 +137,7 @@ class StagedPluginTest(KnowledgeWorkspace):
     def test_missing_engine_is_reported(self):
         copy = self.root / "plugin"
         shutil.copytree(self.plugin, copy)
-        shutil.rmtree(copy / "preview/engine/tools/knowledge_base")
+        shutil.rmtree(copy / "engine/tools/knowledge_base")
         result = launch(copy, "ask", "inspect")
         self.assertEqual(result.returncode, 1)
         self.assertIn("assembled", result.stderr)

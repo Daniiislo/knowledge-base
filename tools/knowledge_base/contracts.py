@@ -1,4 +1,4 @@
-"""Versioned JSON contracts shared by the builder, reviewer, reader, and curator steps."""
+"""Versioned JSON contracts shared by the build, review, read, and update steps."""
 
 from collections.abc import Callable
 import hashlib

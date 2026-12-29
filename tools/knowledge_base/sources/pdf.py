@@ -8,7 +8,7 @@ import re
 import subprocess
 import unicodedata
 
-from tools.knowledge_base.intake.catalog import MAX_SOURCE_BYTES, is_link
+from tools.knowledge_base.sources.catalog import MAX_SOURCE_BYTES, is_link
 
 
 _TIMEOUT_SECONDS = 120

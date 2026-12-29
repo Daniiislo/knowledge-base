@@ -11,8 +11,8 @@ from tools.knowledge_base.contracts import (
     CHANGES_SCHEMA, PROPOSAL_SCHEMA, SCHEMA, canonical_digest, claim_digest, read_json, status_entries,
     validate,
 )
-from tools.knowledge_base.intake.catalog import read_source
-from tools.knowledge_base.intake.ingest import document_blocks
+from tools.knowledge_base.sources.catalog import read_source
+from tools.knowledge_base.sources.ingest import document_blocks
 from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, build_snapshot, create_snapshot, file_digest, index_digest, linked_snapshots, load_snapshot,
     replace_expected, successor_index, unlinked, verify_snapshot,

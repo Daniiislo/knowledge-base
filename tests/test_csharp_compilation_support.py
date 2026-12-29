@@ -15,8 +15,8 @@ from kb_test_support import helper_options, nupkg, pin, review_for
 from plugins.kb.runtime import references as installer, requirements, workflow
 from plugins.kb.runtime.packages import Package
 from plugins.kb.runtime.references import install_reference
-from tools.knowledge_base.intake.ingest import register_source, start_catalog
-from tools.knowledge_base.intake.maps import record_map
+from tools.knowledge_base.sources.ingest import register_source, start_catalog
+from tools.knowledge_base.sources.maps import record_map
 from tools.knowledge_base.publish.snapshots import create_snapshot
 from tools.source_map.adapters.dotnet.csharp.context_discovery import discover_project_context
 from tools.source_map.adapters.dotnet.csharp.package_references import (
@@ -732,7 +732,7 @@ class SetupSupportWorkflowTest(unittest.TestCase):
         pack = self.program / "dotnet/packs/Microsoft.NETCore.App.Ref/8.0.34/ref/net8.0"
         pack.mkdir(parents=True)
         (pack / "System.Runtime.dll").write_bytes(b"framework metadata")
-        bundle = self.plugin / "preview/roslyn"
+        bundle = self.plugin / "engine/roslyn"
         (bundle / "refs/net8.0").mkdir(parents=True)
         (bundle / "refs/net8.0/System.Runtime.dll").write_bytes(b"framework metadata")
         (bundle / "RoslynHelper.exe").write_bytes(b"synthetic helper")
@@ -1026,7 +1026,7 @@ class RealRoslynCompilationSupportTest(unittest.TestCase):
         self.assertEqual({n["path"] for n in graph_with["nodes"] if n["kind"] == "file"},
                          {"App/App.csproj", "App/Runner.cs", "TargetLib/Handler.cs", "TargetLib/TargetLib.csproj"})
 
-        # 3. End-to-end KB intake + snapshot export: zero support leakage and zero unknown provenance!
+        # 3. End-to-end KB sources + snapshot export: zero support leakage and zero unknown provenance!
         doc_root = self.root / "docs"
         doc_root.mkdir()
         (doc_root / "policy.md").write_text("# Runner policy\n\nRunner invokes handlers.\n", encoding="utf-8")

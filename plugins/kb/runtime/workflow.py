@@ -73,11 +73,11 @@ def _preflight(args, plugin):
     repo = args.repo.resolve(strict=True)
     if not repo.is_dir() or plugin.is_relative_to(repo):
         raise ValueError("The installed plugin must be outside the inspected Git repository")
-    engine, packages = plugin / "preview/engine", plugin / "preview/python-packages"
+    engine, packages = plugin / "engine", plugin / "engine/python-packages"
     if (any(path.resolve() != path for path in (engine, packages))
             or not (engine / "tools/source_map/__main__.py").is_file()
             or not (packages / "tree_sitter").is_dir()):
-        raise ValueError("The preview engine is missing; use an assembled Windows x64 plugin")
+        raise ValueError("The engine is missing; use an assembled Windows x64 plugin")
     if args.output_name != OUTPUT and not re.fullmatch(r"kb-[a-z0-9][a-z0-9-]{0,79}\.json", args.output_name, re.ASCII):
         raise ValueError("Output must be a new kb-*.json basename")
     inputs = Inputs(plugin, repo, cache_path(args.cache, repo, plugin),

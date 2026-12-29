@@ -6,8 +6,8 @@ from textwrap import dedent
 
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import parse_locator, read_json, validate
-from tools.knowledge_base.intake.catalog import load_catalog, private_output, read_source
-from tools.knowledge_base.intake.ingest import blocks, locate
+from tools.knowledge_base.sources.catalog import load_catalog, private_output, read_source
+from tools.knowledge_base.sources.ingest import blocks, locate
 
 
 # Code is hard to judge without the lines around it. These lines are marked as context on the page.

@@ -14,10 +14,10 @@ from tools.knowledge_base import __main__ as cli
 from tools.knowledge_base.__main__ import _reserved
 from tools.knowledge_base.build.drafts import validate_draft
 from tools.knowledge_base.contracts import canonical_digest
-from tools.knowledge_base.intake.ingest import document_blocks
-from tools.knowledge_base.intake.maps import record_map
-from tools.knowledge_base.maintain import freshness
-from tools.knowledge_base.maintain.freshness import apply_proposal, detect_changes, make_proposal, update_status
+from tools.knowledge_base.sources.ingest import document_blocks
+from tools.knowledge_base.sources.maps import record_map
+from tools.knowledge_base.update import freshness
+from tools.knowledge_base.update.freshness import apply_proposal, detect_changes, make_proposal, update_status
 from tools.knowledge_base.publish.snapshots import activate_snapshot, create_snapshot, index_digest, load_snapshot
 from tools.knowledge_base.read.retrieval import retrieve_pages
 
@@ -28,7 +28,7 @@ def tree(folder):
 
 
 class MaintenanceCase(KnowledgeWorkspace):
-    """An active reviewed snapshot plus everything a curator is allowed to see."""
+    """An active reviewed snapshot plus everything an author is allowed to see."""
 
     def setUp(self):
         super().setUp()
@@ -245,7 +245,7 @@ class ProposalTest(MaintenanceCase):
 
     def test_replacement_shows_a_bounded_difference(self):
         current = self.revise_document()
-        # The curator saw that a neighbouring claim depends on the edited rule and asked for it as well.
+        # The author saw that a neighbouring claim depends on the edited rule and asked for it as well.
         proposal = make_proposal(load_snapshot(self.kb, self.base), self.changes(current, ["undo-window"]),
                                  self.replacement(current, retention="Kept for 60 days."))
         self.assertEqual(proposal["status"], "needs_review")

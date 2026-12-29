@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from tools.knowledge_base.contracts import SCHEMA, canonical_digest, validate
-from tools.knowledge_base.intake.catalog import DOCUMENT_SUFFIXES, MAX_SOURCE_BYTES, approved_root, is_link
+from tools.knowledge_base.sources.catalog import DOCUMENT_SUFFIXES, MAX_SOURCE_BYTES, approved_root, is_link
 from tools.knowledge_base.layout import KB_FOLDER
 from tools.source_map.pipeline.inventory import list_source_paths, list_tracked_paths
 

@@ -11,15 +11,15 @@ import _winapi
 from kb_test_support import KnowledgeWorkspace, draft_for, map_for, review_for, sha256
 from tools.knowledge_base.__main__ import build_parser
 from tools.knowledge_base.contracts import canonical_digest
-from tools.knowledge_base.intake import ingest
-from tools.knowledge_base.intake.catalog import private_output, read_source
-from tools.knowledge_base.intake.ingest import ingest_document, locate, register_source, start_catalog
-from tools.knowledge_base.intake.maps import record_map
-from tools.knowledge_base.intake.readers import markdown
-from tools.knowledge_base.maintain.freshness import detect_changes
+from tools.knowledge_base.sources import ingest
+from tools.knowledge_base.sources.catalog import private_output, read_source
+from tools.knowledge_base.sources.ingest import ingest_document, locate, register_source, start_catalog
+from tools.knowledge_base.sources.maps import record_map
+from tools.knowledge_base.sources.readers import markdown
+from tools.knowledge_base.update.freshness import detect_changes
 
 
-class IntakeCase(KnowledgeWorkspace):
+class SourcesCase(KnowledgeWorkspace):
     def setUp(self):
         super().setUp()
         self.empty = start_catalog("archive-notebook", ["archive", "notebook"], code_root=self.code, allow=["src"],
@@ -34,7 +34,7 @@ class IntakeCase(KnowledgeWorkspace):
                                 "reader_label": "Archive rules", **options})
 
 
-class RegisterTest(IntakeCase):
+class RegisterTest(SourcesCase):
     def test_new_document_is_recorded_with_its_hash_and_location(self):
         result = self.first()
         self.assertEqual((result["outcome"], result["source_id"]), ("new", "doc-rule"))
@@ -142,7 +142,7 @@ class RegisterTest(IntakeCase):
             start_catalog("archive-notebook", ["archive"], code_root=self.code)
 
 
-class ContextTest(IntakeCase):
+class ContextTest(SourcesCase):
     CODE = {"kind": "code", "version": "c1", "classification": "private", "reader_label": "Policy"}
 
     def test_context_is_recorded_or_explicitly_unknown(self):
@@ -202,7 +202,7 @@ class MarkdownTest(unittest.TestCase):
         self.assertEqual(self.places("Title\n=====\n\nBody.\n"), [(0, 1), (0, 2)])
 
 
-class IngestTest(IntakeCase):
+class IngestTest(SourcesCase):
     def test_every_block_has_a_locator_the_draft_check_accepts(self):
         catalog = self.first()["catalog"]
         extract = ingest_document(catalog, "doc-rule")
@@ -237,7 +237,7 @@ class IngestTest(IntakeCase):
                 private_output(folder / "x.json", self.empty)
 
 
-class WorkflowTest(IntakeCase):
+class WorkflowTest(SourcesCase):
     """Run the documented commands from an approved file to a cited answer."""
 
     def run_cli(self, *args, expected=0):
@@ -299,7 +299,7 @@ class WorkflowTest(IntakeCase):
         self.assertIn("Register", result["detail"])
 
 
-class IntakeGuideTest(unittest.TestCase):
+class DocumentGuideTest(unittest.TestCase):
     def test_every_documented_command_matches_the_parser(self):
         guide = (Path(__file__).parents[1] / "plugins/kb/skills/build-knowledge/references/intake.md").read_text(
             encoding="utf-8")

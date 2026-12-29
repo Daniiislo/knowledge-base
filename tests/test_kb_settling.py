@@ -197,16 +197,16 @@ class SettlingTest(SettlingCase):
         before = self.pages()
         self.settle()
         policy = self.code / "src/Policy.cs"
-        original = policy.read_text(encoding="utf-8")
-        policy.write_text(original + "// changed\n", encoding="utf-8")
+        original = policy.read_bytes()
+        policy.write_bytes(original + b"// changed\n")
         # Renaming the folder, as for a build that must restart, would take the records of the published page away.
         entry = self.entry()
         self.assertEqual((entry["next"], entry["snapshot_id"]), ("done", before[SHARE]))
-        self.assertIn("curate", entry["settling_failed"])
+        self.assertIn("update the page", entry["settling_failed"])
         self.assertEqual(self.entry(ARCHIVE)["next"], "done")
         self.assertEqual(self.pages(), before)
         self.assertTrue((self.work / SHARE / "published" / before[SHARE] / "catalog.json").is_file())
-        policy.write_text(original, encoding="utf-8")
+        policy.write_bytes(original)
         self.assertEqual(self.entry()["next"], "settle")
 
     def test_changed_source_must_be_updated_first(self):
