@@ -102,4 +102,5 @@ Duyệt kế hoạch này là duyệt các lần chạy trên. Một lần dựn
 - Lần chạy toàn bộ flow dùng nhiều hơn mức 0,7 triệu token. Không dựng lại lần thứ hai.
 - Chủ dự án đã nghiệm thu phần 1, kể cả số token vượt mức, và duyệt một pull request cho phần 1, phần 2 và bước 3.2, commit trong lúc làm và review code trước khi tạo pull request.
 - Các bước 2.1 đến 2.5 và 3.2 đã xong. [Báo cáo](../reports/2026-12-29-kb-user-flow-part-2.vi.md) ghi bằng chứng. Các lệnh thủ công của `curate` không còn, vì `find-changes` và `start-update` thay cho chúng.
-- Tiếp theo: sau khi merge, tạo các gói runtime (3.1) và bản ứng viên (3.3), rồi thử cài trên cả hai host (3.4). Việc merge và phát hành cần chủ dự án đồng ý.
+- Chủ dự án đã đồng ý merge và phát hành. Bản 0.3.0 đã được phát hành và cài được từ GitHub trên cả hai host; [báo cáo](../reports/2026-12-29-kb-user-flow-part-2.vi.md#bản-phát-hành-030) liệt kê những gì đã kiểm tra. Hai phần của kế hoạch chưa làm: danh sách tham chiếu biên dịch của 3.1, và chạy trọn `init`, `ask`, `update` trên cả hai host của 3.4.
+- Tiếp theo: chạy trọn luồng của bản đã phát hành trong Codex và Claude Code.

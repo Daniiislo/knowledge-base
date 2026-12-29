@@ -73,7 +73,7 @@ Review tự động của pull request, và lần xem lại các bản sửa, t�
 ## Chưa được xác lập
 
 - Toàn bộ lần cập nhật sau các sửa đổi trong bảng trên. Từng phần đã được test.
-- Plugin được cài thật trong Codex hoặc Claude Code. Việc này thuộc về bước phát hành.
+- `init` và `update` chạy với agent từ gói đã phát hành, và mọi lệnh bên trong một phiên Codex. Mục phát hành bên dưới ghi những gì đã thử.
 - Dự án lớn, chạy lặp lại, và cập nhật sau khi có phiên bản compiler mới. Trường hợp cuối sẽ kiểm tra mọi quy tắc trích dẫn code trong các mảng được cập nhật.
 - Việc so sánh sau khi cập nhật với agent thật. Phần này có test của engine, và ước tính chi phí cập nhật chưa gồm nó.
 - Khi tên file được giấu, `kb:ask` có thể bỏ sót một file đã đổi nếu còn một bản sao chưa đổi. `kb:update` vẫn tìm ra.
@@ -101,3 +101,18 @@ Toàn bộ có 951 test; 176 bị bỏ qua vì chưa cấu hình compiler, Go, P
 | Không tự duyệt bản sửa của mình | Giữ |
 | Báo thiếu không làm đổi kiến thức chung | Giữ, trong `ask` và `update` |
 | Không sửa snapshot hay bỏ qua digest | Gộp vào "khi một lệnh từ chối" |
+
+## Bản phát hành 0.3.0
+
+Gói là commit `c9c88e5` của nhánh `release/v0.3.0`, lắp ráp từ bản merge của pull request. Cả hai marketplace trỏ tới commit này.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Gói trình biên dịch C# | Dựng lại từ mã nguồn hiện tại bằng .NET SDK 10.0.402. Cả 154 test cần trình biên dịch đều đạt; 17 test trong số đó dùng một bản dựng từ cùng mã nguồn nhưng không kèm runtime. |
+| Gói Node và TypeScript | Hash giống bản 0.2.0 |
+| Nội dung gói | Có engine, đủ bảy lệnh, phiên bản khớp nhau; không thấy file riêng tư hay đường dẫn máy |
+| Cài từ GitHub trong hồ sơ sạch | Thành công trên Codex 0.179.0 và Claude Code 2.1.358 |
+| `check-computer`, rồi `map` với lần tải thật, từ cả hai bản cài | Thành công trên một dự án C# giả lập; hai map giống nhau |
+| `kb:about` và `kb:ask` trong Claude Code | Trả lời từ KB của lần thử, có liên kết tới quy tắc, và nói rõ KB không có điều mà câu hỏi nêu tên |
+
+Danh sách tham chiếu biên dịch không nằm trong bản này, vì nó được lập cho các dự án thử và chưa được xem xét cho dự án khác. Khi thiếu danh sách, map của dự án C# chỉ có một phần ở chỗ máy không có gói NuGet cần thiết.

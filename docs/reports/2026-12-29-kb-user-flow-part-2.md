@@ -73,7 +73,7 @@ The automated review of the pull request, and a second look at its fixes, found 
 ## Not established
 
 - The whole update after the corrections in the table above. Their parts were tested.
-- The installed plugin in Codex or Claude Code. This belongs to the release.
+- `init` and `update` with agents from the published package, and any command inside a Codex session. The release section below says what was tried.
 - Large projects, repeated runs, and an update after a new compiler version. The last one checks every rule that cites code in the areas that are updated.
 - The comparison after an update with real agents. It is covered by an engine test, and the estimate of an update does not include it.
 - When the names of files are hidden, `kb:ask` can miss a changed file if an unchanged copy of it exists. `kb:update` still finds it.
@@ -101,3 +101,18 @@ The full suite has 951 tests; 176 were skipped because their compiler, Go, Poppl
 | Do not approve your own correction | Keep |
 | A gap report does not change shared knowledge | Keep, in `ask` and `update` |
 | Do not edit snapshots or bypass a digest | Merge into "when a command refuses something" |
+
+## Release 0.3.0
+
+The package is commit `c9c88e5` of the branch `release/v0.3.0`, assembled from the merge of the pull request. Both marketplaces name this commit.
+
+| Check | Result |
+| --- | --- |
+| C# compiler package | Built again from the current source with .NET SDK 10.0.402. All 154 tests that need a compiler passed; 17 of them used a build of the same source that is not self-contained. |
+| Node and TypeScript packages | Same hashes as in version 0.2.0 |
+| Package contents | Engine, seven commands, equal versions; no private files or machine paths found |
+| Installation from GitHub in a clean profile | Worked in Codex 0.179.0 and Claude Code 2.1.358 |
+| `check-computer`, then `map` with the real download, from both installations | Worked on a synthetic C# project; both maps are the same |
+| `kb:about` and `kb:ask` in Claude Code | Answered from the KB of the trial, with links to its rules, and said that the KB does not cover what the question named |
+
+The list of compile references is not part of this release, because it was made for trial projects and not reviewed for others. Without it, the map of a C# project stays partial where a NuGet package is missing on the computer.
