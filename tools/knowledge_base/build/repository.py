@@ -24,6 +24,7 @@ from tools.knowledge_base.publish.snapshots import (
     activate_snapshot, build_snapshot, check_review, create_snapshot, index_digest, linked_snapshots, make_staging_dir,
     verify_snapshot,
 )
+from tools.knowledge_base.read.points import disputed_rules, list_points, rejection_reasons
 from tools.knowledge_base.read.review_page import render_review_page
 from tools.source_map.pipeline.inventory import list_tracked_paths
 from tools.source_map.pipeline.revision import checked_out, matches_blob
@@ -34,6 +35,7 @@ _DRAFT = re.compile(r"draft-([1-9]\d{0,3})\.json")
 _LAST_CORRECTION = 3
 # A published page that another page could correct or complete is opened once more in this folder.
 SETTLING = "settling"
+_DISPUTED = "disputed.json"
 
 
 def _source_id(path: str) -> str:
@@ -337,7 +339,8 @@ def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
             catalog = load_catalog(folder / "catalog.json")
             draft, review = read_json(folder / f"draft-{number}.json"), read_json(folder / f"review-{number}.json")
             name = build_snapshot(draft, catalog, review)[0]["snapshot_id"]
-            keep_published(work, name, catalog, draft, review, read_json(folder / f"investigation-{number}.json"))
+            keep_published(work, name, catalog, draft, review, read_json(folder / f"investigation-{number}.json"),
+                           rejection_reasons(folder / f"review-notes-{number}.json"), entry.get("snapshot_id"))
             if (kb_root / "snapshots" / name).is_dir():
                 # An interrupted run exported it but did not activate it.
                 verify_snapshot(kb_root, name)
@@ -357,7 +360,8 @@ def publish_ready(plan: dict, work: Path, kb_root: Path) -> list[dict]:
 
 
 def keep_published(work: Path, snapshot_id: str, catalog: dict, draft: dict, review: dict,
-                   investigation: dict | None = None) -> None:
+                   investigation: dict | None = None, reasons: dict[str, str] | None = None,
+                   replaced: str | None = None) -> None:
     """Keep the records behind one snapshot. A later update and the review page need exactly these versions."""
     private_output(work / "x", catalog)
     folder = work / catalog["capability_id"] / "published" / snapshot_id
@@ -366,6 +370,35 @@ def keep_published(work: Path, snapshot_id: str, catalog: dict, draft: dict, rev
                          ("validation", validate_draft(draft, catalog)), ("investigation", investigation)):
         if record is not None:
             write_record(folder / f"{name}.json", record)
+    if replaced != snapshot_id:
+        earlier = _disputed(folder.parent / replaced) if replaced is not None else []
+        if disputed := disputed_rules(catalog, draft, review, reasons or {}, earlier):
+            write_record(folder / _DISPUTED, disputed)
+
+
+def _disputed(folder: Path) -> list[dict]:
+    path = folder / _DISPUTED
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+
+def _published_rules(work: Path, kb_root: Path) -> tuple[list[tuple], list[str]]:
+    """Read the records behind every active page, and name the pages whose records are not on this computer."""
+    rules, missing = [], []
+    for name, snapshot in sorted(active_snapshots(kb_root).items()):
+        folder = work / name / "published" / snapshot
+        try:
+            rules.append((*(validate(read_json(folder / f"{kind}.json"), kind)
+                            for kind in ("catalog", "draft", "review")), _disputed(folder)))
+        except (OSError, ValueError):
+            # Built by an older version or on another computer.
+            missing.append(name)
+    return rules, missing
+
+
+def points_for_person(work: Path, kb_root: Path) -> dict:
+    """List what only a person can settle in the published pages."""
+    rules, missing = _published_rules(work, kb_root.resolve(strict=True))
+    return {**list_points(rules), **({"without_records": missing} if missing else {})}
 
 
 def _all_in_repository(catalogs: list[dict], kb_root: Path) -> bool:
@@ -399,18 +432,11 @@ def refresh_review_page(work: Path, kb_root: Path, language: str | None = None) 
 
     It quotes sources. It therefore sits beside the index only when their text is already committed.
     """
-    kb_root, rules, missing = kb_root.resolve(strict=True), [], []
-    for name, snapshot in sorted(active_snapshots(kb_root).items()):
-        folder = work / name / "published" / snapshot
-        try:
-            rules.append(tuple(validate(read_json(folder / f"{kind}.json"), kind)
-                               for kind in ("catalog", "draft", "review")))
-        except (OSError, ValueError):
-            # Built by an older version or on another computer.
-            missing.append(name)
+    kb_root = kb_root.resolve(strict=True)
+    rules, missing = _published_rules(work, kb_root)
     if not rules:
         raise ValueError("The work folder has no records of a published page")
-    catalogs = [catalog for catalog, _, _ in rules]
+    catalogs = [catalog for catalog, *_ in rules]
     for catalog in catalogs:
         private_output(work / "x", catalog)
     shared, private = kb_root / REVIEW_PAGE, work / REVIEW_PAGE
@@ -419,7 +445,8 @@ def refresh_review_page(work: Path, kb_root: Path, language: str | None = None) 
         # Keep the language that the owner chose for the current page.
         before = next((page.read_text(encoding="utf-8")[:200] for page in (target, other) if page.is_file()), "")
         language = "vi" if '<html lang="vi">' in before else "en"
-    page, result = render_review_page(rules, language, CODE_MAP if (target.parent / CODE_MAP).is_file() else None)
+    page, result = render_review_page([rule[:3] for rule in rules], language,
+                                      CODE_MAP if (target.parent / CODE_MAP).is_file() else None, list_points(rules))
     handle, name = tempfile.mkstemp(prefix=".review-", dir=target.parent)
     working = Path(name)
     try:
@@ -431,4 +458,5 @@ def refresh_review_page(work: Path, kb_root: Path, language: str | None = None) 
     # Never leave an older copy that looks current or shows a source that is no longer shared.
     other.unlink(missing_ok=True)
     return {"path": str(target), "shared": target == shared, "claims": result["claims"],
-            "changed_sources": result["changed_sources"], **({"without_records": missing} if missing else {})}
+            "changed_sources": result["changed_sources"], "points": result["points"],
+            **({"without_records": missing} if missing else {})}

@@ -1,6 +1,7 @@
 """Register sources, then build, review, publish locally, read, and maintain evidence-based knowledge."""
 
 import argparse
+from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 import json
@@ -10,7 +11,8 @@ from subprocess import CalledProcessError
 
 from tools.knowledge_base.build.drafts import prepare_draft, split_builder_envelope, validate_draft
 from tools.knowledge_base.build.repository import (
-    add_sources, build_status, keep_published, publish_ready, refresh_review_page, start_build,
+    add_sources, build_status, keep_published, points_for_person, publish_ready, refresh_review_page,
+    start_build,
 )
 from tools.knowledge_base.build.settling import open_gaps, shared_claims, start_settling
 from tools.knowledge_base.contracts import (
@@ -307,6 +309,13 @@ def _review_page(args) -> tuple[int, dict]:
     raise ValueError("Use --work with --kb-root for published pages, or --rules with --output for drafts")
 
 
+def _list_points(args) -> tuple[int, dict]:
+    result = points_for_person(args.work, args.kb_root)
+    gaps = Counter(row["settled_by"] or "not_recorded" for row in result["other_gaps"])
+    # The page shows every other gap. The agent that reads this output needs only their number.
+    return 0, {"status": "listed", **result, "other_gaps": dict(sorted(gaps.items()))}
+
+
 def _check_documents(args) -> tuple[int, dict]:
     if args.folder is None:
         if args.poppler is not None:
@@ -405,7 +414,8 @@ def _apply_update(args) -> tuple[int, dict]:
         result = apply_proposal(proposal, review, catalog, args.kb_root, expected)
         if args.work is not None:
             try:
-                keep_published(args.work, result["snapshot_id"], catalog, proposal["draft"], review)
+                keep_published(args.work, result["snapshot_id"], catalog, proposal["draft"], review,
+                               replaced=proposal["base_snapshot_id"])
             except (OSError, ValueError) as error:
                 result = {**result, "records_error": str(error) if type(error) is ValueError else type(error).__name__}
             result = {**result, **_refreshed(args)}
@@ -497,6 +507,11 @@ def build_parser() -> argparse.ArgumentParser:
     review_page.add_argument("--work", type=Path, help="with --kb-root: write the page of all published rules again")
     review_page.add_argument("--kb-root", type=Path)
     review_page.set_defaults(run=_review_page)
+
+    points = commands.add_parser("list-points", help="list the points of the published pages that only a person can settle")
+    points.add_argument("--work", type=Path, required=True, help="private work folder with the published records")
+    points.add_argument("--kb-root", type=Path, required=True)
+    points.set_defaults(run=_list_points)
 
     snapshot = commands.add_parser("snapshot", help="export approved claims as an immutable snapshot")
     snapshot.add_argument("--catalog", type=Path, required=True)
