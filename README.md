@@ -19,7 +19,7 @@ It is for teams that use Codex or Claude Code, and also for people who only read
 | Build or update a KB | Windows x64, Git for Windows, 64-bit Python 3.14, and Codex or Claude Code |
 | Ask a KB | Codex or Claude Code, with this plugin |
 
-The project must be a Git repository. The source map covers C#, JavaScript, TypeScript and Vue. A KB of other code can be built without a map.
+The project must be a Git repository. The source map covers C#, JavaScript and TypeScript. A KB of other code can be built without a map.
 
 ## Install
 
@@ -69,9 +69,11 @@ To add a document later, put it in the same folder and run `kb:update`.
 
 | Place | Contents | In Git |
 | --- | --- | --- |
-| `docs/kb/` | The checked rules, their index and `review.html`, a page that shows each rule beside its source | You decide when to commit it |
+| `docs/kb/` | The checked rules and their index | You decide when to commit it |
 | `docs/kb/work/` | Drafts, extracts and records of the build. `kb:update` needs them. | Ignored |
+| `review.html` | Every rule beside its source | In `docs/kb/` when all sources are committed in the project, otherwise in `docs/kb/work/`, because the page quotes them |
 
+- The names of private documents stay hidden, unless you allow them during `kb:init`. The rules taken from them do not, so look at them before you commit.
 - The plugin sends nothing to a service of its own. Your coding agent reads the approved files with the model that you already use.
 - Every rule is checked by a second agent, not by a person. An answer says so, and names what a person has confirmed.
 
@@ -92,9 +94,9 @@ The [user guide](docs/GUIDE.md) explains each one.
 ## Limits
 
 - Building costs tokens: in our trial, one small area took roughly 300,000 to 450,000, with several agents. `kb:init` shows an estimate before it starts.
-- The KB does not update itself. `kb:ask` tells you when files behind it have changed; `kb:update` then checks only the areas concerned.
+- The KB does not update itself. `kb:ask` tells you when project files behind it have changed, if Python 3.14 is installed. It cannot see changes in documents outside the project. `kb:update` finds both and checks only the areas concerned.
 - `kb:update` works on the computer that has the `docs/kb/work` folder of the build. Git does not share this folder, so keep a backup. If it is lost, the KB can still be asked, but an update needs a new build.
-- Go projects, macOS and Linux work only [from a clone](docs/GUIDE.md#use-a-clone), and only for source maps.
+- Creating and updating a KB needs Windows. Asking works everywhere. On macOS and Linux, source maps can be made [from a clone](docs/GUIDE.md#use-a-clone); the same holds for maps of Go code.
 - The KB describes rules, not the current state of a customer or an order.
 
 ## Remove

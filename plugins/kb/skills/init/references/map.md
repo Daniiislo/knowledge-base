@@ -31,4 +31,4 @@ List the name, version, size and source of each download, then what the plan lea
 
 An approval covers exactly the plan that was shown. When the command returns another plan, show that one too.
 
-For Vue files, confirm the major version with the user and add `--vue-major 2` or `3`; the suffix does not show it.
+For Vue files, confirm the major version with the user and add `--vue-major 2` or `3`; the suffix does not show it. If the plugin has no compiler for Vue, leave the option out and tell the user that the map lacks the `.vue` files.

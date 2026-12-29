@@ -28,7 +28,9 @@ python -I -S "<installed skill directory>/run.py" <command> <options>
 
 Run `kb check-computer --repo "<Git root>"` before any question. When something is missing, show the whole list with the actions and stop.
 
-If `docs/kb/work/plan.json` exists, an earlier run approved it. Run `build-status` as described in [the build guide](references/build.md), show the progress, and continue: the earlier approval still holds, so ask only when the scope or the plan changed. When nothing is open any more, offer the areas that were left for later.
+If `docs/kb/work/plan.json` exists, an earlier run approved it. Run `build-status` as described in [the build guide](references/build.md), show the progress, and continue: the earlier approval still holds, so ask only when the scope or the plan changed. When nothing is open any more, offer the areas that were left for later, or `kb:update` when there are none.
+
+If `docs/kb/index.md` exists without this plan, the private folder of the build is missing. Say so before anything else: the KB can still be asked, but it can only be changed by a new build at full cost, or where that folder still is. For a new build use the area names of the index, so that each new page replaces the old one.
 
 ## 2. Agree on the scope
 
@@ -37,11 +39,7 @@ Look at the names of the tracked files, and run `kb check-documents --repo "<Git
 - **Code:** suggest the folders that hold the program and its tests.
 - **Documents:** offer the folders that were found, with their numbers of readable and other files; another folder, also outside the project; a new `docs/references/` if the project has none; or no documents. A KB has one document folder, and a parent folder covers several. Say what documents add: intended rules and reasons, which code does not show.
 
-Then:
-
-- When the user chooses a new folder, create it, say what to put there, and stop until they run `kb:init` again.
-- Run `kb check-documents` with `--folder "<folder>"`. Tell the user which files will not be read, why, and what to do. Offer `git add` for the files under `not_in_git`, because the build reads only tracked files inside a project. For PDF files, ask for the folder of an installed Poppler and add `--poppler`; mention what the conversion reports as lost.
-- A folder outside the project may be private. Say once that the originals stay there, but rules taken from them will appear in `docs/kb`, where everyone with access to the project can read them. Ask whether readers may see the names of the documents; without a clear yes they stay hidden. Do not raise it again.
+When the user chooses documents, follow [the documents guide](references/documents.md) before you go on.
 
 Run `kb prepare-folder --repo "<Git root>"`. It creates `docs/kb` for the results and `docs/kb/work`, which Git ignores, for private working files.
 
@@ -90,6 +88,6 @@ Close with one message:
 - the areas that can be asked now, those that failed and why, and those left for later;
 - files that were not read;
 - the points from `kb list-points --work "<work>" --kb-root "<docs/kb>"`, by number and in plain words: conflicts, questions that no source answers, and rules on which author and reviewer disagreed. Only people can settle these, now or later with `kb:update`; the KB works without it. When there are none, say so. `code_findings` are places where the code only contradicts itself, such as an old comment; mention them separately, for developers;
-- where `review.html` is. It opens with the same points and shows every rule beside its source;
-- what to commit: `docs/kb`, in which Git already ignores `work`. Commit only when asked. A copy of the folder, unlike a Git checkout, also holds the private files in `work`;
+- where the review page is, from `review_page.path` of the last `publish-ready`. It opens with the same points and shows every rule beside its source. It lies in `work` as long as a source is private or not committed, because it quotes the sources;
+- what to commit: `docs/kb`, in which Git already ignores `work`. Commit only when asked. If private documents were used, remind the user that the commit shares rules taken from them. For readers who may not see the code, copy only `index.md`, `snapshots`, `status.json` and `confirmations.json`;
 - the next step: `kb:ask`, with an example question that this KB can answer.

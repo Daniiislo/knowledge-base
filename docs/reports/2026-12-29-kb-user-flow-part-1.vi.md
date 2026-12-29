@@ -60,4 +60,4 @@ Toàn bộ có 899 test; 176 bị bỏ qua vì chưa cấu hình compiler, Go, P
 
 ## Từng quy tắc cũ được xử lý thế nào
 
-Bảng quy tắc nằm trong [bản tiếng Anh](2026-12-29-kb-user-flow-part-1.md#what-happened-to-each-old-rule). Tóm tắt: các quy tắc an toàn được giữ và chỉ nói một lần; những gì engine tự kiểm tra được thì bỏ khỏi skill; các bước làm thủ công từng lệnh, con số token viết cứng và giới hạn ba lựa chọn được bỏ.
+Đây chỉ là bản tóm tắt; bảng đầy đủ nằm trong [bản tiếng Anh](2026-12-29-kb-user-flow-part-1.md#what-happened-to-each-old-rule). Các quy tắc an toàn được giữ và chỉ nói một lần; những gì engine tự kiểm tra được thì bỏ khỏi skill; các bước làm thủ công từng lệnh, con số token viết cứng và giới hạn ba lựa chọn được bỏ. Các giới hạn về tài liệu, gồm phần PDF làm mất mà không báo và việc giấu tên tài liệu riêng tư, được giữ trong hướng dẫn tài liệu hoặc do engine bảo đảm.

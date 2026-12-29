@@ -61,7 +61,7 @@ Start a new session afterwards. To remove it, use `codex plugin remove kb@knowle
 
 ### Create a Knowledge Base
 
-Run `kb:init` in the project. It checks the computer first, and then asks up to three times:
+Run `kb:init` in the project. It checks the computer first. You then make three main decisions:
 
 1. **Scope:** which code folders and which document folder to use. Only files that Git tracks are read inside a project.
 2. **Tools,** only if one is missing: you see its name, version, size and source. Nothing is downloaded before you agree.
@@ -69,7 +69,7 @@ Run `kb:init` in the project. It checks the computer first, and then asks up to 
 
 Then one agent writes each area and another one checks it. The session stays open and shows the progress, for example "8 of 15 steps". If it is interrupted, run `kb:init` again; finished steps are kept. An area can be asked as soon as it is checked.
 
-The result is in `docs/kb`. Open `review.html` there to see every rule beside its source. Commit the folder when you want to share it; Git ignores its private part, `docs/kb/work`.
+The result is in `docs/kb`. The last message names the place of `review.html`, which shows every rule beside its source. It is in `docs/kb` when all sources are committed in the project, and otherwise in the private `docs/kb/work`, because the page quotes them. Commit the folder when you want to share it; Git ignores its private part, `docs/kb/work`.
 
 ### Add documents
 
@@ -87,7 +87,7 @@ If the KB exists already, run `kb:update` afterwards.
 
 Run `kb:ask` with a question in your own words. The answer links to the rule and its source. It also says what is not established, where sources contradict each other, and which rules rest on a file that has changed since.
 
-A colleague needs only this plugin and the committed `docs/kb` folder, no Python. With Python 3.14 the answer can also tell which files have changed.
+A colleague needs only this plugin and the committed `docs/kb` folder, no Python. With Python 3.14 the answer can also tell how many project files have changed and which rules rest on them. Documents outside the project are not checked. To share the KB with people who may not see the code, give them only `index.md`, `snapshots`, `status.json` and `confirmations.json`.
 
 ### Keep it up to date
 
@@ -107,7 +107,7 @@ An update needs the private folder `docs/kb/work` of the build, which Git does n
 - **You give an answer that no source contains:** the agent shows you the sentence and adds it to `project-decisions.md` in your document folder, with your role and the date.
 - **A rule is wrong:** say so. The agent looks at its sources and corrects the rule, or shows you what the sources say.
 
-Decisions are saved in `docs/kb/confirmations.json` with a role, not a name. One counts only for its own rule and ends when that rule changes. It is a note, not a proof of who said it.
+Decisions about existing rules are saved in `docs/kb/confirmations.json` with a role, not a name. One counts only for its own rule and ends when that rule changes. A contradiction that appears later is shown again. It is a note, not a proof of who said it.
 
 ### Map only the code
 
@@ -221,7 +221,7 @@ What each reader leaves out is listed in the specs of the [links](specs/2026-12-
 | Message | Meaning and next step |
 | --- | --- |
 | `engine is missing` | The plugin was installed without its engine. Use a published release, or a clone for source maps. |
-| `This preview requires Windows x64 and 64-bit Python 3.14` | `kb:init` and `kb:update` run only there. On other systems, use a clone for source maps. |
+| `The source map requires Windows x64 and 64-bit Python 3.14` | `kb:init` and `kb:update` run only there. On other systems, use a clone for source maps. |
 | `already exists` | A map or page is never replaced by accident. Ask to replace the map, or choose a new name. |
 | `JSX/TSX files require the JS/TS compiler` | Select the `jsx-tsx-compiler` adapter, or run `kb:init`. |
 | `Compiler runtime paths must be outside the inspected repository` | Use a Node, TypeScript or helper that does not belong to the project. |

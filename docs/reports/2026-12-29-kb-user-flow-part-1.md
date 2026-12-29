@@ -86,7 +86,7 @@ The full suite has 899 tests; 176 were skipped because their compiler, Go, Poppl
 | Token and time figures in the text | Engine: `check-plan` estimate |
 | Offer exactly three choices for parallel work | Drop: the user may choose any number |
 | **One area by hand** | |
-| `start-catalog`, `register-source`, `ingest-document`, `record-map`, `prepare`, `snapshot`, `activate` step by step | Drop: `start-build` and `publish-ready` do this. The commands stay for updates |
+| `start-catalog`, `register-source`, `ingest-document`, `record-map`, `prepare`, `snapshot`, `activate` step by step | Drop: `start-build` and `publish-ready` do this |
 | Builder envelope and `unpack-builder` | Drop from the text: no current flow uses it |
 | **Writing** | |
 | One claim per condition; true on its own; state only what the source settles | Keep in the author guide |
@@ -108,3 +108,8 @@ The full suite has 899 tests; 176 were skipped because their compiler, Go, Poppl
 | Failure twice: write `failed.json` | Keep |
 | Compare areas once, open only concerned pages | Keep |
 | Commit `docs/kb` without `work`; who receives which files | Keep, short |
+| **Documents** | |
+| Text in images, colors and highlighting of a PDF are lost without a report | Keep in the documents guide |
+| Names and classification of private documents | Engine: hidden names once chosen for a KB. The documents guide says when to ask |
+| Remind the user of private rules before a commit | Keep, in the last message of `init` |
+| Unknown versions are shown as unknown | Engine: each snapshot records them; `ask` does not repeat them |

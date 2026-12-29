@@ -2,7 +2,7 @@
 
 [Bản tiếng Anh](2026-12-29-kb-user-flow.md) là bản chuẩn · [Kế hoạch](../plans/2026-12-29-kb-user-flow.vi.md) · [Kiến trúc sản phẩm](../PRODUCT_DESIGN.vi.md) · [KB cho toàn repo](2026-12-27-whole-repository-kb.vi.md) · [Quyết định lưu trữ](../decisions/2026-12-16-kb-build-storage-and-access.vi.md)
 
-Trạng thái: **đã thống nhất với chủ dự án ngày 2026-12-29;** xem [quyết định của chủ dự án](#11-quyết-định-của-chủ-dự-án). Chưa có gì trong đây được triển khai.
+Trạng thái: **đã thống nhất với chủ dự án ngày 2026-12-29;** xem [quyết định của chủ dự án](#11-quyết-định-của-chủ-dự-án). Phần 1 và 2 đã được triển khai; xem báo cáo [phần 1](../reports/2026-12-29-kb-user-flow-part-1.vi.md) và [phần 2](../reports/2026-12-29-kb-user-flow-part-2.vi.md). Việc phát hành ở phần 3 vẫn còn mở.
 
 ## 1. Kết quả cần đạt
 

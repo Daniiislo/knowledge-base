@@ -9,7 +9,7 @@ kb start-build --plan "<plan>" --work "<work>" --kb-root "<kb>" --classification
 ```
 
 - Repeat `--capability` for each chosen area; leave it out to build all. Run the command again later to build more.
-- Use `--classification private` when the names of documents must stay hidden.
+- Use `--classification private` when the names of files must stay hidden. Areas that are added later follow it by themselves.
 - Add `--graph "<kb>/source-map.json"` when there is a map.
 
 Each area gets a folder in `<work>` with its sources. `skipped.json` there names files that could not be used; tell the user when one matters.
@@ -51,7 +51,7 @@ Pages can contradict each other, or leave open what another page answers. When n
 2. Give this file and the published pages to one fresh agent. It searches the pages for the terms of a gap instead of reading all of them, and writes two lists, `[]` when empty:
    - `conflicts.json`: statements that contradict each other where a page does not show it, `[{"id": "<name>", "reason": "<sentence>", "statements": [{"capability_id": "<area>", "claim_id": "<id>"}]}]`. A document that requires one thing while the code does another counts.
    - `gaps.json`: gaps that another page or a named file answers, `[{"capability_id": "<area>", "gap_id": "<id>", "look_at": "<page and claim, or file>"}]`.
-3. Also with empty lists, run `kb start-settling --plan "<plan>" --work "<work>" --kb-root "<kb>" --conflicts "<file>" --gaps "<file>"`. It records the comparison and reopens only the pages concerned. Correct the list when a page is `refused`.
+3. Also with empty lists, run `kb start-settling --plan "<plan>" --work "<work>" --kb-root "<kb>" --conflicts "<file>" --gaps "<file>"`. It records the comparison and reopens only the pages concerned. When a page is `refused`, follow the reason: correct the list, or leave the page out of it and tell the user why.
 4. Repeat the loop above until `stage` is `finished`. Readers keep the old page until the new one is checked. `settling_failed` and `update_failed` mean that the old page stays.
 
 Never rename or delete a folder that holds `published/`; `kb:update` needs it.

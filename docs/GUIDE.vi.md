@@ -61,7 +61,7 @@ Sau đó mở phiên mới. Để gỡ, dùng `codex plugin remove kb@knowledge-
 
 ### Tạo Knowledge Base
 
-Chạy `kb:init` trong dự án. Lệnh kiểm tra máy trước, rồi hỏi nhiều nhất ba lần:
+Chạy `kb:init` trong dự án. Lệnh kiểm tra máy trước. Sau đó bạn có ba quyết định chính:
 
 1. **Phạm vi:** dùng những thư mục code nào và thư mục tài liệu nào. Trong dự án, chỉ những file Git đang theo dõi mới được đọc.
 2. **Công cụ,** chỉ khi thiếu: bạn thấy tên, phiên bản, dung lượng và nguồn. Không có gì được tải về trước khi bạn đồng ý.
@@ -69,7 +69,7 @@ Chạy `kb:init` trong dự án. Lệnh kiểm tra máy trước, rồi hỏi nh
 
 Sau đó một agent viết từng mảng và một agent khác kiểm tra. Phiên làm việc vẫn mở và hiện tiến độ, ví dụ "8 trên 15 bước". Nếu bị ngắt, hãy chạy lại `kb:init`; các bước đã xong được giữ. Mảng nào kiểm tra xong thì hỏi được ngay.
 
-Kết quả nằm ở `docs/kb`. Mở `review.html` trong đó để xem từng quy tắc bên cạnh nguồn của nó. Khi muốn chia sẻ, hãy commit thư mục này; Git bỏ qua phần riêng tư `docs/kb/work`.
+Kết quả nằm ở `docs/kb`. Tin nhắn cuối cho biết `review.html` nằm ở đâu; trang này đặt từng quy tắc bên cạnh nguồn của nó. Trang nằm trong `docs/kb` khi mọi nguồn đã được commit trong dự án, còn không thì nằm trong thư mục riêng tư `docs/kb/work`, vì trang có trích nguồn. Khi muốn chia sẻ, hãy commit thư mục này; Git bỏ qua phần riêng tư `docs/kb/work`.
 
 ### Thêm tài liệu
 
@@ -87,7 +87,7 @@ Nếu KB đã có, hãy chạy `kb:update` sau đó.
 
 Chạy `kb:ask` với câu hỏi bằng lời của bạn. Câu trả lời dẫn tới quy tắc và nguồn của nó. Câu trả lời cũng nói điều gì chưa xác định được, chỗ nào các nguồn mâu thuẫn, và quy tắc nào dựa trên file đã thay đổi từ đó.
 
-Đồng nghiệp chỉ cần plugin này và thư mục `docs/kb` đã commit, không cần Python. Nếu có Python 3.14, câu trả lời còn cho biết file nào đã thay đổi.
+Đồng nghiệp chỉ cần plugin này và thư mục `docs/kb` đã commit, không cần Python. Nếu có Python 3.14, câu trả lời còn cho biết bao nhiêu file của dự án đã thay đổi và quy tắc nào dựa trên chúng. Tài liệu nằm ngoài dự án không được kiểm tra. Để chia sẻ KB cho người không được xem code, chỉ đưa `index.md`, `snapshots`, `status.json` và `confirmations.json`.
 
 ### Giữ KB cập nhật
 
@@ -107,7 +107,7 @@ Việc cập nhật cần thư mục riêng tư `docs/kb/work` của lần dựn
 - **Bạn đưa ra câu trả lời không nguồn nào có:** agent cho bạn xem câu sẽ ghi, rồi thêm vào `project-decisions.md` trong thư mục tài liệu, kèm vai trò của bạn và ngày.
 - **Một quy tắc bị sai:** cứ nói ra. Agent xem lại nguồn rồi sửa quy tắc, hoặc cho bạn thấy nguồn nói gì.
 
-Quyết định được lưu trong `docs/kb/confirmations.json` với vai trò, không có tên người. Mỗi quyết định chỉ áp dụng cho đúng quy tắc của nó và hết hiệu lực khi quy tắc đó thay đổi. Đây là ghi chú, không phải bằng chứng ai đã nói.
+Quyết định về quy tắc đã có được lưu trong `docs/kb/confirmations.json` với vai trò, không có tên người. Mỗi quyết định chỉ áp dụng cho đúng quy tắc của nó và hết hiệu lực khi quy tắc đó thay đổi. Mâu thuẫn xuất hiện sau đó sẽ được hiện lại. Đây là ghi chú, không phải bằng chứng ai đã nói.
 
 ### Chỉ tạo map cho code
 
@@ -221,7 +221,7 @@ Những gì mỗi bộ đọc bỏ qua được liệt kê trong spec về [liê
 | Thông báo | Ý nghĩa và bước tiếp theo |
 | --- | --- |
 | `engine is missing` | Plugin được cài mà không có engine. Hãy dùng bản phát hành, hoặc bản clone nếu chỉ cần source map. |
-| `This preview requires Windows x64 and 64-bit Python 3.14` | `kb:init` và `kb:update` chỉ chạy ở đó. Trên hệ điều hành khác, hãy dùng bản clone để tạo source map. |
+| `The source map requires Windows x64 and 64-bit Python 3.14` | `kb:init` và `kb:update` chỉ chạy ở đó. Trên hệ điều hành khác, hãy dùng bản clone để tạo source map. |
 | `already exists` | Map hoặc trang không bao giờ bị thay do nhầm lẫn. Hãy yêu cầu thay map, hoặc chọn tên mới. |
 | `JSX/TSX files require the JS/TS compiler` | Chọn adapter `jsx-tsx-compiler`, hoặc chạy `kb:init`. |
 | `Compiler runtime paths must be outside the inspected repository` | Dùng Node, TypeScript hoặc chương trình phụ không thuộc dự án. |

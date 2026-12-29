@@ -31,37 +31,28 @@ Run `kb build-status --plan "<plan>" --work "<work>" --kb-root "<kb>"`. When a r
 
 ## 2. Take in what the user said
 
-The user may only want the KB to be current. When they also answered open points or reported a mistake, handle that together with the changes below. Point numbers come from `kb list-points --work "<work>" --kb-root "<kb>"`; look all of them up before you record the first, because the numbers move up afterwards, and repeat each point in your answer, so that a wrong number is noticed.
-
-| The user | What to do |
-| --- | --- |
-| says which side of a conflict is intended | `kb confirm-rule` with `--decision intended` and every statement of that side. Both sides stay visible, because the other one still describes what happens. When the page also asks which side is right, offer to answer that question as described below. |
-| says that a rule is right | `--decision confirmed`, only for the rules they named |
-| wants a disputed rule left out | `--decision left_out` |
-| answers a question that no source answers, or settles a disputed rule | Show the sentence that you would add to `project-decisions.md` in the document folder: the question, the answer, the role and the date. After their yes, add it. It is a document like any other from then on. |
-| names a document that has the answer, or adds one | Treat it as a new file |
-| says that a rule is wrong or missing | Look at the sources of that rule. If they support the user, reopen it with `--recheck` in step 4, for a missing rule with the nearest existing one. If they do not, show what they say and ask whether the source is outdated. If it is, handle the correct rule like an answer that no source contains, and say that the program and the old document stay as they are. |
-
-```text
-kb confirm-rule --work "<work>" --kb-root "<kb>" --rule <area>/<statement name> --decision intended --role "<role>" --statement "<their words>"
-```
-
-Ask for the role when you do not know it. Record no names of people: these records are shared with everyone who can read the KB. Points that the user skips stay open.
+The user may only want the KB to be current. When they also answered open points, called a rule wrong or gave a new one, follow [the decisions guide](references/decisions.md), and handle it together with the changes below.
 
 ## 3. Find what changed
 
-Run `kb find-changes --plan "<plan>" --work "<work>" --kb-root "<kb>"`.
+Run `kb find-changes --plan "<plan>" --work "<work>" --kb-root "<kb>"`, with `--recheck <area>/<statement name>` for each rule that step 2 reopens.
 
-- `areas` lists changed, removed and added files with the names of the rules that they concern.
+- `areas` lists changed, removed and added files with the names of the rules that they concern. A file under `skipped` could not be read, which is not the same as removed: have it repaired first.
+- `unfinished_areas` still have an earlier pass or its marks. `start-update` goes on with the pass, or closes it when its change was undone.
+- `unreadable_files` are too large or cannot be read. The update cannot start before they are split or left out of the plan.
 - `new_files` are in the approved scope but belong to no area yet. Suggest an area for each by what it is about, a new area, or an exclusion with a reason. [The areas guide](../init/references/areas.md) explains the plan.
 - `missing_paths` are paths of the plan that no longer exist. Remove them, or name the new place of a moved file.
 - `documents_not_in_git` are read only after `git add`, which needs the user's yes.
+- `unread_documents` cannot be read as they are. Name those that the user asked about or does not know yet, with the reason and what to do.
+- `pages_outside_plan` belong to areas that left the plan. Readers still see them, and no command removes them.
 
-For a document outside the current document folder, check it with `kb check-documents` as in `kb:init`. A KB has one document folder.
+[The documents guide](../init/references/documents.md) covers the first document of a KB, PDF files, and documents in another folder.
 
-If nothing changed and nothing has to be reopened, say so, list what you recorded, and stop. Start no agents.
+If nothing changed and nothing has to be reopened, say so, list what you recorded and what could not be read, and stop. Start no agents.
 
-Otherwise show in one message: what changed in words that the user knows, the areas and the number of rules concerned, your suggestion for new files, and the estimated tokens and time, called approximate. The estimate covers the update of existing pages; for a new area, add one area of the estimate of `kb check-plan`, which describes a complete build. Ask for approval, and with several areas how many at once. Do not ask again for what the user already answered or approved.
+If files are new, write your suggestion to `plan-<n>.json` in `<work>` and run `find-changes` again with it, because only then does the estimate include them. For a new area, add what `kb check-plan --capability <id>` estimates.
+
+Then show in one message: what changed in words that the user knows, the areas and the number of rules concerned, your suggestion for new files, and the estimated tokens and time, called approximate. Ask for approval, and with several areas how many at once. Do not ask again for what the user already answered or approved.
 
 ## 4. Update
 

@@ -35,7 +35,7 @@ Use the language of the user. Start with the answer, then the conditions, blocke
 - **Name the basis:** what the code does, what a document requires, or a reason that a document states. They can differ.
 - **Show conflicts.** When statements disagree, also between two areas, give both sides and their sources. Do not choose one or merge them; the project's people decide which one is intended.
 - **Keep unknowns visible.** Say what is partial or not established. Rules do not show the current state of a particular record; say that it was not checked when the user asks about one.
-- **Close with one line on trust:** another agent checked these rules against their sources, and no person has confirmed them, except those named in `confirmations.json`. Say it once in each answer. Leave it out when nothing was answered.
+- **Close with one line on trust:** another agent checked these rules against their sources, and no person has confirmed them, except those marked `confirmed` or `intended` in `confirmations.json`. Say it once in each answer. Leave it out when nothing was answered.
 
 When the user says that the KB is wrong or answers an open point, repeat the statement concerned with its source, and say that `kb:update` corrects the KB or records the decision. Asking does not change it.
 
@@ -44,7 +44,7 @@ When the user says that the KB is wrong or answers an open point, repeat the sta
 It records what a person settled. An entry counts only for its own statement, and only when its `snapshot_id` is the active snapshot of its `area`. Give the role and the date.
 
 - `confirmed`: the person says that this statement is right.
-- `intended`: this is the intended side of a conflict. Say so first, and then what the other side shows, because the program may still behave differently.
+- `intended`: this is the intended side of the conflicts with the statements in `against`. Say so first, and then what the other side shows, because the program may still behave differently.
 
 ## When `status.json` exists
 
@@ -62,4 +62,4 @@ For the KB in `docs/kb` of the current project, run this once in a conversation,
 python -I -S "<installed skill directory>/run.py" changed-sources --kb-root "<absolute path of docs/kb>" --repo "<absolute Git root>"
 ```
 
-`areas` lists for each area the rules whose files changed since the review. When the answer uses one of them, say beside it that its file has changed and that it may be out of date; that does not prove it wrong. When the answer uses another rule of such an area, one short line is enough: how many files behind the KB changed. Either way, `kb:update` checks them. If the command cannot compare, give the review date from `reviewed_at` instead. If it reports an altered snapshot, say so and do not call the answer reliable.
+`areas` lists for each area the rules whose files changed since the review. When the answer uses one of them, say beside it that its file has changed and that it may be out of date; that does not prove it wrong. When the answer uses another rule of such an area, one short line is enough: how many files behind the KB changed. Either way, `kb:update` checks them. `not_checked` counts documents outside the project that could not be compared; say so when the answer rests on a document. If the command cannot compare, give the review date instead, from `reviewed_at` in the result or in `manifest.json` of the snapshot. If it reports an altered snapshot, say so and do not call the answer reliable.

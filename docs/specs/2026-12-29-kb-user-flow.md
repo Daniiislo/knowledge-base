@@ -2,7 +2,7 @@
 
 [Vietnamese companion](2026-12-29-kb-user-flow.vi.md) · [Plan](../plans/2026-12-29-kb-user-flow.md) · [Product architecture](../PRODUCT_DESIGN.md) · [Whole-repository KB](2026-12-27-whole-repository-kb.md) · [Storage decision](../decisions/2026-12-16-kb-build-storage-and-access.md)
 
-Status: **agreed with the owner on 2026-12-29;** see [owner decisions](#11-owner-decisions). Nothing here is implemented yet.
+Status: **agreed with the owner on 2026-12-29;** see [owner decisions](#11-owner-decisions). Parts 1 and 2 are implemented; see the reports on [part 1](../reports/2026-12-29-kb-user-flow-part-1.md) and [part 2](../reports/2026-12-29-kb-user-flow-part-2.md). The release of part 3 is still open.
 
 ## 1. Outcome
 
