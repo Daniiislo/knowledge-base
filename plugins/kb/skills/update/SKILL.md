@@ -40,7 +40,7 @@ The user may only want the KB to be current. When they also answered open points
 | wants a disputed rule left out | `--decision left_out` |
 | answers a question that no source answers, or settles a disputed rule | Show the sentence that you would add to `project-decisions.md` in the document folder: the question, the answer, the role and the date. After their yes, add it. It is a document like any other from then on. |
 | names a document that has the answer, or adds one | Treat it as a new file |
-| says that a rule is wrong or missing | Look at the sources of that rule. If they support the user, reopen it with `--recheck` in step 4, for a missing rule with the nearest existing one. If they do not, show what they say and ask whether the source is outdated. |
+| says that a rule is wrong or missing | Look at the sources of that rule. If they support the user, reopen it with `--recheck` in step 4, for a missing rule with the nearest existing one. If they do not, show what they say and ask whether the source is outdated. If it is, handle the correct rule like an answer that no source contains, and say that the program and the old document stay as they are. |
 
 ```text
 kb confirm-rule --work "<work>" --kb-root "<kb>" --rule <area>/<statement name> --decision intended --role "<role>" --statement "<their words>"

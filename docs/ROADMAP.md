@@ -2,6 +2,8 @@
 
 [Product design](PRODUCT_DESIGN.md) · [Architecture decisions](decisions/2026-12-16-kb-build-storage-and-access.md) · [Vietnamese](ROADMAP.vi.md)
 
+**Status, 2026-12-29:** version 0.3.0 is a candidate and not published. It contains `kb:init`, `kb:ask` and `kb:update`, which cover the engine work of milestones 2 to 4 for a KB inside its repository. They were tested with a [synthetic project](reports/2026-12-29-kb-user-flow-part-2.md) and, for building and asking, with a [public repository](reports/2026-12-27-whole-repository-kb.md). Still open: the installation from GitHub in both hosts, reading a KB by URL, and acceptance on a real project. The [user flow specification](specs/2026-12-29-kb-user-flow.md) replaces the separate entry point for documents in milestone 3 and the approval of every page by a person.
+
 The first release should let an agent locate code, explain a rule from cited evidence, and answer from an updated KB in a fresh session. One plugin bundles `init` to build the KB and `ask` to read it. The four milestones below specify what to build and how to verify it.
 
 | Order | Milestone | Acceptance outcome |

@@ -159,7 +159,7 @@ Reading everything does not scale: the latest trial holds about 1,400 rules in s
 - `update` runs only when the user calls it, never in the background. It shows what it found and the estimated cost before agents start.
 - The user does not need to name changed files. Only affected rules are written again. The last reviewed version stays available until its replacement passes review.
 - `update` shows the same progress as `init`.
-- `ask` compares the code revision of the KB with the current one when the project is available, and says briefly when files changed since. It never treats this as proof that a rule is wrong.
+- `ask` compares the files behind the KB with the current ones when the project is available, and says briefly how many changed since. It names the rules of its answer that rest on a changed file. It never treats this as proof that a rule is wrong.
 
 ## 6. Skill quality
 

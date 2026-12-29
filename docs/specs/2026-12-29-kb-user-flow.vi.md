@@ -159,7 +159,7 @@ Mảng nào dựng xong là hỏi được ngay. Lúc đó một agent khác đ�
 - `update` chỉ chạy khi user gọi, không bao giờ chạy ngầm. Nó cho xem những gì tìm thấy và chi phí ước tính trước khi agent bắt đầu.
 - User không cần nêu tên file đã đổi. Chỉ viết lại các quy tắc bị ảnh hưởng. Bản đã review gần nhất vẫn dùng được cho đến khi bản thay thế qua review.
 - `update` hiện tiến độ giống `init`.
-- `ask` so revision code của KB với revision hiện tại khi có dự án trên máy, và báo ngắn gọn nếu có file đã đổi từ đó. Nó không bao giờ coi đây là bằng chứng rằng một quy tắc đã sai.
+- `ask` so các file làm nguồn của KB với file hiện tại khi có dự án trên máy, và báo ngắn gọn bao nhiêu file đã đổi từ đó. Nó nêu những quy tắc trong câu trả lời dựa trên file đã đổi. Nó không bao giờ coi đây là bằng chứng rằng một quy tắc đã sai.
 
 ## 6. Chất lượng skill
 

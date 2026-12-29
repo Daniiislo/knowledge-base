@@ -1,6 +1,6 @@
 # Knowledge Base: Đặc tả sản phẩm
 
-> Bản tiếng Việt để đọc và góp ý. [Bản tiếng Anh là tài liệu chuẩn](PRODUCT_DESIGN.md). Mốc tài liệu: 2026-12-15. Nội dung mô tả chức năng dự kiến, không phải tính năng đã bàn giao. Chưa chốt repo và module thí điểm cho phần tri thức.
+> Bản tiếng Việt để đọc và góp ý. [Bản tiếng Anh là tài liệu chuẩn](PRODUCT_DESIGN.md). Mốc tài liệu: 2026-12-15. Nội dung mô tả chức năng dự kiến, không phải tính năng đã bàn giao. [Roadmap](ROADMAP.vi.md) cho biết phần nào đã xong.
 
 Làm rõ kiến trúc: 2026-12-22.
 
@@ -42,6 +42,14 @@ Tách điều tra lúc xây với trả lời lúc đọc. Builder có quyền c
 Mỗi page hành vi phải giữ phạm vi, điều kiện tiên quyết, yếu tố chặn, ngoại lệ, kết quả quan sát được, phụ thuộc trạng thái runtime và bằng chứng cho từng claim đáng kể. Lưu ID nguồn, locator, revision/hash và trạng thái review. Phân biệt implementation quan sát được, policy dự định và lý do đã xác nhận. Giữ rõ xung đột, không tự hòa giải thành rule. Điều kiện chung chưa xác lập một đối tượng cụ thể có đủ điều kiện ngay lúc này nếu thiếu bằng chứng trạng thái hiện thời được phép.
 
 Theo dõi coverage theo capability/câu hỏi: verified, partial, not covered hoặc needing re-verification. Bằng chứng đổi có thể làm page lỗi thời dù code không đổi. Ask phải nêu gap, nguồn cũ, xung đột hoặc không truy cập được có liên quan; báo gap không tự sửa hay publish knowledge. Curator đề xuất sửa để review và kiểm tra lại revision nguồn/page trước áp dụng.
+
+## Luồng người dùng
+
+Chấp nhận ngày 2026-12-29. [Đặc tả luồng người dùng](specs/2026-12-29-kb-user-flow.vi.md) có chi tiết; chỗ nào lời văn cũ trong tài liệu này khác đi thì theo đặc tả đó.
+
+- `kb:init` dẫn từ một dự án tới một KB hỏi được: phạm vi, công cụ, source map, mảng, dựng và kiểm tra. `kb:ask` đọc KB. `kb:update` làm phần việc mà tài liệu này giao cho curator.
+- Người dùng duyệt phạm vi, các lượt tải, danh sách mảng và chi phí. Một agent thứ hai kiểm tra từng quy tắc với nguồn trước khi xuất bản. Không cần ai duyệt từng quy tắc, và câu trả lời nói rõ là chưa có người nào duyệt.
+- Con người giải quyết điều mà nguồn không giải quyết được: mâu thuẫn, câu hỏi còn mở và quy tắc bị tranh cãi, lúc nào cũng được hoặc không bao giờ. Quyết định được ghi kèm vai trò và ngày, và hết hiệu lực khi quy tắc thay đổi.
 
 ## Nghiệm thu sản phẩm và thành phần
 

@@ -6,7 +6,7 @@ Trạng thái: **chủ dự án đã duyệt ngày 2026-12-29,** gồm cả ngâ
 
 ## Cách chia việc
 
-Ba phần, mỗi phần có nhánh và pull request riêng. Phần sau chỉ bắt đầu khi phần trước được nghiệm thu. Không phát hành gì trước phần 3, nên user không bao giờ thấy bộ lệnh đổi tên dở dang.
+Ba phần. Ngày 2026-12-29, chủ dự án nghiệm thu phần 1 và quyết định gộp toàn bộ code và tài liệu vào một nhánh và một pull request thay vì ba. Bản ứng viên, việc thử trên cả hai host và việc phát hành (3.1 và 3.3 đến 3.5) làm sau pull request đó, mỗi thao tác phát hành cần được đồng ý riêng. Trước đó không phát hành gì, nên user không bao giờ thấy bộ lệnh đổi tên dở dang.
 
 ```text
 Phần 1: tên gọi, kb:init, kb:ask  ->  Phần 2: kb:update  ->  Phần 3: phát hành và README
@@ -100,4 +100,6 @@ Duyệt kế hoạch này là duyệt các lần chạy trên. Một lần dựn
 - 2026-12-29: chủ dự án đã duyệt kế hoạch, ngân sách token và việc commit trên máy cho phần 1. Các bước 1.1 đến 1.8 đã xong trên nhánh local `feat/kb-user-flow`; chưa push gì. [Báo cáo](../reports/2026-12-29-kb-user-flow-part-1.vi.md) ghi bằng chứng, số token đã dùng và các giới hạn.
 - Mốc ban đầu trên Windows với Python 3.14, trước mọi thay đổi: 871 test đã chạy, 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và một test thất bại trong cả bốn lần chạy. Test đó đạt từ bước 1.1.
 - Lần chạy toàn bộ flow dùng nhiều hơn mức 0,7 triệu token. Không dựng lại lần thứ hai.
-- Tiếp theo: chủ dự án nghiệm thu phần 1 và quyết định về pull request. Sau đó phần 2 bắt đầu từ bước 2.1.
+- Chủ dự án đã nghiệm thu phần 1, kể cả số token vượt mức, và duyệt một pull request cho phần 1, phần 2 và bước 3.2, commit trong lúc làm và review code trước khi tạo pull request.
+- Các bước 2.1 đến 2.5 và 3.2 đã xong. [Báo cáo](../reports/2026-12-29-kb-user-flow-part-2.vi.md) ghi bằng chứng. Các lệnh thủ công của `curate` không còn, vì `find-changes` và `start-update` thay cho chúng.
+- Tiếp theo: sau khi merge, tạo các gói runtime (3.1) và bản ứng viên (3.3), rồi thử cài trên cả hai host (3.4). Việc merge và phát hành cần chủ dự án đồng ý.

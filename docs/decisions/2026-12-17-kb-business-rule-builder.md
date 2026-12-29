@@ -2,6 +2,8 @@
 
 > Architecture checkpoint, 2026-12-17. Design direction for future work, not a shipped feature or a change to milestone order.
 
+> Update, 2026-12-29: the [user flow specification](../specs/2026-12-29-kb-user-flow.md) decides the open interface. `kb:init` builds the KB, `kb:update` maintains it, and there is no separate command for the builder. A second agent reviews the rules; people settle only what the sources cannot.
+
 ## Decision
 
 A source map locates relevant code; it does not explain the product's behavior. The Knowledge Factory needs a reusable **Knowledge Builder** that turns approved code, tests, configuration, and documents into reviewable, behavior-centered rule pages. `init` can lay the groundwork, but building or updating reviewed business knowledge is a distinct workflow. `build-knowledge` is a working name, not a committed CLI or skill interface. The `ask` skill reads the resulting knowledge; it does not need the original repository.

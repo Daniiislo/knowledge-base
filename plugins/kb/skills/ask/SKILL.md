@@ -35,7 +35,7 @@ Use the language of the user. Start with the answer, then the conditions, blocke
 - **Name the basis:** what the code does, what a document requires, or a reason that a document states. They can differ.
 - **Show conflicts.** When statements disagree, also between two areas, give both sides and their sources. Do not choose one or merge them; the project's people decide which one is intended.
 - **Keep unknowns visible.** Say what is partial or not established. Rules do not show the current state of a particular record; say that it was not checked when the user asks about one.
-- **Close with one line on trust:** another agent checked these rules against their sources, and no person has confirmed them, except those named in `confirmations.json`. Say it once in an answer. Leave it out when nothing was answered.
+- **Close with one line on trust:** another agent checked these rules against their sources, and no person has confirmed them, except those named in `confirmations.json`. Say it once in each answer. Leave it out when nothing was answered.
 
 When the user says that the KB is wrong or answers an open point, repeat the statement concerned with its source, and say that `kb:update` corrects the KB or records the decision. Asking does not change it.
 

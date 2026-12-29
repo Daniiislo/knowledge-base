@@ -6,7 +6,7 @@ Status: **approved by the owner on 2026-12-29,** including the token budget and 
 
 ## How the work is divided
 
-Three parts, each on its own branch and pull request. A part starts after the one before it is accepted. Nothing is published before part 3, so users never see a half-renamed set of commands.
+Three parts. The owner accepted part 1 on 2026-12-29 and decided to put all code and documents into one branch and one pull request instead of three. The candidate, the test in both hosts and the publication (3.1 and 3.3 to 3.5) follow after that pull request, each release action with its own go-ahead. Nothing is published before, so users never see a half-renamed set of commands.
 
 ```text
 Part 1: names, kb:init, kb:ask  ->  Part 2: kb:update  ->  Part 3: release and README
@@ -100,4 +100,6 @@ Approval of this plan covers these runs. One failed build may be repeated once; 
 - 2026-12-29: the owner approved the plan, its token budget and local commits for part 1. Steps 1.1 to 1.8 are done on the local branch `feat/kb-user-flow`; nothing is pushed. [The report](../reports/2026-12-29-kb-user-flow-part-1.md) holds the evidence, the token use and the limits.
 - Baseline on Windows with Python 3.14, before any change: 871 tests ran, 176 were skipped because their compiler, Go, Poppler or staged plugin was not configured, and one failed in four of four runs. It passes since step 1.1.
 - The whole-flow run used more than its 0.7 million tokens. A second whole build was not made.
-- Next: the owner accepts part 1 and decides about its pull request. Then part 2 starts with step 2.1.
+- The owner accepted part 1, the extra tokens included, and approved one pull request for parts 1, 2 and step 3.2, with commits during the work and a code review before the pull request.
+- Steps 2.1 to 2.5 and 3.2 are done. [The report](../reports/2026-12-29-kb-user-flow-part-2.md) holds the evidence. The manual commands of `curate` are gone, because `find-changes` and `start-update` replace them.
+- Next: after the merge, build the runtime packages (3.1) and the candidate (3.3), then test the installation in both hosts (3.4). The merge and the publication need the owner's go-ahead.
