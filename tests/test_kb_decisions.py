@@ -83,7 +83,7 @@ class ChangedSourcesTest(updates.UpdateCase):
         self.assertEqual(changed_sources(self.kb, self.code)["status"], "unchanged")
         policy.write_bytes(original + b"// changed\n")
         result = changed_sources(self.kb, self.code)
-        self.assertEqual((result["status"], result["changed_files"], result["areas"]), ("changed", 1, [ARCHIVE]))
+        self.assertEqual((result["status"], result["changed_files"], result["areas"]), ("changed", 1, {ARCHIVE: ["comments-block"]}))
         self.assertEqual(changed_sources(self.kb, None)["status"], "project_not_available")
         self.assertTrue(changed_sources(self.kb, None)["reviewed_at"])
 

@@ -62,4 +62,4 @@ For the KB in `docs/kb` of the current project, run this once in a conversation,
 python -I -S "<installed skill directory>/run.py" changed-sources --kb-root "<absolute path of docs/kb>" --repo "<absolute Git root>"
 ```
 
-When the answer uses an area under `areas`, add one short line: how many of the files behind the KB changed since the review, and that `kb:update` checks them. A changed file does not prove that a rule is wrong. If the command cannot compare, give the review date from `reviewed_at` instead. If it reports an altered snapshot, say so and do not call the answer reliable.
+`areas` lists for each area the rules whose files changed since the review. When the answer uses one of them, say beside it that its file has changed and that it may be out of date; that does not prove it wrong. When the answer uses another rule of such an area, one short line is enough: how many files behind the KB changed. Either way, `kb:update` checks them. If the command cannot compare, give the review date from `reviewed_at` instead. If it reports an altered snapshot, say so and do not call the answer reliable.

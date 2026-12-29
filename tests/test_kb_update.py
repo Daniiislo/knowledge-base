@@ -104,7 +104,7 @@ class FindTest(UpdateCase):
         (self.docs / "fees.md").write_text("# Fees\n\nArchiving is free.\n", encoding="utf-8")
         result = self.find()
         [area] = result["areas"]
-        self.assertEqual((area["id"], area["changed"], area["affected_rules"]), (ARCHIVE, ["rules.md"], 1))
+        self.assertEqual((area["id"], area["changed"], area["affected_rules"]), (ARCHIVE, ["rules.md"], ["kept"]))
         self.assertEqual((result["new_files"]["documents"], result["unchanged_areas"]), ({".": ["fees.md"]}, [SHARE]))
         self.assertFalse(result["code_changed"])
         self.assertGreater(result["estimate"]["tokens"], 0)
@@ -116,7 +116,7 @@ class FindTest(UpdateCase):
         self.assertEqual(self.find()["missing_paths"], [{"owner": SHARE, "path": "guide.txt"}])
         self.plan["capabilities"][1]["documents"] = []
         [area] = self.find()["areas"]
-        self.assertEqual((area["id"], area["removed"], area["affected_rules"]), (SHARE, ["guide.txt"], 1))
+        self.assertEqual((area["id"], area["removed"], area["affected_rules"]), (SHARE, ["guide.txt"], ["hidden"]))
 
     def test_new_document_inside_the_project_counts_once_git_knows_it(self):
         folder = self.code / "docs/references"

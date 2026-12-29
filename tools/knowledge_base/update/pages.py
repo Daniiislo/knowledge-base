@@ -96,7 +96,7 @@ def find_changes(plan: dict, work: Path, kb_root: Path) -> dict:
         else:
             code_changed |= _code(page["previous"]) != _code(page["current"])
             sizes.append(_changed_bytes(page))
-            areas.append({"id": page["id"], **page["files"], "affected_rules": len(page["changes"]["affected_claim_ids"]),
+            areas.append({"id": page["id"], **page["files"], "affected_rules": page["changes"]["affected_claim_ids"],
                           "rules": len(page["review"]["approved_claim_ids"]),
                           **({"skipped": page["skipped"]} if page["skipped"] else {})})
     # Git decides which files belong to the project, so a new document can stay unseen until it is added there.

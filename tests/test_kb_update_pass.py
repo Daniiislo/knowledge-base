@@ -101,7 +101,7 @@ class PassTest(updates.UpdateCase):
         policy.write_text(policy.read_text(encoding="utf-8") + "// changed\n", encoding="utf-8")
         result = self.find()
         self.assertTrue(result["code_changed"])
-        self.assertEqual({row["id"]: row["affected_rules"] for row in result["areas"]}, {ARCHIVE: 1, SHARE: 0})
+        self.assertEqual({row["id"]: row["affected_rules"] for row in result["areas"]}, {ARCHIVE: ["comments-block"], SHARE: []})
         with self.assertRaisesRegex(ValueError, "source map"):
             self.update()
         self.assertEqual(self.update(graph=map_for(self.code)), {ARCHIVE: "started", SHARE: "started"})
