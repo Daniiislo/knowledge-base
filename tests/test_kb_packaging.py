@@ -229,6 +229,12 @@ class StagedPluginTest(KnowledgeWorkspace):
         self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
         self.assertEqual(json.loads(created.stdout)["status"], "created")
 
+    def test_update_can_check_the_computer_and_create_a_map(self):
+        checked = launch(self.plugin, "update", "check-computer", "--repo", self.code, cwd=self.code)
+        self.assertEqual(json.loads(checked.stdout)["status"], "ready", checked.stderr)
+        created = launch(self.plugin, "update", "map", "--help", cwd=self.code)
+        self.assertIn("--replace-map", created.stdout, created.stderr)
+
     def test_installed_intake_registers_and_extracts_one_document(self):
         catalogs = [self.private / f"catalog-{number}.json" for number in range(2)]
         started = launch(self.plugin, "init", "start-catalog", "--capability", "archive-notebook",

@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from tools.source_map.adapters.dotnet.csharp.profile import _identity
 from tools.source_map.adapters.dotnet.csharp.project_context import load_project_context
 from tools.source_map.adapters.dotnet.csharp.roslyn import _decode, RoslynAdapterError
 
@@ -45,3 +46,15 @@ class ProjectContextTest(unittest.TestCase):
     def test_old_helper_cannot_silently_ignore_project_context(self):
         with self.assertRaisesRegex(RoslynAdapterError, "does not support"):
             _decode(b'{"files":[]}', {}, 2)
+
+
+class CompilerIdentityTest(unittest.TestCase):
+    def test_new_file_keeps_the_identity_and_a_new_define_changes_it(self):
+        with TemporaryDirectory() as folder:
+            settings = {"helper": str(Path(folder) / "RoslynHelper.exe"), "references": folder}
+
+            def identity(**row):
+                return _identity(settings, {}, [{"name": "App", "paths": ["a.cs"], "defines": [], **row}])
+
+            self.assertEqual(identity(), identity(paths=["a.cs", "b.cs"]))
+            self.assertNotEqual(identity(), identity(defines=["DEBUG"]))

@@ -31,11 +31,11 @@ Run `kb build-status --plan "<plan>" --work "<work>" --kb-root "<kb>"`. When a r
 
 ## 2. Take in what the user said
 
-The user may only want the KB to be current. When they also answered open points or reported a mistake, handle that together with the changes below. Point numbers come from `kb list-points --work "<work>" --kb-root "<kb>"`; repeat the point in your answer, so that a wrong number is noticed.
+The user may only want the KB to be current. When they also answered open points or reported a mistake, handle that together with the changes below. Point numbers come from `kb list-points --work "<work>" --kb-root "<kb>"`; look all of them up before you record the first, because the numbers move up afterwards, and repeat each point in your answer, so that a wrong number is noticed.
 
 | The user | What to do |
 | --- | --- |
-| says which side of a conflict is intended | `kb confirm-rule` with `--decision intended` and every statement of that side. Both sides stay visible, because the other one still describes what happens. |
+| says which side of a conflict is intended | `kb confirm-rule` with `--decision intended` and every statement of that side. Both sides stay visible, because the other one still describes what happens. When the page also asks which side is right, offer to answer that question as described below. |
 | says that a rule is right | `--decision confirmed`, only for the rules they named |
 | wants a disputed rule left out | `--decision left_out` |
 | answers a question that no source answers, or settles a disputed rule | Show the sentence that you would add to `project-decisions.md` in the document folder: the question, the answer, the role and the date. After their yes, add it. It is a document like any other from then on. |

@@ -1,4 +1,4 @@
-"""Host-neutral entry point for the Knowledge Base update skill."""
+"""Host-neutral entry point for updating a Knowledge Base."""
 
 from pathlib import Path
 import sys
@@ -10,6 +10,6 @@ if __name__ == "__main__":
     plugin = Path(__file__).resolve().parents[2]
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(plugin))
-    from runtime.knowledge import main
+    from runtime.launch import main
 
     raise SystemExit(main(plugin))
