@@ -47,6 +47,8 @@ Run `kb find-changes --plan "<plan>" --work "<work>" --kb-root "<kb>"`, with `--
 - `documents_ignored_by_git` are left out on purpose. Mention one only when the user expects it in the KB.
 - `pages_outside_plan` belong to areas that left the plan. Readers still see them, and no command removes them.
 
+When the KB has a source map, and `code_changed` is true or project or compiler settings changed since the `provenance.code_revision` of that map, create it again with `--replace-map`, as [the map guide](../init/references/map.md) describes. From then on add `--graph "<kb>/source-map.json"` to `find-changes`. With `compiler_changed`, all rules of the area about code need a new check, because the same code can mean something else.
+
 [The documents guide](../init/references/documents.md) covers the first document of a KB, PDF files, and documents in another folder.
 
 If there is nothing that an update could take in, say so, list what you recorded and what could not be read, and stop. Start no agents.
@@ -57,17 +59,16 @@ Then show in one message: what changed in words that the user knows, the areas a
 
 ## 4. Update
 
-1. If `code_changed` is true and the KB has a source map, create it again with `--replace-map`, as [the map guide](../init/references/map.md) describes.
-2. Write the approved plan and run `kb check-plan --plan "<plan>" --output "<new file in work>"` until it is `ready`.
-3. Reopen the pages. Name the map when there is one; `--capability <id>` limits the update to one area.
+1. Write the approved plan and run `kb check-plan --plan "<plan>" --output "<new file in work>"` until it is `ready`.
+2. Reopen the pages. Name the map when there is one; `--capability <id>` limits the update to one area.
 
    ```text
    kb start-update --plan "<plan>" --work "<work>" --kb-root "<kb>" --graph "<kb>/source-map.json" --recheck <area>/<statement name> --at-once <n>
    ```
 
-   If it reopens clearly more rules than you showed, for example because compiler settings changed, tell the user and ask again before you start agents.
-4. For a new area, run `kb start-build` with `--capability <id>`, as in the build guide.
-5. Follow the loop of [the build guide](../init/references/build.md) until `stage` is `finished`. An updated page has three steps: correct, review, publish. With several areas, the changed pages are then compared with the others, which the estimate does not include. Show the progress in the same way as `kb:init`: a short line after each step, and the table when an area finishes or fails, when you need the user, and when the user asks.
+   If it reopens clearly more rules than you showed, tell the user and ask again before you start agents.
+3. For a new area, run `kb start-build` with `--capability <id>`, as in the build guide.
+4. Follow the loop of [the build guide](../init/references/build.md) until `stage` is `finished`. An updated page has three steps: correct, review, publish. With several areas, the changed pages are then compared with the others, which the estimate does not include. Show the progress in the same way as `kb:init`: a short line after each step, and the table when an area finishes or fails, when you need the user, and when the user asks.
 
 While a page is open, `kb:ask` warns about the rules that are being checked.
 

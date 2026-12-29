@@ -62,10 +62,13 @@ Hai agent mới đã review nhánh này: một agent xem engine, một agent xem
 | Lời của một người có thể mang đường dẫn riêng tư vào thư mục chia sẻ | Lời đó qua cùng bước kiểm tra như một trang | Test của engine |
 | Sau khi mất thư mục làm việc riêng tư, lần dựng mới kết thúc ngay mà không làm gì | Mảng được dựng lại, và người đọc giữ trang cũ cho đến lúc đó | Test của engine |
 
-Review tự động của pull request tìm thêm hai vấn đề. Cả hai đã được tái hiện và sửa, mỗi vấn đề có một test của engine:
+Review tự động của pull request, và lần xem lại các bản sửa, tìm thêm năm vấn đề. Tất cả đã được tái hiện và sửa, mỗi vấn đề có một test của engine:
 
 - Trang vừa cập nhật không được so sánh lại với các mảng khác. Nay chỉ các trang đã đổi được so sánh, một lần cho mỗi lần cập nhật.
 - `kb:ask` không nhận ra file đã sửa khi trong dự án còn một bản sao chưa đổi. Nay trang ghi vị trí của từng file dưới dạng hash, trừ khi tên file được giấu.
+- Một lần cập nhật chen vào lúc đang so sánh rồi bị hoàn tác làm mất những gì việc so sánh đã tìm ra. Nay trang đó được so sánh lại.
+- Một lần cập nhật không thể hoàn tất khi chỉ có một file bị bỏ mà không quy tắc nào trích dẫn.
+- Cấu hình dự án hoặc trình biên dịch thay đổi không được nhận ra khi code giữ nguyên. Nay khi có map mới, các quy tắc về code được kiểm tra lại.
 
 ## Chưa được xác lập
 
@@ -80,7 +83,7 @@ Review tự động của pull request tìm thêm hai vấn đề. Cả hai đã
 
 ## Test
 
-Toàn bộ có 947 test; 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và không test nào thất bại. Năm file test cần plugin đã lắp ráp và compiler C# hoặc TypeScript được chạy riêng với các bản plugin lắp ráp từ code cuối cùng: 33 test, 2 bị bỏ qua, không test nào thất bại.
+Toàn bộ có 951 test; 176 bị bỏ qua vì chưa cấu hình compiler, Go, Poppler hoặc plugin đã lắp ráp, và không test nào thất bại. Năm file test cần plugin đã lắp ráp và compiler C# hoặc TypeScript được chạy riêng với các bản plugin lắp ráp từ code cuối cùng: 33 test, 2 bị bỏ qua, không test nào thất bại.
 
 ## Số phận của từng quy tắc cũ trong `curate`
 

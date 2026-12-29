@@ -28,7 +28,7 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _map_changed(previous: dict, current: dict) -> bool:
+def compiler_changed(previous: dict, current: dict) -> bool:
     """Compare what the recorded maps say about the compiler and its settings.
 
     A newer map tool alone does not matter: rules cite the code itself, and that did not change.
@@ -66,7 +66,7 @@ def detect_changes(previous: dict, current: dict, dependencies: dict, current_bl
     possible = [{"from": old, "to": new} for old in removed for new in added
                 if before[old]["sha256"] == after[new]["sha256"]]
     context_changed = ((previous["context"], previous["tool_identity"])
-                       != (current["context"], current["tool_identity"]) or _map_changed(previous, current))
+                       != (current["context"], current["tool_identity"]) or compiler_changed(previous, current))
     stale = {*changed, *removed, *reclassified}
     if context_changed:
         # Defines, references, or tool behavior can change what the same code means.
@@ -255,9 +255,10 @@ def make_proposal(snapshot: dict, changes: dict, replacement_draft: dict | None)
     base = {claim["id"]: claim for claim in snapshot["content"]["claims"]}
     affected = set(changes["affected_claim_ids"])
     rows, coverage, unresolved = [], [], []
-    # New evidence can hold a rule that no claim covers, so a draft is welcome even when no claim is affected.
-    new_evidence = bool(changes["added"] or changes["changed"])
-    if not changes["synthesis_required"] and not (new_evidence and replacement_draft is not None):
+    # New evidence can hold a rule that no claim covers, and a page must also be able to let go of a file that no
+    # claim cites. So a draft is welcome after any change, even when no claim is affected.
+    changed = changes["status"] == "changed"
+    if not changes["synthesis_required"] and not (changed and replacement_draft is not None):
         if replacement_draft is not None:
             raise ValueError("No source changed, so no replacement is needed")
         status = "no_change"

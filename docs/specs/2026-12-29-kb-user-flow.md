@@ -154,6 +154,7 @@ Reading everything does not scale: the latest trial holds about 1,400 rules in s
 | Changed or removed file | Find the affected rules, propose a correction, have another agent review it |
 | New file or document | Suggest an area for it, or a new area; the user approves once, with the cost |
 | Code changed | Refresh the source map first |
+| Project or compiler settings changed | Refresh the source map; the rules about code need a new check |
 | Nothing changed | Say so and use no further agents |
 
 - `update` runs only when the user calls it, never in the background. It shows what it found and the estimated cost before agents start.

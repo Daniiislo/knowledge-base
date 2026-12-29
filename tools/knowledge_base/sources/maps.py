@@ -25,6 +25,14 @@ def map_state(catalog: dict, graph: dict | None) -> tuple[str, list[dict]]:
     return "uncovered" if len(gaps) == len(code) else "partial" if gaps else "current", gaps
 
 
+def compiler_context(graph: dict) -> str | None:
+    """Identify the compilers and settings behind a map. One that did not report its identity makes all of it unknown."""
+    provenance = graph.get("provenance")
+    context = (provenance.get("context") if isinstance(provenance, dict) else None) or {}
+    identified = "digest" in context and all(entry.get("identity") is not None for entry in context["adapters"])
+    return context["digest"] if identified else None
+
+
 def record_map(catalog: dict, graph: dict) -> dict:
     """Return a new catalog that names this map, its code revision, and its compiler context.
 
@@ -35,12 +43,10 @@ def record_map(catalog: dict, graph: dict) -> dict:
     coverage, _ = map_state(catalog, graph)
     provenance = graph.get("provenance")
     provenance = provenance if isinstance(provenance, dict) else {}
-    context, tool = provenance.get("context") or {}, provenance.get("tool") or {}
+    tool = provenance.get("tool") or {}
     revision = provenance.get("code_revision")
-    # A compiler that did not report its identity leaves the whole context unknown.
-    identified = "digest" in context and all(entry.get("identity") is not None for entry in context["adapters"])
     record = {"digest": canonical_digest(graph), "coverage": coverage, "code_revision": revision,
               # Without a revision there was nothing to compare, so an empty list would not mean clean.
               "dirty": provenance.get("dirty") if revision is not None else None,
-              "compiler_context": context["digest"] if identified else None, "tool_digest": tool.get("digest")}
+              "compiler_context": compiler_context(graph), "tool_digest": tool.get("digest")}
     return validate({**catalog, "map": record}, "catalog")

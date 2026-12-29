@@ -154,6 +154,7 @@ Mảng nào dựng xong là hỏi được ngay. Lúc đó một agent khác đ�
 | File đã đổi hoặc bị xóa | Tìm các quy tắc bị ảnh hưởng, đề xuất bản sửa, để agent khác review |
 | File hoặc tài liệu mới | Gợi ý mảng phù hợp hoặc mảng mới; user duyệt một lần, kèm chi phí |
 | Code đã đổi | Làm mới source map trước |
+| Cấu hình dự án hoặc trình biên dịch đã đổi | Làm mới source map; các quy tắc về code cần được kiểm tra lại |
 | Không có gì đổi | Báo như vậy và không dùng thêm agent |
 
 - `update` chỉ chạy khi user gọi, không bao giờ chạy ngầm. Nó cho xem những gì tìm thấy và chi phí ước tính trước khi agent bắt đầu.

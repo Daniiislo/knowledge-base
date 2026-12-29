@@ -327,7 +327,8 @@ def _recheck(values: list[str]) -> dict[str, list[str]]:
 
 
 def _find_changes(args) -> tuple[int, dict]:
-    return 0, find_changes(read_json(args.plan), args.work, args.kb_root, _recheck(args.recheck))
+    return 0, find_changes(read_json(args.plan), args.work, args.kb_root, _recheck(args.recheck),
+                           _read_graph(args.graph))
 
 
 def _start_update(args) -> tuple[int, dict]:
@@ -522,7 +523,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--kb-root", type=Path, required=True)
         command.add_argument("--recheck", action="append", default=[], metavar="AREA/STATEMENT",
                              help="also take this rule although its files did not change; repeat for several")
-    update.add_argument("--graph", type=Path, help="new source map; needed when code changed")
+        command.add_argument("--graph", type=Path, help="new source map; needed when code or compiler settings changed")
     update.add_argument("--capability", action="append", default=[], help="update only this one now; repeat for several")
     update.add_argument("--at-once", type=int, help="number of pages that the user wants to update at the same time")
     changes.set_defaults(run=_find_changes)

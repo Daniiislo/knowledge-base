@@ -62,10 +62,13 @@ Two fresh agents reviewed the branch: one the engine, one the skills and documen
 | The words of a person could carry a private path into the shared folder | They pass the same check as a page | Engine test |
 | After the private work folder was lost, a new build ended at once without doing anything | The area is built again, and readers keep the old page until then | Engine test |
 
-The automated review of the pull request found two more problems. Both were reproduced and fixed, each with an engine test:
+The automated review of the pull request, and a second look at its fixes, found five more problems. All were reproduced and fixed, each with an engine test:
 
 - A page that was updated was not compared with the other areas again. Now only the changed pages are compared, once for each update.
 - `kb:ask` did not notice an edited file when an unchanged copy of it existed in the project. A page now records the place of each file as a hash, unless the names of files are hidden.
+- An update that interrupted an open comparison and was then undone lost what the comparison had found. The page is now compared again.
+- An update could not finish when only a file was removed that no rule cites.
+- Changed project or compiler settings were not noticed when the code stayed the same. With a new map, the rules about code are now checked again.
 
 ## Not established
 
@@ -80,7 +83,7 @@ The automated review of the pull request found two more problems. Both were repr
 
 ## Tests
 
-The full suite has 947 tests; 176 were skipped because their compiler, Go, Poppler or assembled plugin was not configured, and none failed. The five test files that need an assembled plugin and the C# or TypeScript compiler ran separately against plugins assembled from the final code: 33 tests, 2 skipped, none failed.
+The full suite has 951 tests; 176 were skipped because their compiler, Go, Poppler or assembled plugin was not configured, and none failed. The five test files that need an assembled plugin and the C# or TypeScript compiler ran separately against plugins assembled from the final code: 33 tests, 2 skipped, none failed.
 
 ## What happened to each old rule of `curate`
 

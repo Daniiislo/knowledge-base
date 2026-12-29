@@ -11,6 +11,7 @@ from tools.knowledge_base.build.repository import add_sources, build_status, sta
 from tools.knowledge_base.build.settling import start_settling
 from tools.knowledge_base.contracts import canonical_digest, read_json
 from tools.knowledge_base.publish.snapshots import load_snapshot
+from tools.knowledge_base.update.pages import find_changes
 
 
 class PassTest(updates.UpdateCase):
@@ -187,6 +188,66 @@ class PassTest(updates.UpdateCase):
         self.put(ARCHIVE, "settling/investigation-2.json", investigation_for(draft, catalog))
         self.put(ARCHIVE, "settling/review-2.json", review_for(draft))
         self.assertEqual((self.publish(), compared()), (["published"], ("finished", [])))
+
+    def test_comparison_that_an_update_interrupts_is_done_again(self):
+        gap = {"capability_id": ARCHIVE, "gap_id": "who-deletes", "look_at": "guide.txt"}
+        start_settling(self.plan, self.work, self.kb, [], [gap])
+        before = (self.docs / "rules.md").read_bytes()
+        self.longer()
+        self.update()
+        (self.docs / "rules.md").write_bytes(before)
+        self.update()
+        result = progress(build_status(self.plan, self.work, self.kb), self.work)
+        self.assertEqual((result["stage"], result["to_compare"]), ("comparing", [ARCHIVE]))
+
+    def test_removed_file_that_no_rule_cites_can_be_taken_in(self):
+        self.plan["capabilities"][0]["files"] = ["src/Action.cs"]
+        self.plan["capabilities"][1]["files"] = []
+        self.plan["excluded"] = [{"files": ["src/Policy.cs"], "documents": [], "reason": "Replaced."}]
+        [_, share] = self.find()["areas"]
+        self.assertEqual((share["removed"], share["affected_rules"]), (["src/Policy.cs"], []))
+        self.update()
+        self.answer(self.carried(SHARE))
+        self.assertEqual((self.publish(), self.find()["unchanged_areas"]), (["published"], [SHARE]))
+
+    def test_other_compiler_settings_reopen_the_rules_about_code(self):
+        for folder in (self.work, self.kb):
+            shutil.rmtree(folder)
+        self.work.mkdir()
+        self.publish_both(map_for(self.code))
+        graph = map_for(self.code, context={"adapters": [{"language": "csharp", "identity": "compiler-1"}], "digest": "e" * 64})
+        self.assertEqual(find_changes(self.plan, self.work, self.kb, graph=map_for(self.code))["status"], "unchanged")
+        result = find_changes(self.plan, self.work, self.kb, graph=graph)
+        [area] = result["areas"]
+        self.assertEqual((area["id"], area["compiler_changed"], area["affected_rules"]), (ARCHIVE, True, ["comments-block"]))
+        # The other page cites no code, so its rules cannot depend on the compiler.
+        self.assertEqual(result["unchanged_areas"], [SHARE])
+        self.longer()
+        self.assertEqual(self.update(), {ARCHIVE: "started", SHARE: "unchanged"})
+        self.assertEqual(self.marks(), ["kept"])
+        self.assertEqual(self.update(graph=graph), {ARCHIVE: "started", SHARE: "unchanged"})
+        self.assertEqual((self.marks(), self.update(graph=graph)[ARCHIVE]), (["comments-block", "kept"], "kept"))
+        # Without the map, the settings of the open pass still count. When they are undone, only the document is left.
+        self.assertEqual((self.update()[ARCHIVE], self.marks()), ("kept", ["comments-block", "kept"]))
+        self.assertEqual((self.update(graph=map_for(self.code))[ARCHIVE], self.marks()), ("started", ["kept"]))
+        self.assertEqual(self.update(graph=graph)[ARCHIVE], "started")
+        self.answer(self.longer_rule())
+        self.publish()
+        self.assertEqual(find_changes(self.plan, self.work, self.kb, graph=graph)["status"], "unchanged")
+
+    def test_author_can_add_a_code_file_with_the_new_map(self):
+        for folder in (self.work, self.kb):
+            shutil.rmtree(folder)
+        self.work.mkdir()
+        self.publish_both(map_for(self.code))
+        self.longer()
+        # The map file was replaced after a change elsewhere, and only the new one is left.
+        graph = map_for(self.code, code_revision="b" * 40)
+        self.update(graph=graph)
+        self.assertEqual(self.marks(), ["kept"])
+        added = add_sources(self.plan, self.work, ARCHIVE, ["src/Action.cs"], [], graph)
+        self.assertIn(added["status"], ("added", "unchanged"))
+        self.assertEqual(read_json(self.work / ARCHIVE / "updating/catalog.json")["map"]["code_revision"], "b" * 40)
 
     def test_interrupted_start_still_warns_readers(self):
         self.longer()
