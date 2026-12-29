@@ -73,6 +73,7 @@ Otherwise show in one message: what changed in words that the user knows, the ar
    kb start-update --plan "<plan>" --work "<work>" --kb-root "<kb>" --graph "<kb>/source-map.json" --recheck <area>/<statement name> --at-once <n>
    ```
 
+   If it reopens clearly more rules than you showed, for example because compiler settings changed, tell the user and ask again before you start agents.
 4. For a new area, run `kb start-build` with `--capability <id>`, as in the build guide.
 5. Follow the loop of [the build guide](../init/references/build.md) until `stage` is `finished`. An updated page has three steps: correct, review, publish. Show the progress in the same way as `kb:init`: a short line after each step, and the table when an area finishes or fails, when you need the user, and when the user asks.
 

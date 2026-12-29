@@ -220,10 +220,11 @@ class MapChangeTest(MaintenanceCase):
         dependencies = validate_draft(draft_for(old), old)["dependencies"]
         return detect_changes(old, new, dependencies, document_blocks(new))["affected_claim_ids"]
 
-    def test_compiler_or_map_tool_change_affects_code_claims(self):
+    def test_only_a_compiler_change_affects_code_claims(self):
         other = {"adapters": [{"language": "csharp", "identity": "compiler-2"}], "digest": "f" * 64}
         self.assertEqual(self.affected({}, {"context": other}), self.CODE_CLAIMS)
-        self.assertEqual(self.affected({}, {"tool": {"name": "source_map", "digest": "f" * 64}}), self.CODE_CLAIMS)
+        # Rules cite the code, not the map. A new version of the plugin alone must not reopen all of them.
+        self.assertEqual(self.affected({}, {"tool": {"name": "source_map", "digest": "f" * 64}}), [])
         # A known context that is no longer recorded cannot be assumed to be the same.
         self.assertEqual(self.affected({}, None), self.CODE_CLAIMS)
         self.assertEqual(self.affected({}, {"code_revision": "f" * 40}), [])

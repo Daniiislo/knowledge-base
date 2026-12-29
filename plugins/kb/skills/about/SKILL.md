@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 When explicitly invoked, return the following text in the user's language, without adding project-specific information:
 
-**Knowledge Base (kb), v0.2.0 Windows preview**
+**Knowledge Base (kb), v0.3.0 Windows preview**
 
 Turns the code and documents of a project into a Knowledge Base of its business rules, each with its source, that you can ask. Start with `kb:init`.
 

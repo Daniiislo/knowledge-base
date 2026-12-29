@@ -29,11 +29,13 @@ def now() -> str:
 
 
 def _map_changed(previous: dict, current: dict) -> bool:
-    """Compare what the recorded maps say about the compiler and the map tool."""
+    """Compare what the recorded maps say about the compiler and its settings.
+
+    A newer map tool alone does not matter: rules cite the code itself, and that did not change.
+    """
     before, after = previous["map"] or {}, current["map"] or {}
     # Losing a known version is a change. Learning one that was unknown before cannot be compared.
-    return any(before.get(key) is not None and before[key] != after.get(key)
-               for key in ("compiler_context", "tool_digest"))
+    return before.get("compiler_context") is not None and before["compiler_context"] != after.get("compiler_context")
 
 
 def detect_changes(previous: dict, current: dict, dependencies: dict, current_blocks: dict,

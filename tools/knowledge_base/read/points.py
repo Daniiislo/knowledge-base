@@ -73,16 +73,22 @@ def _side(catalog: dict, claim: dict) -> str:
     return "comment"
 
 
-def _conflicts(area: str, catalog: dict, claims: dict[str, dict]) -> list[dict]:
-    """Join the approved claims of one area that contradict each other, directly or through a third one."""
-    groups = []
-    for name, claim in claims.items():
-        linked = {name, *(other for other in claim["conflicts_with"] if other in claims)}
-        if len(linked) > 1:
-            groups = [group for group in groups if not group & linked] + [
-                linked.union(*(group for group in groups if group & linked))]
+def _joined(pairs: list[set[str]]) -> list[set[str]]:
+    groups: list[set[str]] = []
+    for pair in pairs:
+        groups = [group for group in groups if not group & pair] + [pair.union(*(group for group in groups if group & pair))]
+    return groups
+
+
+def _conflicts(area: str, catalog: dict, claims: dict[str, dict], intended: set[str]) -> list[dict]:
+    """Join the approved claims of one area that contradict each other, directly or through a third one.
+
+    A decision settles only the contradictions of its own rule. Others that touch the same rules stay open.
+    """
+    pairs = [{name, other} for name, claim in claims.items() for other in claim["conflicts_with"] if other in claims]
     points = []
-    for group in groups:
+    for group, settled in [*((group, False) for group in _joined([pair for pair in pairs if not pair & intended])),
+                           *((group, True) for group in _joined([pair for pair in pairs if pair & intended]))]:
         rows = [{"area": area, "claim_id": name, "text": claims[name]["text"],
                  "kind": claims[name]["kind"], "role": claims[name]["role"],
                  "locator_refs": claims[name]["locator_refs"], "side": _side(catalog, claims[name])}
@@ -91,7 +97,7 @@ def _conflicts(area: str, catalog: dict, claims: dict[str, dict]) -> list[dict]:
         real = {row["claim_id"]: row["side"] for row in rows if row["side"] != "comment"}
         open_matter = any(side == "document" and real.keys() & set(claims[name]["conflicts_with"])
                           for name, side in real.items())
-        points.append({"kind": "conflict" if open_matter else "code_finding", "statements": rows})
+        points.append({"kind": "conflict" if open_matter else "code_finding", "statements": rows, "settled": settled})
     return points
 
 
@@ -104,12 +110,9 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]], confirmations:
     decided = {(row["area"], row["claim_id"], row["rule_digest"]) for row in confirmations
                if row["decision"] in ("intended", "left_out")}
 
-    def settled(point: dict) -> bool:
-        """A person has already decided this point, and the rule still says the same."""
-        rows = point.get("statements", [])
-        if point["kind"] == "disputed":
-            rows = [{key: point[key] for key in ("area", "claim_id", "text")}]
-        return any((row["area"], row["claim_id"], rule_digest(row)) in decided for row in rows)
+    def is_decided(area: str, name: str, rule: dict) -> bool:
+        """A person has already decided about this rule, and it still says the same."""
+        return (area, name, rule_digest(rule)) in decided
 
     for catalog, draft, review, disputed in rules:
         area, coverage = draft["capability_id"], review["reviewed_coverage"]
@@ -119,22 +122,24 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]], confirmations:
         def asked(key: str, names: set[str], entries: list[dict]) -> list[str]:
             return [f"{area}/{entry['question_id']}" for entry in entries if names & set(entry[key])]
 
-        for point in _conflicts(area, catalog, claims):
+        intended = {name for name, claim in claims.items() if is_decided(area, name, claim)}
+        for point in _conflicts(area, catalog, claims, intended):
             names = {row["claim_id"] for row in point["statements"]}
             found.append({**point, "areas": [area], "questions": asked("claim_ids", names, coverage)})
         for gap in draft["gaps"]:
             row = {"areas": [area], "text": gap["text"], "questions": asked("gap_ids", {gap["id"]}, coverage)}
             if gap.get("settled_by") == "person":
-                found.append({"kind": "question", **row})
+                found.append({"kind": "question", "settled": False, **row})
             else:
                 others.append({"area": area, "text": gap["text"], "settled_by": gap.get("settled_by")})
-        found += [{"kind": "disputed", "areas": [area], "area": area, "claim_id": row["id"], "text": row["text"], "reason": row["reason"],
-                   "locator_refs": row["locator_refs"],
+        found += [{"kind": "disputed", "areas": [area], "area": area, "claim_id": row["id"], "text": row["text"],
+                   "reason": row["reason"], "locator_refs": row["locator_refs"],
+                   "settled": is_decided(area, row["id"], {"text": row["text"]}),
                    "questions": asked("claim_ids", {row["id"]}, draft["question_coverage"])} for row in disputed]
 
     joined: list[dict] = []
     for point in found:
-        same = next((known for known in joined if known["kind"] == point["kind"] and (
+        same = next((known for known in joined if (known["kind"], known["settled"]) == (point["kind"], point["settled"]) and (
             _same_cause(known, point) if "statements" in point else
             point["kind"] == "question" and known["text"].casefold().split() == point["text"].casefold().split())), None)
         if same is None:
@@ -146,9 +151,11 @@ def list_points(rules: list[tuple[dict, dict, dict, list[dict]]], confirmations:
             same["statements"] += point["statements"]
 
     # The behavior is clear when only code disagrees, for example with an old comment. That is for developers.
+    settled = [point for point in joined if point.pop("settled")]
+    joined = [point for point in joined if point not in settled]
     code_only = [point for point in joined if point["kind"] == "code_finding"]
     order = [rule[1]["capability_id"] for rule in rules]
-    points = sorted((point for point in joined if point["kind"] != "code_finding" and not settled(point)),
+    points = sorted((point for point in joined if point["kind"] != "code_finding"),
                     key=lambda point: (order.index(point["areas"][0]), -len(point["questions"])))
     return {"points": [{"number": number, **point} for number, point in enumerate(points, 1)],
-            "settled": sum(map(settled, joined)), "code_findings": code_only, "other_gaps": others}
+            "settled": len(settled), "code_findings": code_only, "other_gaps": others}

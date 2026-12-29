@@ -192,6 +192,8 @@ def _open(work: Path, name: str, page: dict, current: dict, changes: dict, doubt
     """Prepare the folder for the author: the page as readers see it, bound to the new files, and what changed."""
     draft = reader_draft(page["draft"], page["review"])
     lost = {reference for entry in changes["document_blocks"].values() for reference in entry["removed"]}
+    # The old text of a code file is not kept, so nobody can say where its lines are now.
+    unknown = {*changes["changed"], *changes["removed"]} - changes["document_blocks"].keys()
     affected = set(changes["affected_claim_ids"])
     draft = {**draft, "source_manifest_digest": changes["current_manifest_digest"], "claims": [
         {**claim, "locator_refs": [changes["relocated"].get(entry, entry) for entry in claim["locator_refs"]]}
@@ -214,7 +216,8 @@ def _open(work: Path, name: str, page: dict, current: dict, changes: dict, doubt
             "files": {kind: {key: paths[key] for key in changes[kind]} for kind in ("changed", "added", "removed")},
             "document_blocks": changes["document_blocks"],
             "affected_claims": [{**{key: claim[key] for key in ("id", "text", "locator_refs")},
-                                 "changed_locators": [entry for entry in claim["locator_refs"] if entry in lost]}
+                                 "changed_locators": [
+                                     entry for entry in claim["locator_refs"] if entry in lost or entry.split("#")[0] in unknown]}
                                 for claim in draft["claims"] if claim["id"] in affected],
             "nearby_claims": [{"id": claim["id"], "text": claim["text"]} for claim in draft["claims"] if claim["id"] in nearby]})
         _doubt(working, doubted, page["dependencies"])

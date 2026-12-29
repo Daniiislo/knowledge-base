@@ -43,12 +43,12 @@ Go through each entry of `missing-1.json`, or, after a review, each rejected cla
 
 ## Update
 
-The files behind a finished page changed, or a person found a mistake. `updating/open.json` names the changed, added and removed files, the paragraphs that are new, and the claims concerned. `draft-1.json` in that folder is the page as readers see it, with its citations already moved to their new places.
+The files behind a finished page changed, or a person found a mistake. `updating/open.json` names the changed, added and removed files, the paragraphs that are new, and the claims concerned. `draft-1.json` in that folder is the page as readers see it. Its citations of documents already follow the text to its new place. `changed_locators` lists the citations that you must find again, among them every line of a changed code file.
 
 1. Read every changed and added file. Look for what is different, not only for the claims that are listed: a new line can be an exception to an old rule, or a rule that no claim covers. Start with `nearby_claims`, which stand beside the changed text.
 2. Decide for each entry of `affected_claims`: it still holds, then keep its wording and cite the right place; it changed, then rewrite it; or its evidence is gone, then remove it.
 3. Add claims for new rules, link them to their questions, and connect contradictions. Replace a gap that a new source answers by a claim.
-4. All other claims stay exactly as they are. When a change makes one of them wrong, first add its ID to `recheck.json` in this folder, a JSON list.
+4. All other claims stay exactly as they are, except that you may connect one with a claim that contradicts it. When a change makes one of them wrong or misleading, first add its ID to `recheck.json` in this folder, a JSON list.
 
 Write the complete `draft-2.json` and `investigation-2.json` in that folder and check them as above. If nothing has to change, `draft-2.json` is a copy of `draft-1.json`.
 

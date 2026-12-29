@@ -20,7 +20,7 @@ _TOKENS_PER_AREA, _TOKENS_PER_BYTE = 300_000, 2
 # In the only complete run of seven areas, cached text that was read again made the total about 14 times larger.
 _WITH_CACHED_READS = 14
 _MINUTES_PER_AREA = 15
-_TOKENS_PER_UPDATE, _MINUTES_PER_UPDATE = 150_000, 5
+_TOKENS_PER_UPDATE, _MINUTES_PER_UPDATE = 250_000, 5
 # A longer silence means that nobody worked, for example overnight after an interruption.
 _LONGEST_STEP_MINUTES = 45
 _ARTIFACT = re.compile(r"(?:draft|missing|review)-\d+\.json")

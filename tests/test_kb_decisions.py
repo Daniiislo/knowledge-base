@@ -9,7 +9,8 @@ from test_kb_repository_build import ARCHIVE
 import test_kb_update as updates
 from tools.knowledge_base.__main__ import main
 from tools.knowledge_base.build.repository import points_for_person
-from tools.knowledge_base.publish.confirmations import read_confirmations
+from tools.knowledge_base.publish.confirmations import read_confirmations, rule_digest
+from tools.knowledge_base.read.points import list_points
 from tools.knowledge_base.read.source_age import changed_sources
 
 
@@ -43,6 +44,20 @@ class DecisionTest(updates.UpdateCase):
         self.answer(draft)
         self.publish()
         self.assertEqual((read_confirmations(self.kb), kinds()), ([], ["conflict", "question"]))
+
+    def test_decision_leaves_another_conflict_of_the_other_rule_open(self):
+        catalog = {"sources": [{"id": "doc", "kind": "document"}]}
+        links = {"free-day": ["fee"], "fee": ["free-day", "maximum"], "maximum": ["fee"]}
+        rows = [{"id": name, "text": name, "kind": "intended_policy", "role": "outcome", "conflicts_with": other,
+                 "evidence_ids": ["doc"], "locator_refs": [f"doc#H{number}P1"]}
+                for number, (name, other) in enumerate(links.items(), 1)]
+        draft = {"capability_id": ARCHIVE, "claims": rows, "gaps": [], "question_coverage": []}
+        review = {"approved_claim_ids": list(links), "reviewed_coverage": []}
+        settled = [{"area": ARCHIVE, "claim_id": "free-day", "decision": "intended", "rule_digest": rule_digest(rows[0])}]
+        before, after = (list_points([(catalog, draft, review, [])], known) for known in ([], settled))
+        self.assertEqual(([len(row["statements"]) for row in before["points"]], before["settled"]), ([3], 0))
+        self.assertEqual([[row["claim_id"] for row in point["statements"]] for point in after["points"]], [["fee", "maximum"]])
+        self.assertEqual(after["settled"], 1)
 
     def test_other_side_replaces_an_earlier_decision(self):
         self.confirm("intended", f"{ARCHIVE}/comments-allowed")

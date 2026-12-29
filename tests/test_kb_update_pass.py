@@ -105,6 +105,8 @@ class PassTest(updates.UpdateCase):
         with self.assertRaisesRegex(ValueError, "source map"):
             self.update()
         self.assertEqual(self.update(graph=map_for(self.code)), {ARCHIVE: "started", SHARE: "started"})
+        [row] = read_json(self.work / ARCHIVE / "updating/open.json")["affected_claims"]
+        self.assertEqual(row["changed_locators"], row["locator_refs"])
         # A page can stay as it is when the reader of the change finds no rule in it.
         self.answer(self.carried(SHARE))
         self.assertEqual(self.publish(), ["published"])
